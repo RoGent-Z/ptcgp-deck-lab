@@ -7,7 +7,7 @@ import {
   mergeVaultSnapshots,
   pushRemoteVault
 } from './cloud.mjs';
-import { getPokemonCategories, getPokemonCategorySearchTerms, normalizeFeaturedPokemon, normalizeSearch, parsePairwiseBinary, readDeckFile, setCardMechanicsDb } from './core.mjs';
+import { getPokemonAttackDamageProfiles, getPokemonCategories, getPokemonCategorySearchTerms, normalizeFeaturedPokemon, normalizeSearch, parsePairwiseBinary, readDeckFile, setCardMechanicsDb } from './core.mjs';
 import { all, get, put, remove } from './storage.mjs';
 
 export const isFixtureMode = () => (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fixture') === '1' : false);
@@ -146,6 +146,7 @@ function indexCards(cards, foldMap) {
     const abText = (c.abilities || []).map((a) => `${a.name || ''} ${a.effect || ''}`).join(' ');
     const cats = getPokemonCategories(c);
     c._pokeCats = cats;
+    if (c.type === 'pokemon') c._atkDmgProfiles = getPokemonAttackDamageProfiles(c);
     const catTerms = cats.map((id) => getPokemonCategorySearchTerms(id)).join(' ');
     c._search = normalizeSearch(
       `${c.id} ${c.name} ${c.nameEn || ''} ${c.set || ''} ${c.setName || ''} ${moveText} ${abText} ${c.effect || ''} ${catTerms}`,

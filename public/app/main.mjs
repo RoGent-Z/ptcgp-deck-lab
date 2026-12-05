@@ -1,4 +1,5 @@
 import {
+  ATTACK_DAMAGE_SPECIAL_GROUPS,
   DEEP_EXPLORE_GAMES,
   DEEP_GAMES_PER_OPPONENT,
   EXPLORE_TOTAL_GAMES,
@@ -80,17 +81,23 @@ import {
   renderBattle,
   renderCatalog,
   renderCatalogGridHtml,
+  renderDamageFilterPopoverBody,
+  renderDamageFilterTriggerLabel,
   renderDecks,
   renderDraftPanel,
   renderHome,
+  renderHpFilterPopoverBody,
+  renderHpFilterTriggerLabel,
   renderMeta,
   renderPokeTagPopoverBody,
   renderPokeTagTriggerLabel,
+  renderRetreatFilterPopoverBody,
+  renderRetreatFilterTriggerLabel,
   renderSources,
   uiState
 } from './views.mjs';
 
-function syncAllPickerPopovers() {
+function syncAllPickerPopovers(options = {}) {
   const f = uiState.catalog;
   const trigger = document.getElementById('poke-tag-trigger');
   const label = document.getElementById('poke-tag-trigger-text');
@@ -107,6 +114,45 @@ function syncAllPickerPopovers() {
     if (f.pokeTagOpen) pop.innerHTML = renderPokeTagPopoverBody(f);
   }
 
+  const hasHp = (f.hpMin !== '' && f.hpMin != null) || (f.hpMax !== '' && f.hpMax != null);
+  const hpBtn = document.getElementById('filter-hp');
+  const hpLbl = document.getElementById('filter-hp-label');
+  const hpPop = document.getElementById('filter-hp-popover');
+  if (hpLbl) hpLbl.textContent = renderHpFilterTriggerLabel(f);
+  if (hpBtn) {
+    hpBtn.classList.toggle('has-active', hasHp);
+    hpBtn.classList.toggle('select-followup', f.kind === 'pokemon' || hasHp);
+  }
+  if (hpPop && uiState.openSelect === 'filter-hp' && !options.keepInputs) {
+    hpPop.innerHTML = renderHpFilterPopoverBody(f);
+  }
+
+  const hasDmg = (f.dmgMin !== '' && f.dmgMin != null) || (f.dmgMax !== '' && f.dmgMax != null) || (f.dmgCats?.length || 0) > 0;
+  const dmgBtn = document.getElementById('filter-damage');
+  const dmgLbl = document.getElementById('filter-damage-label');
+  const dmgPop = document.getElementById('filter-damage-popover');
+  if (dmgLbl) dmgLbl.textContent = renderDamageFilterTriggerLabel(f);
+  if (dmgBtn) {
+    dmgBtn.classList.toggle('has-active', hasDmg);
+    dmgBtn.classList.toggle('select-followup', f.kind === 'pokemon' || hasDmg);
+  }
+  if (dmgPop && uiState.openSelect === 'filter-damage' && !options.keepInputs) {
+    dmgPop.innerHTML = renderDamageFilterPopoverBody(f);
+  }
+
+  const hasRet = (f.retreatMin !== '' && f.retreatMin != null) || (f.retreatMax !== '' && f.retreatMax != null);
+  const retBtn = document.getElementById('filter-retreat');
+  const retLbl = document.getElementById('filter-retreat-label');
+  const retPop = document.getElementById('filter-retreat-popover');
+  if (retLbl) retLbl.textContent = renderRetreatFilterTriggerLabel(f);
+  if (retBtn) {
+    retBtn.classList.toggle('has-active', hasRet);
+    retBtn.classList.toggle('select-followup', f.kind === 'pokemon' || hasRet);
+  }
+  if (retPop && uiState.openSelect === 'filter-retreat') {
+    retPop.innerHTML = renderRetreatFilterPopoverBody(f);
+  }
+
   for (const wrap of document.querySelectorAll('.swiss-select-wrap[data-select-wrap]')) {
     const sid = wrap.dataset.selectWrap;
     const open = uiState.openSelect === sid;
@@ -115,6 +161,13 @@ function syncAllPickerPopovers() {
     if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (panel) panel.hidden = !open;
   }
+}
+
+function refreshCatalogAfterRangeFilter(options = {}) {
+  uiState.catalog.page = 1;
+  syncAllPickerPopovers(options);
+  const resEl = document.getElementById('catalog-results');
+  if (resEl) resEl.innerHTML = renderCatalogGridHtml();
 }
 
 function applySwissSelectValue(selectId, value) {
@@ -128,6 +181,13 @@ function applySwissSelectValue(selectId, value) {
       uiState.catalog.pokeInclude = [];
       uiState.catalog.pokeExclude = [];
       uiState.catalog.pokeTagOpen = false;
+      uiState.catalog.hpMin = '';
+      uiState.catalog.hpMax = '';
+      uiState.catalog.dmgMin = '';
+      uiState.catalog.dmgMax = '';
+      uiState.catalog.dmgCats = [];
+      uiState.catalog.retreatMin = '';
+      uiState.catalog.retreatMax = '';
       if (uiState.catalog.type && uiState.catalog.type !== 'trainer') uiState.catalog.type = '';
     } else if (value === 'pokemon') {
       if (uiState.catalog.type === 'trainer') uiState.catalog.type = '';
@@ -614,6 +674,13 @@ async function handleAction(el) {
       uiState.catalog.pokeInclude = [];
       uiState.catalog.pokeExclude = [];
       uiState.catalog.pokeTagOpen = false;
+      uiState.catalog.hpMin = '';
+      uiState.catalog.hpMax = '';
+      uiState.catalog.dmgMin = '';
+      uiState.catalog.dmgMax = '';
+      uiState.catalog.dmgCats = [];
+      uiState.catalog.retreatMin = '';
+      uiState.catalog.retreatMax = '';
     } else {
       if (nextType && uiState.catalog.kind === 'trainer') uiState.catalog.kind = '';
       if (uiState.catalog.kind !== 'trainer') uiState.catalog.subtype = '';
@@ -691,9 +758,105 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'pick-hp-preset') {
+    const min = el.dataset.min ?? '';
+    const max = el.dataset.max ?? '';
+    const same = String(uiState.catalog.hpMin ?? '') === min && String(uiState.catalog.hpMax ?? '') === max;
+    uiState.catalog.hpMin = same ? '' : min;
+    uiState.catalog.hpMax = same ? '' : max;
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'clear-hp-filter') {
+    uiState.catalog.hpMin = '';
+    uiState.catalog.hpMax = '';
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'pick-dmg-preset') {
+    const min = el.dataset.min ?? '';
+    const max = el.dataset.max ?? '';
+    const same = String(uiState.catalog.dmgMin ?? '') === min && String(uiState.catalog.dmgMax ?? '') === max;
+    uiState.catalog.dmgMin = same ? '' : min;
+    uiState.catalog.dmgMax = same ? '' : max;
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'toggle-dmg-cat') {
+    const cat = el.dataset.cat || '';
+    if (!cat) return;
+    const cur = Array.isArray(uiState.catalog.dmgCats) ? uiState.catalog.dmgCats : [];
+    uiState.catalog.dmgCats = cur.includes(cat) ? cur.filter((x) => x !== cat) : [...cur, cat];
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'toggle-dmg-group') {
+    const grpId = el.dataset.group || '';
+    const grp = ATTACK_DAMAGE_SPECIAL_GROUPS.find((g) => g.id === grpId);
+    if (!grp) return;
+    const grpIds = grp.options.map((o) => o.id);
+    const cur = new Set(Array.isArray(uiState.catalog.dmgCats) ? uiState.catalog.dmgCats : []);
+    const allIn = grpIds.every((id) => cur.has(id));
+    if (allIn) {
+      for (const id of grpIds) cur.delete(id);
+    } else {
+      for (const id of grpIds) cur.add(id);
+    }
+    uiState.catalog.dmgCats = [...cur];
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'clear-dmg-filter') {
+    uiState.catalog.dmgMin = '';
+    uiState.catalog.dmgMax = '';
+    uiState.catalog.dmgCats = [];
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'pick-retreat-bound') {
+    const bound = el.dataset.bound === 'max' ? 'max' : 'min';
+    const val = el.dataset.value ?? '';
+    if (bound === 'min') {
+      uiState.catalog.retreatMin = String(uiState.catalog.retreatMin ?? '') === val ? '' : val;
+      if (uiState.catalog.retreatMin !== '' && uiState.catalog.retreatMax !== '' && Number(uiState.catalog.retreatMin) > Number(uiState.catalog.retreatMax)) {
+        uiState.catalog.retreatMax = uiState.catalog.retreatMin;
+      }
+    } else {
+      uiState.catalog.retreatMax = String(uiState.catalog.retreatMax ?? '') === val ? '' : val;
+      if (uiState.catalog.retreatMin !== '' && uiState.catalog.retreatMax !== '' && Number(uiState.catalog.retreatMax) < Number(uiState.catalog.retreatMin)) {
+        uiState.catalog.retreatMin = uiState.catalog.retreatMax;
+      }
+    }
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'pick-retreat-preset') {
+    const min = el.dataset.min ?? '';
+    const max = el.dataset.max ?? '';
+    const same = String(uiState.catalog.retreatMin ?? '') === min && String(uiState.catalog.retreatMax ?? '') === max;
+    uiState.catalog.retreatMin = same ? '' : min;
+    uiState.catalog.retreatMax = same ? '' : max;
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
+  if (action === 'clear-retreat-filter') {
+    uiState.catalog.retreatMin = '';
+    uiState.catalog.retreatMax = '';
+    refreshCatalogAfterRangeFilter();
+    return;
+  }
+
   if (action === 'reset-catalog-filters') {
     uiState.openSelect = null;
-    uiState.catalog = { ...uiState.catalog, q: '', set: '', type: '', kind: '', subtype: '', pokeInclude: [], pokeExclude: [], pokeTagOpen: false, stage: '', rarity: '', owned: '', page: 1 };
+    uiState.catalog = { ...uiState.catalog, q: '', set: '', type: '', kind: '', subtype: '', pokeInclude: [], pokeExclude: [], pokeTagOpen: false, stage: '', hpMin: '', hpMax: '', dmgMin: '', dmgMax: '', dmgCats: [], retreatMin: '', retreatMax: '', rarity: '', owned: '', page: 1 };
     renderRoute();
     return;
   }
@@ -1699,6 +1862,28 @@ document.addEventListener('keydown', (e) => {
 let qTimer = null;
 document.addEventListener('input', (e) => {
   const target = e.target;
+  if (target.id === 'filter-hp-min' || target.id === 'filter-hp-max') {
+    const raw = target.value.trim();
+    uiState.catalog[target.id === 'filter-hp-min' ? 'hpMin' : 'hpMax'] = raw === '' ? '' : String(Math.max(0, Number(raw)));
+    refreshCatalogAfterRangeFilter({ keepInputs: true });
+    for (const btn of document.querySelectorAll('#filter-hp-popover [data-action="pick-hp-preset"]')) {
+      const same = String(uiState.catalog.hpMin ?? '') === (btn.dataset.min ?? '') && String(uiState.catalog.hpMax ?? '') === (btn.dataset.max ?? '');
+      btn.classList.toggle('is-include', same);
+      btn.setAttribute('aria-pressed', same ? 'true' : 'false');
+    }
+    return;
+  }
+  if (target.id === 'filter-dmg-min' || target.id === 'filter-dmg-max') {
+    const raw = target.value.trim();
+    uiState.catalog[target.id === 'filter-dmg-min' ? 'dmgMin' : 'dmgMax'] = raw === '' ? '' : String(Math.max(0, Number(raw)));
+    refreshCatalogAfterRangeFilter({ keepInputs: true });
+    for (const btn of document.querySelectorAll('#filter-damage-popover [data-action="pick-dmg-preset"]')) {
+      const same = String(uiState.catalog.dmgMin ?? '') === (btn.dataset.min ?? '') && String(uiState.catalog.dmgMax ?? '') === (btn.dataset.max ?? '');
+      btn.classList.toggle('is-include', same);
+      btn.setAttribute('aria-pressed', same ? 'true' : 'false');
+    }
+    return;
+  }
   if (target.id === 'catalog-q') {
     uiState.catalog.q = target.value;
     uiState.catalog.page = 1;

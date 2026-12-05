@@ -17,8 +17,12 @@ import {
 } from '../public/app/cardface.mjs';
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
 import {
+  ATTACK_DAMAGE_SPECIAL_OPTIONS,
+  classifyPokemonAttackDamage,
+  getPokemonAttackDamageProfiles,
   getPokemonCategories,
   matchesPokemonCategoryFilter,
+  matchesPokemonStatAndDamageFilters,
   normalizeFeaturedPokemon,
   POKEMON_CATEGORY_OPTIONS,
   readDeckFile,
@@ -248,6 +252,50 @@ test('catalog pokemon categories support regional split, full paradox/UB coverag
   const trainer = cards.find((c) => c.type === 'trainer');
   assert.deepEqual(getPokemonCategories(trainer), []);
   assert.equal(matchesPokemonCategoryFilter(trainer, ['ex'], []), false);
+  assert.equal(matchesPokemonStatAndDamageFilters(trainer, { hpMin: 30 }), false);
+  assert.equal(matchesPokemonStatAndDamageFilters(trainer, { retreatMax: 4 }), false);
+  assert.equal(matchesPokemonStatAndDamageFilters(trainer, { dmgCats: ['non_dmg_utility'] }), false);
+
+  // Verify HP range, retreat range, fixed damage range & special/non-damage attack subcategories across all 4,161 Pokemon cards
+  const subCounts = new Map(ATTACK_DAMAGE_SPECIAL_OPTIONS.map((o) => [o.id, 0]));
+  for (const c of pokes) {
+    const profs = getPokemonAttackDamageProfiles(c);
+    assert.ok(profs.length >= 1, `${c.id} expected >=1 attack`);
+    for (const p of profs) {
+      if (p.subcat !== 'fixed') subCounts.set(p.subcat, (subCounts.get(p.subcat) || 0) + 1);
+    }
+  }
+  for (const opt of ATTACK_DAMAGE_SPECIAL_OPTIONS) {
+    assert.ok(subCounts.get(opt.id) > 0, `expected >0 attacks in damage subcat ${opt.id}`);
+  }
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-022').attacks[0]).subcat, 'plus_minus');
+  assert.equal(classifyPokemonAttackDamage(byId.get('B4a-057').attacks[0]).subcat, 'plus_minus');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-104').attacks[1]).subcat, 'multiplier');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-185').attacks[0]).subcat, 'multiplier');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A3-084').attacks[0]).subcat, 'multiplier');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A2-135').attacks[0]).subcat, 'special_effect');
+  assert.equal(classifyPokemonAttackDamage(byId.get('B3a-055').attacks[0]).subcat, 'special_effect');
+  assert.equal(classifyPokemonAttackDamage(byId.get('B2-032').attacks[0]).subcat, 'special_effect');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1a-032').attacks[1]).subcat, 'copy_attack');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-151').attacks[0]).subcat, 'non_dmg_status');
+  assert.equal(classifyPokemonAttackDamage(byId.get('B3b-047').attacks[0]).subcat, 'non_dmg_status');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-005').attacks[0]).subcat, 'non_dmg_utility');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-047').attacks[0]).subcat, 'non_dmg_utility');
+  assert.equal(classifyPokemonAttackDamage(byId.get('A1-071').attacks[0]).fixedDamage, 50);
+  assert.equal(classifyPokemonAttackDamage(byId.get('A2-060').attacks[0]).fixedDamage, 120);
+
+  const hpRangeRes = pokes.filter((c) => matchesPokemonStatAndDamageFilters(c, { hpMin: 180, hpMax: 220 }));
+  assert.ok(hpRangeRes.length > 0 && hpRangeRes.every((c) => c.hp >= 180 && c.hp <= 220));
+  const zeroRetreatRes = pokes.filter((c) => matchesPokemonStatAndDamageFilters(c, { retreatMin: 0, retreatMax: 0 }));
+  assert.ok(zeroRetreatRes.length > 0 && zeroRetreatRes.every((c) => c.retreat === 0));
+  const heavyRetreatRes = pokes.filter((c) => matchesPokemonStatAndDamageFilters(c, { retreatMin: 3, retreatMax: 4 }));
+  assert.ok(heavyRetreatRes.length > 0 && heavyRetreatRes.every((c) => c.retreat >= 3 && c.retreat <= 4));
+  const fixed100to150 = pokes.filter((c) => matchesPokemonStatAndDamageFilters(c, { dmgMin: 100, dmgMax: 150 }));
+  assert.ok(fixed100to150.some((c) => c.id === 'A1-129')); // 超夢ex 150
+  assert.ok(fixed100to150.some((c) => c.id === 'A2-060')); // 倫琴貓 120
+  assert.equal(fixed100to150.some((c) => c.id === 'A1-056'), false); // 水箭龜ex 100+ is uncertain plus_minus
+  const copyCards = pokes.filter((c) => matchesPokemonStatAndDamageFilters(c, { dmgCats: ['copy_attack'] }));
+  assert.ok(copyCards.some((c) => c.id === 'A1a-032') && copyCards.some((c) => c.id === 'A1-205'));
 
   // Views use unified custom Swiss select panels instead of ugly native <select> dialogs on Android
   const viewsSrc = readFileSync(new URL('../public/app/views.mjs', import.meta.url), 'utf8');
@@ -325,11 +373,15 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     buildCollectionToolsModal,
     buildQrExportModal,
     buildQrImportModal,
+    filterCatalogCards,
     renderBattle,
     renderCatalog,
+    renderDamageFilterTriggerLabel,
     renderDecks,
     renderHome,
+    renderHpFilterTriggerLabel,
     renderMeta,
+    renderRetreatFilterTriggerLabel,
     renderSources,
     uiState
   } = await import('../public/app/views.mjs');
@@ -472,10 +524,51 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(replayHtml, /flow-atk-cost/, 'Attack step must render typed attack cost icons');
     assert.doesNotMatch(replayHtml, /WebGPU|WASM|CEM|Worker|先驗|信賴區間/, 'Replay modal must stay jargon-free');
 
-    // 4. Zero small-text explanatory blurbs across all 6 routes and modals
+    // 4. Catalog HP, Damage (with uncertain/non-damage subcats), and Retreat range UI + Zero blurbs
+    const catalogPokeHtml = renderCatalog();
+    assert.match(catalogPokeHtml, /id="filter-hp"/);
+    assert.match(catalogPokeHtml, /id="filter-damage"/);
+    assert.match(catalogPokeHtml, /id="filter-retreat"/);
+    assert.match(catalogPokeHtml, /特殊不確定傷害數值/);
+    assert.match(catalogPokeHtml, /非傷害招式/);
+    const prevCatalog = { ...uiState.catalog, dmgCats: [...(uiState.catalog.dmgCats || [])] };
+    try {
+      uiState.catalog.hpMin = '140';
+      uiState.catalog.hpMax = '190';
+      uiState.catalog.retreatMin = '1';
+      uiState.catalog.retreatMax = '2';
+      uiState.catalog.dmgMin = '140';
+      uiState.catalog.dmgMax = '160';
+      const filteredMewtwo = filterCatalogCards();
+      assert.ok(filteredMewtwo.some((c) => c.id === 'A1-129'), 'filterCatalogCards must honor HP, retreat, and fixed damage ranges together');
+      assert.ok(filteredMewtwo.every((c) => c.type === 'pokemon' && c.hp >= 140 && c.hp <= 190 && c.retreat >= 1 && c.retreat <= 2));
+      assert.equal(renderHpFilterTriggerLabel(uiState.catalog), 'HP 140–190');
+      assert.equal(renderDamageFilterTriggerLabel(uiState.catalog), '傷害 140–160');
+      assert.equal(renderRetreatFilterTriggerLabel(uiState.catalog), '撤退 1–2');
+
+      uiState.catalog.dmgMin = '';
+      uiState.catalog.dmgMax = '';
+      uiState.catalog.hpMin = '';
+      uiState.catalog.hpMax = '';
+      uiState.catalog.retreatMin = '';
+      uiState.catalog.retreatMax = '';
+      uiState.catalog.dmgCats = ['multiplier'];
+      const multFiltered = filterCatalogCards();
+      assert.ok(multFiltered.some((c) => c.id === 'A1-185'), 'Multiplier dmgCats must include Dragonite Meteor');
+      assert.equal(renderDamageFilterTriggerLabel(uiState.catalog), '倍率計算 (×)');
+
+      uiState.catalog.kind = 'trainer';
+      const catalogTrainerHtml = renderCatalog();
+      assert.doesNotMatch(catalogTrainerHtml, /id="filter-hp"/, 'Trainer mode hides Pokemon HP filter');
+      assert.doesNotMatch(catalogTrainerHtml, /id="filter-damage"/, 'Trainer mode hides Pokemon damage filter');
+      assert.doesNotMatch(catalogTrainerHtml, /id="filter-retreat"/, 'Trainer mode hides Pokemon retreat filter');
+    } finally {
+      Object.assign(uiState.catalog, prevCatalog);
+    }
+
     const pageHtmls = [
       ['#home', renderHome()],
-      ['#catalog', renderCatalog()],
+      ['#catalog', catalogPokeHtml],
       ['#decks', renderDecks()],
       ['#meta', renderMeta()],
       ['#battle(meta)', battleMetaHtml],

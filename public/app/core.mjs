@@ -2413,6 +2413,142 @@ export function getPokemonCategorySearchTerms(id) {
   return POKE_CATEGORY_BY_ID.get(id)?.searchTerms || '';
 }
 
+export const ATTACK_DAMAGE_SPECIAL_GROUPS = [
+  {
+    id: 'uncertain',
+    group: '特殊不確定傷害數值',
+    options: [
+      { id: 'plus_minus', label: '加減浮動 (+ / -)' },
+      { id: 'multiplier', label: '倍率計算 (×)' },
+      { id: 'special_effect', label: '比例／變動／氣絕' },
+      { id: 'copy_attack', label: '複製招式' }
+    ]
+  },
+  {
+    id: 'non_damage',
+    group: '非傷害招式',
+    options: [
+      { id: 'non_dmg_status', label: '狀態／防禦減傷' },
+      { id: 'non_dmg_utility', label: '抽濾／填能／回復／換位' }
+    ]
+  }
+];
+
+export const ATTACK_DAMAGE_SPECIAL_OPTIONS = ATTACK_DAMAGE_SPECIAL_GROUPS.flatMap((g) => g.options);
+const ATTACK_DAMAGE_SPECIAL_BY_ID = new Map(ATTACK_DAMAGE_SPECIAL_OPTIONS.map((o) => [o.id, o]));
+
+export function getAttackDamageCategoryLabel(id) {
+  return ATTACK_DAMAGE_SPECIAL_BY_ID.get(id)?.label || id;
+}
+
+export function classifyPokemonAttackDamage(attack) {
+  const raw = String(attack?.damage ?? '').trim();
+  const eff = String(attack?.effect ?? '').trim();
+
+  if (/^(\d+)\s*[+＋－-]$/.test(raw)) {
+    const base = Number(raw.match(/\d+/)[0]);
+    return { kind: 'uncertain', subcat: 'plus_minus', fixedDamage: null, baseDamage: base };
+  }
+  if (/^(\d+)\s*[×xX*]$/.test(raw)) {
+    const base = Number(raw.match(/\d+/)[0]);
+    return { kind: 'uncertain', subcat: 'multiplier', fixedDamage: null, baseDamage: base };
+  }
+  if (/^\d+$/.test(raw)) {
+    const num = Number(raw);
+    return { kind: 'fixed', subcat: 'fixed', fixedDamage: num, baseDamage: num };
+  }
+
+  if (/持有的1?個?招式|持有的招式/.test(eff)) {
+    return { kind: 'uncertain', subcat: 'copy_attack', fixedDamage: null, baseDamage: null };
+  }
+  if (/擲\d+次硬幣/.test(eff) && /(?:造成|受到)\s*\d+\s*點傷害/.test(eff)) {
+    return { kind: 'uncertain', subcat: 'special_effect', fixedDamage: null, baseDamage: 70 };
+  }
+  if (/將對手的戰鬥寶可夢氣絕|剩餘HP變為一半|剩餘HP變為\d+|與這隻寶可夢已受到的傷害相同|與這隻寶可夢的剩餘HP相同/.test(eff)) {
+    return { kind: 'uncertain', subcat: 'special_effect', fixedDamage: null, baseDamage: null };
+  }
+  const multEff = eff.match(/×\s*(\d+)\s*點傷害/);
+  if (multEff) {
+    return { kind: 'uncertain', subcat: 'multiplier', fixedDamage: null, baseDamage: Number(multEff[1]) };
+  }
+  const wildEff = eff.match(/(?:造成|各?受到)\s*(\d+)\s*點傷害[\s\S]*造成的傷害[+＋]\s*(\d+)\s*點/);
+  if (wildEff) {
+    return { kind: 'uncertain', subcat: 'plus_minus', fixedDamage: null, baseDamage: Number(wildEff[1]) };
+  }
+  if (!/使用招式(?:造成)?的傷害|受到招式的傷害|不會受到.*傷害|中毒的傷害改為|特殊條件下的常見傷害/.test(eff)) {
+    const fixedEff = eff.match(/(?:造成|各?受到)\s*(\d+)\s*點傷害/);
+    if (fixedEff) {
+      const num = Number(fixedEff[1]);
+      return { kind: 'fixed', subcat: 'fixed', fixedDamage: num, baseDamage: num, isEffectSnipe: true };
+    }
+  }
+
+  if (/中毒|灼傷|睡眠|混亂|麻痺|無法使用招式|無法撤退|使用招式(?:造成)?的傷害|受到招式的傷害|不會受到.*傷害|減少.*傷害|無法使出/.test(eff)) {
+    return { kind: 'non_damage', subcat: 'non_dmg_status', fixedDamage: null, baseDamage: null };
+  }
+  return { kind: 'non_damage', subcat: 'non_dmg_utility', fixedDamage: null, baseDamage: null };
+}
+
+export function getPokemonAttackDamageProfiles(card) {
+  if (!card || card.type !== 'pokemon') return [];
+  if (Array.isArray(card._atkDmgProfiles)) return card._atkDmgProfiles;
+  return (card.attacks || []).map(classifyPokemonAttackDamage);
+}
+
+function parseOptionalRangeNum(v) {
+  if (v === '' || v == null) return null;
+  const n = Number(v);
+  return Number.isFinite(n) && n >= 0 ? n : null;
+}
+
+export function matchesPokemonStatAndDamageFilters(card, filters = {}) {
+  const hpMin = parseOptionalRangeNum(filters.hpMin);
+  const hpMax = parseOptionalRangeNum(filters.hpMax);
+  const retreatMin = parseOptionalRangeNum(filters.retreatMin);
+  const retreatMax = parseOptionalRangeNum(filters.retreatMax);
+  const dmgMin = parseOptionalRangeNum(filters.dmgMin);
+  const dmgMax = parseOptionalRangeNum(filters.dmgMax);
+  const dmgCats = Array.isArray(filters.dmgCats) ? filters.dmgCats.filter(Boolean) : [];
+  const hasHp = hpMin != null || hpMax != null;
+  const hasRetreat = retreatMin != null || retreatMax != null;
+  const hasDmgRange = dmgMin != null || dmgMax != null;
+  const hasDmgCats = dmgCats.length > 0;
+
+  if (!hasHp && !hasRetreat && !hasDmgRange && !hasDmgCats) return true;
+  if (!card || card.type !== 'pokemon') return false;
+
+  if (hasHp) {
+    const hp = Number(card.hp);
+    if (!Number.isFinite(hp)) return false;
+    if (hpMin != null && hp < hpMin) return false;
+    if (hpMax != null && hp > hpMax) return false;
+  }
+
+  if (hasRetreat) {
+    const retreat = Number(card.retreat);
+    if (!Number.isFinite(retreat)) return false;
+    if (retreatMin != null && retreat < retreatMin) return false;
+    if (retreatMax != null && retreat > retreatMax) return false;
+  }
+
+  if (hasDmgRange || hasDmgCats) {
+    const atks = getPokemonAttackDamageProfiles(card);
+    if (!atks.length) return false;
+    const catSet = new Set(dmgCats);
+    const matched = atks.some((a) => {
+      const rangeHit = hasDmgRange
+        && a.fixedDamage != null
+        && (dmgMin == null || a.fixedDamage >= dmgMin)
+        && (dmgMax == null || a.fixedDamage <= dmgMax);
+      const catHit = hasDmgCats && catSet.has(a.subcat);
+      return rangeHit || catHit;
+    });
+    if (!matched) return false;
+  }
+
+  return true;
+}
+
 const TRAINER_TYPE_RESTRICTIONS = [
   ['grass', /\[\s*草\s*\]|草屬性|草能量|(?<![\u4e00-\u9fff])草寶可夢|Grass\s+Pok[eé]mon|Grass\s+Energy/i],
   ['fire', /\[\s*火\s*\]|火屬性|火能量|(?<![\u4e00-\u9fff])火寶可夢|Fire\s+Pok[eé]mon|Fire\s+Energy/i],

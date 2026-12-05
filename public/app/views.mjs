@@ -1,4 +1,5 @@
 import {
+  ATTACK_DAMAGE_SPECIAL_GROUPS,
   deckFingerprint,
   DEEP_EXPLORE_GAMES,
   DEEP_GAMES_PER_OPPONENT,
@@ -8,11 +9,13 @@ import {
   findDeckEnergyMismatches,
   FIRST_SEAT_GAMES,
   GAMES_PER_OPPONENT,
+  getAttackDamageCategoryLabel,
   getPokemonCategories,
   getPokemonCategoryLabel,
   interval,
   isAndroidOrMobileEnv,
   matchesPokemonCategoryFilter,
+  matchesPokemonStatAndDamageFilters,
   POKEMON_CATEGORY_GROUPS,
   resolveModelSimProfile,
   titleCase,
@@ -126,6 +129,13 @@ export const uiState = {
     pokeExclude: [],
     pokeTagOpen: false,
     stage: '',
+    hpMin: '',
+    hpMax: '',
+    dmgMin: '',
+    dmgMax: '',
+    dmgCats: [],
+    retreatMin: '',
+    retreatMax: '',
     rarity: '',
     owned: '',
     page: 1,
@@ -452,6 +462,7 @@ export function filterCatalogCards() {
       return false;
     }
     if (f.stage && c.stage !== f.stage) return false;
+    if (!matchesPokemonStatAndDamageFilters(c, f)) return false;
     if (f.rarity && c.rarity !== f.rarity) return false;
     if (f.type) {
       if (f.type === 'trainer') {
@@ -578,6 +589,191 @@ export function renderPokeTagPopoverBody(f = uiState.catalog) {
   `;
 }
 
+export const HP_RANGE_PRESETS = [
+  { label: '≤ 60', min: '', max: '60' },
+  { label: '70–100', min: '70', max: '100' },
+  { label: '110–140', min: '110', max: '140' },
+  { label: '150–180', min: '150', max: '180' },
+  { label: '≥ 190', min: '190', max: '' }
+];
+
+export const DAMAGE_RANGE_PRESETS = [
+  { label: '10–40', min: '10', max: '40' },
+  { label: '50–90', min: '50', max: '90' },
+  { label: '100–140', min: '100', max: '140' },
+  { label: '≥ 150', min: '150', max: '' }
+];
+
+export const RETREAT_RANGE_PRESETS = [
+  { label: '0 免費', min: '0', max: '0' },
+  { label: '0–1 輕撤', min: '0', max: '1' },
+  { label: '2 費用', min: '2', max: '2' },
+  { label: '3–4 重型', min: '3', max: '4' }
+];
+
+function hasOptionalVal(v) {
+  return v !== '' && v != null;
+}
+
+export function hasActiveCatalogFilters(f = uiState.catalog) {
+  return Boolean(
+    f.q || f.set || f.type || f.kind || f.subtype ||
+    f.pokeInclude.length || f.pokeExclude.length || f.stage ||
+    hasOptionalVal(f.hpMin) || hasOptionalVal(f.hpMax) ||
+    hasOptionalVal(f.dmgMin) || hasOptionalVal(f.dmgMax) || (f.dmgCats?.length || 0) > 0 ||
+    hasOptionalVal(f.retreatMin) || hasOptionalVal(f.retreatMax) ||
+    f.rarity || f.owned
+  );
+}
+
+function formatRangeShort(prefix, min, max, fallback) {
+  const hasMin = hasOptionalVal(min);
+  const hasMax = hasOptionalVal(max);
+  if (!hasMin && !hasMax) return fallback;
+  if (hasMin && hasMax) return String(min) === String(max) ? `${prefix} ${min}` : `${prefix} ${min}–${max}`;
+  if (hasMin) return `${prefix} ≥ ${min}`;
+  return `${prefix} ≤ ${max}`;
+}
+
+export function renderHpFilterTriggerLabel(f = uiState.catalog) {
+  return formatRangeShort('HP', f.hpMin, f.hpMax, 'HP 範圍');
+}
+
+export function renderHpFilterPopoverBody(f = uiState.catalog) {
+  const hasHp = hasOptionalVal(f.hpMin) || hasOptionalVal(f.hpMax);
+  return `
+    <div class="tag-pop-head">
+      <strong>HP 範圍（30–250）</strong>
+      <span class="tag-pop-actions">
+        ${hasHp ? '<button class="mini-reset" type="button" data-action="clear-hp-filter">清空</button>' : ''}
+        <button class="mini-reset" type="button" data-action="close-swiss-select">完成</button>
+      </span>
+    </div>
+    <div class="tag-pop-group">
+      <div class="range-input-row">
+        <input id="filter-hp-min" class="range-num-input" type="number" min="30" max="250" step="10" inputmode="numeric" placeholder="最低 (30)" value="${esc(f.hpMin ?? '')}" aria-label="最低 HP">
+        <span class="range-sep">～</span>
+        <input id="filter-hp-max" class="range-num-input" type="number" min="30" max="250" step="10" inputmode="numeric" placeholder="最高 (250)" value="${esc(f.hpMax ?? '')}" aria-label="最高 HP">
+      </div>
+    </div>
+    <div class="tag-pop-group">
+      <div class="tag-pop-title">常用區間</div>
+      <div class="tag-pop-grid">
+        ${HP_RANGE_PRESETS.map((p) => {
+          const active = String(f.hpMin ?? '') === p.min && String(f.hpMax ?? '') === p.max;
+          return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="pick-hp-preset" data-min="${esc(p.min)}" data-max="${esc(p.max)}" aria-pressed="${active ? 'true' : 'false'}">${esc(p.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
+export function renderDamageFilterTriggerLabel(f = uiState.catalog) {
+  const hasRange = hasOptionalVal(f.dmgMin) || hasOptionalVal(f.dmgMax);
+  const cats = Array.isArray(f.dmgCats) ? f.dmgCats.filter(Boolean) : [];
+  if (!hasRange && !cats.length) return '招式傷害';
+  const rangeText = hasRange ? formatRangeShort('傷害', f.dmgMin, f.dmgMax, '') : '';
+  if (hasRange && !cats.length) return rangeText;
+  const catText = cats.length === 1 ? getAttackDamageCategoryLabel(cats[0]) : `特別傷害 ×${cats.length}`;
+  if (!hasRange) return catText;
+  return `${rangeText} + ${cats.length}類`;
+}
+
+export function renderDamageFilterPopoverBody(f = uiState.catalog) {
+  const hasRange = hasOptionalVal(f.dmgMin) || hasOptionalVal(f.dmgMax);
+  const catSet = new Set(Array.isArray(f.dmgCats) ? f.dmgCats.filter(Boolean) : []);
+  const hasAny = hasRange || catSet.size > 0;
+  return `
+    <div class="tag-pop-head">
+      <strong>招式傷害與分類</strong>
+      <span class="tag-pop-actions">
+        ${hasAny ? '<button class="mini-reset" type="button" data-action="clear-dmg-filter">清空</button>' : ''}
+        <button class="mini-reset" type="button" data-action="close-swiss-select">完成</button>
+      </span>
+    </div>
+    <div class="tag-pop-group">
+      <div class="tag-pop-title">固定傷害數值範圍（10–250）</div>
+      <div class="range-input-row">
+        <input id="filter-dmg-min" class="range-num-input" type="number" min="0" max="250" step="10" inputmode="numeric" placeholder="最低 (10)" value="${esc(f.dmgMin ?? '')}" aria-label="最低招式傷害">
+        <span class="range-sep">～</span>
+        <input id="filter-dmg-max" class="range-num-input" type="number" min="0" max="250" step="10" inputmode="numeric" placeholder="最高 (250)" value="${esc(f.dmgMax ?? '')}" aria-label="最高招式傷害">
+      </div>
+      <div class="tag-pop-grid">
+        ${DAMAGE_RANGE_PRESETS.map((p) => {
+          const active = String(f.dmgMin ?? '') === p.min && String(f.dmgMax ?? '') === p.max;
+          return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="pick-dmg-preset" data-min="${esc(p.min)}" data-max="${esc(p.max)}" aria-pressed="${active ? 'true' : 'false'}">${esc(p.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+    ${ATTACK_DAMAGE_SPECIAL_GROUPS.map((g) => {
+      const allInGrp = g.options.every((o) => catSet.has(o.id));
+      return `
+        <div class="tag-pop-group">
+          <div class="tag-pop-title-row">
+            <span class="tag-pop-title">${esc(g.group)}</span>
+            <button class="mini-reset" type="button" data-action="toggle-dmg-group" data-group="${esc(g.id)}">${allInGrp ? '取消全選' : '全選'}</button>
+          </div>
+          <div class="tag-pop-grid">
+            ${g.options.map((o) => {
+              const active = catSet.has(o.id);
+              return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="toggle-dmg-cat" data-cat="${esc(o.id)}" aria-pressed="${active ? 'true' : 'false'}">${active ? '✓ ' : ''}${esc(o.label)}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      `;
+    }).join('')}
+  `;
+}
+
+export function renderRetreatFilterTriggerLabel(f = uiState.catalog) {
+  return formatRangeShort('撤退', f.retreatMin, f.retreatMax, '撤退費用');
+}
+
+export function renderRetreatFilterPopoverBody(f = uiState.catalog) {
+  const hasRetreat = hasOptionalVal(f.retreatMin) || hasOptionalVal(f.retreatMax);
+  const bounds = ['', '0', '1', '2', '3', '4'];
+  const minVal = String(f.retreatMin ?? '');
+  const maxVal = String(f.retreatMax ?? '');
+  return `
+    <div class="tag-pop-head">
+      <strong>撤退費用範圍（0–4）</strong>
+      <span class="tag-pop-actions">
+        ${hasRetreat ? '<button class="mini-reset" type="button" data-action="clear-retreat-filter">清空</button>' : ''}
+        <button class="mini-reset" type="button" data-action="close-swiss-select">完成</button>
+      </span>
+    </div>
+    <div class="tag-pop-group">
+      <div class="tag-pop-title">最低撤退費用</div>
+      <div class="tag-pop-grid">
+        ${bounds.map((b) => {
+          const active = minVal === b;
+          const label = b === '' ? '不限' : b;
+          return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="pick-retreat-bound" data-bound="min" data-value="${esc(b)}" aria-pressed="${active ? 'true' : 'false'}">${esc(label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="tag-pop-group">
+      <div class="tag-pop-title">最高撤退費用</div>
+      <div class="tag-pop-grid">
+        ${bounds.map((b) => {
+          const active = maxVal === b;
+          const label = b === '' ? '不限' : b;
+          return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="pick-retreat-bound" data-bound="max" data-value="${esc(b)}" aria-pressed="${active ? 'true' : 'false'}">${esc(label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+    <div class="tag-pop-group">
+      <div class="tag-pop-title">常用區間</div>
+      <div class="tag-pop-grid">
+        ${RETREAT_RANGE_PRESETS.map((p) => {
+          const active = minVal === p.min && maxVal === p.max;
+          return `<button class="tag-tri-btn ${active ? 'is-include' : ''}" type="button" data-action="pick-retreat-preset" data-min="${esc(p.min)}" data-max="${esc(p.max)}" aria-pressed="${active ? 'true' : 'false'}">${esc(p.label)}</button>`;
+        }).join('')}
+      </div>
+    </div>
+  `;
+}
+
 export function renderCatalogGridHtml() {
   if (state.cardsMissing) {
     return `
@@ -610,6 +806,7 @@ export function renderCatalogGridHtml() {
     <div class="catalog-meta-bar">
       <span>符合 <b>${filtered.length}</b> 張卡牌（第 ${f.page} / ${totalPages} 頁）</span>
       <div class="actions">
+        ${hasActiveCatalogFilters(f) ? '<button class="text-link" type="button" data-action="reset-catalog-filters">清除篩選</button>' : ''}
         <button class="text-link" type="button" data-action="open-collection-tools">批次管理收藏</button>
         ${state.catalog ? `<button class="text-link" type="button" data-action="show-catalog-audit">查看系列收錄完備度 →</button>` : ''}
       </div>
@@ -716,6 +913,60 @@ export function renderCatalog() {
                 </button>
                 <div id="poke-tag-popover" class="tag-picker-popover" ${f.pokeTagOpen ? '' : 'hidden'}>
                   ${renderPokeTagPopoverBody(f)}
+                </div>
+              </div>
+              <div class="tag-picker-wrap swiss-select-wrap" data-select-wrap="filter-hp">
+                <button
+                  type="button"
+                  id="filter-hp"
+                  class="tag-picker-btn swiss-select-btn ${f.kind === 'pokemon' || hasOptionalVal(f.hpMin) || hasOptionalVal(f.hpMax) ? 'select-followup' : ''} ${hasOptionalVal(f.hpMin) || hasOptionalVal(f.hpMax) ? 'has-active' : ''}"
+                  data-action="toggle-swiss-select"
+                  data-select-id="filter-hp"
+                  aria-haspopup="dialog"
+                  aria-expanded="${uiState.openSelect === 'filter-hp' ? 'true' : 'false'}"
+                  aria-controls="filter-hp-popover"
+                >
+                  <span class="swiss-select-val" id="filter-hp-label">${esc(renderHpFilterTriggerLabel(f))}</span>
+                  <span class="tag-picker-caret" aria-hidden="true">▾</span>
+                </button>
+                <div id="filter-hp-popover" class="tag-picker-popover swiss-select-popover swiss-range-popover" role="dialog" aria-label="HP 範圍篩選" ${uiState.openSelect === 'filter-hp' ? '' : 'hidden'}>
+                  ${renderHpFilterPopoverBody(f)}
+                </div>
+              </div>
+              <div class="tag-picker-wrap swiss-select-wrap" data-select-wrap="filter-damage">
+                <button
+                  type="button"
+                  id="filter-damage"
+                  class="tag-picker-btn swiss-select-btn ${f.kind === 'pokemon' || hasOptionalVal(f.dmgMin) || hasOptionalVal(f.dmgMax) || (f.dmgCats?.length || 0) > 0 ? 'select-followup' : ''} ${hasOptionalVal(f.dmgMin) || hasOptionalVal(f.dmgMax) || (f.dmgCats?.length || 0) > 0 ? 'has-active' : ''}"
+                  data-action="toggle-swiss-select"
+                  data-select-id="filter-damage"
+                  aria-haspopup="dialog"
+                  aria-expanded="${uiState.openSelect === 'filter-damage' ? 'true' : 'false'}"
+                  aria-controls="filter-damage-popover"
+                >
+                  <span class="swiss-select-val" id="filter-damage-label">${esc(renderDamageFilterTriggerLabel(f))}</span>
+                  <span class="tag-picker-caret" aria-hidden="true">▾</span>
+                </button>
+                <div id="filter-damage-popover" class="tag-picker-popover swiss-select-popover swiss-range-popover is-wide" role="dialog" aria-label="招式傷害篩選" ${uiState.openSelect === 'filter-damage' ? '' : 'hidden'}>
+                  ${renderDamageFilterPopoverBody(f)}
+                </div>
+              </div>
+              <div class="tag-picker-wrap swiss-select-wrap" data-select-wrap="filter-retreat">
+                <button
+                  type="button"
+                  id="filter-retreat"
+                  class="tag-picker-btn swiss-select-btn ${f.kind === 'pokemon' || hasOptionalVal(f.retreatMin) || hasOptionalVal(f.retreatMax) ? 'select-followup' : ''} ${hasOptionalVal(f.retreatMin) || hasOptionalVal(f.retreatMax) ? 'has-active' : ''}"
+                  data-action="toggle-swiss-select"
+                  data-select-id="filter-retreat"
+                  aria-haspopup="dialog"
+                  aria-expanded="${uiState.openSelect === 'filter-retreat' ? 'true' : 'false'}"
+                  aria-controls="filter-retreat-popover"
+                >
+                  <span class="swiss-select-val" id="filter-retreat-label">${esc(renderRetreatFilterTriggerLabel(f))}</span>
+                  <span class="tag-picker-caret" aria-hidden="true">▾</span>
+                </button>
+                <div id="filter-retreat-popover" class="tag-picker-popover swiss-select-popover swiss-range-popover" role="dialog" aria-label="撤退費用篩選" ${uiState.openSelect === 'filter-retreat' ? '' : 'hidden'}>
+                  ${renderRetreatFilterPopoverBody(f)}
                 </div>
               </div>
             `}

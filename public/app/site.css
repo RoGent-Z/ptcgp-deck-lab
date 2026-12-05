@@ -887,6 +887,26 @@ input::placeholder { color: var(--text-faint); }
 .tag-tri-btn.is-include { border-color: var(--swiss-red); background: var(--swiss-red-soft); color: var(--swiss-red); }
 .tag-tri-btn.is-exclude { border-color: var(--line-strong); background: var(--line-strong); color: var(--paper); text-decoration: line-through; }
 
+.swiss-range-popover { width: min(320px, 88vw); }
+.swiss-range-popover.is-wide { width: min(410px, 90vw); }
+.range-input-row { display: flex; align-items: center; gap: 8px; }
+.range-num-input {
+  flex: 1;
+  min-width: 0;
+  padding: 7px 9px;
+  font-size: 0.85rem;
+  font-weight: 700;
+  font-family: inherit;
+  border: 1.5px solid var(--line);
+  border-radius: var(--r-ctrl);
+  background: var(--grey-0);
+  color: var(--text);
+}
+.range-num-input:focus { outline: none; border-color: var(--line-strong); background: var(--paper); }
+.range-sep { color: var(--text-mute); font-weight: 800; flex-shrink: 0; }
+.tag-pop-title-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.filter-clear-btn { align-self: center; }
+
 @media (max-width: 640px) {
   .tag-picker-wrap,
   .swiss-select-wrap { position: static; }
