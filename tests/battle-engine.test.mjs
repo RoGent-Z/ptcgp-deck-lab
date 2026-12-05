@@ -790,12 +790,15 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
   const {
     applyPlayAction,
     autoSetupPlayer,
+    computePlayDropZones,
     confirmPlayerSetup,
     createPlaySession,
     decodeSlotEnergyList,
     effRetreatCost,
     getLegalActions,
     getRecommendedAction,
+    playerSetupPlaceAtSlot,
+    playerSetupReturnToHand,
     playerSetupSetActive,
     playerSetupToggleBench,
     resolveGustChoice,
@@ -907,5 +910,46 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
     assert.equal(s.phase, "finished", `Match (firstPlayer=${firstPlayer}) must complete cleanly within step cap`);
     assert.ok([0, 1, 2].includes(s.winner));
     assert.ok(s.logs.length >= 3, "Play session must emit readable Chinese battle logs");
+  }
+
+  // Verify PTCGP physical drag-and-drop helpers: setup slot placement/swap/return, targeted Bench placement, Energy drag, Field Trainer drag
+  const dragSession = createPlaySession({
+    playerDeck: { id: "p-drag", name: top0.name, ...top0.representative },
+    aiDeck: { id: "ai-drag", name: top1.name, ...top1.representative },
+    firstPlayer: 1, // AI goes first so Turn 2 is player turn with Energy Zone ready
+    playerWeights: gtgTrain.finalPlayerWeights,
+    aiWeights: gtgTrain.finalEnemyWeights,
+    cardById,
+    seed: 99123
+  });
+  const sBasics = dragSession.hands[0].filter((c) => c.isPokemon === 1 && c.stage === 0 && (c.metaHi & 4) === 0);
+  assert.ok(sBasics.length >= 1);
+  const setupDrops = computePlayDropZones(dragSession, { kind: "hand", uid: sBasics[0].uid });
+  assert.equal(setupDrops.length, 4, "Setup Basic drag highlights Active + all 3 Bench sockets");
+  assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 0), "Drag Basic directly into Active");
+  assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 3), "Drag Active Basic directly into Bench slot 3");
+  assert.equal(dragSession.board[0][3].occ, true);
+  assert.equal(dragSession.board[0][0].occ, false);
+  assert.ok(playerSetupReturnToHand(dragSession, 3), "Drag Bench card back to hand tray");
+  assert.equal(dragSession.board[0][3].occ, false);
+  assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 0));
+  assert.ok(confirmPlayerSetup(dragSession));
+  while (dragSession.phase === "ai_turn") stepAiTurn(dragSession);
+  if (dragSession.phase === "player_turn") {
+    const t2Legal = getLegalActions(dragSession, 0);
+    const eDrop = computePlayDropZones(dragSession, { kind: "energy" });
+    if (dragSession.turnEnergyType < 8 && !dragSession.energyAttached) {
+      assert.ok(eDrop.length >= 1 && eDrop.every((d) => d.zoneType === "board" && d.side === 0), "Energy orb drag targets player board slots");
+      applyPlayAction(dragSession, 0, eDrop[0].action);
+      assert.equal(dragSession.energyAttached, true);
+    }
+    const benchBasicAct = t2Legal.find((a) => a.kind === "place_basic");
+    if (benchBasicAct && !dragSession.board[0][3].occ) {
+      const bDrops = computePlayDropZones(dragSession, { kind: "hand", uid: benchBasicAct.uid });
+      const slot3Drop = bDrops.find((d) => d.zoneType === "board" && d.side === 0 && d.slot === 3);
+      assert.ok(slot3Drop, "Basic Pokemon drag must allow choosing empty Bench slot 3 directly");
+      applyPlayAction(dragSession, 0, slot3Drop.action);
+      assert.ok(dragSession.board[0][3].occ, "Dropped Basic must land in exact chosen Bench slot 3");
+    }
   }
 });

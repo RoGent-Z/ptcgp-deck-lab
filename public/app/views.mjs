@@ -184,6 +184,8 @@ export const uiState = {
     playPendingAction: null,
     playShowHint: false,
     playShowFullLog: false,
+    playShowDrawer: false,
+    playActiveMenu: false,
     playAbortCtrl: null,
     playAiBusy: false
   },
@@ -1392,8 +1394,8 @@ function renderPlayStatusPills(status) {
 
 function resolveArenaSlotTargetKind(session, side, slotIdx, pending) {
   if (!pending) return false;
-  if (pending.kind === 'attach_energy_pick') {
-    return side === 0 && Boolean(session.board[0][slotIdx]?.occ);
+  if (pending.kind === 'attach_energy_pick' || pending.kind === 'retreat_pick') {
+    return side === 0 && (pending.kind === 'retreat_pick' ? (Array.isArray(pending.targets) && pending.targets.includes(slotIdx)) : Boolean(session.board[0][slotIdx]?.occ));
   }
   if (pending.kind === 'pick_evolve_slot') {
     return side === 0 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
@@ -1412,13 +1414,16 @@ function resolveArenaSlotTargetKind(session, side, slotIdx, pending) {
   return false;
 }
 
-function renderArenaSlot(session, side, slotIdx, pending) {
+function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   const slot = session.board[side][slotIdx];
   const isActive = slotIdx === 0;
   const roleLabel = isActive ? '戰鬥場' : `備戰 ${slotIdx}`;
+  const dropZoneAttrs = `data-drop-zone="board" data-side="${side}" data-slot="${slotIdx}"`;
+
   if (!slot?.occ) {
     return `
-      <div class="play-slot is-empty ${isActive ? 'is-active-slot' : 'is-bench-slot'}">
+      <div class="ptcgp-socket play-slot is-empty ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'}" ${dropZoneAttrs}>
+        <span class="ptcgp-socket-ring" aria-hidden="true"></span>
         <span class="play-slot-empty-tag">${roleLabel}</span>
       </div>
     `;
@@ -1428,7 +1433,9 @@ function renderArenaSlot(session, side, slotIdx, pending) {
   const hpPct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
   const hpTone = hpPct <= 30 ? 'is-low' : hpPct <= 60 ? 'is-mid' : '';
   const energies = decodeSlotEnergyList(slot);
-  const energyHtml = energies.map((e) => renderEnergyToken(e, 'sm')).join('');
+  const energyHtml = energies.length <= 6
+    ? energies.map((e) => renderEnergyToken(e, 'sm')).join('')
+    : `${energies.slice(0, 5).map((e) => renderEnergyToken(e, 'sm')).join('')}<span class="ptcgp-e-more">+${energies.length - 5}</span>`;
   const tools = [slot.toolName1, slot.toolName2].filter(Boolean);
   const toolHtml = tools.length
     ? `<div class="play-slot-tools">${tools.map((t) => `<span class="play-tool-tag">${esc(t)}</span>`).join('')}</div>`
@@ -1438,7 +1445,6 @@ function renderArenaSlot(session, side, slotIdx, pending) {
   let isTarget = false;
   let actionAttr = '';
   if (session.phase === 'setup' && side === 0 && slotIdx > 0) {
-    isTarget = true;
     actionAttr = `data-action="play-setup-card" data-uid="${esc(slot.card.uid)}"`;
   } else if (session.phase === 'need_promote' && side === 0 && slotIdx > 0) {
     isTarget = true;
@@ -1449,35 +1455,64 @@ function renderArenaSlot(session, side, slotIdx, pending) {
   } else if (resolveArenaSlotTargetKind(session, side, slotIdx, pending)) {
     isTarget = true;
     actionAttr = `data-action="play-pick-target" data-side="${side}" data-slot="${slotIdx}"`;
+  } else if (side === 0 && isActive && session.phase === 'player_turn' && session.cur === 0 && !dragCtx.aiBusy) {
+    actionAttr = `data-action="play-toggle-active-menu"`;
+  }
+
+  let dragAttrs = '';
+  if (session.phase === 'setup' && side === 0) {
+    dragAttrs = `data-drag-kind="setup-board" data-uid="${esc(slot.card.uid)}" data-slot="${slotIdx}"`;
+  } else if (side === 0 && session.phase === 'player_turn' && session.cur === 0 && !dragCtx.aiBusy) {
+    if (isActive && (dragCtx.canRetreat || dragCtx.canAttack)) {
+      dragAttrs = `data-drag-kind="board-active" data-slot="0" data-uid="${esc(slot.card.uid)}"`;
+    } else if (!isActive && dragCtx.canRetreat) {
+      dragAttrs = `data-drag-kind="board-bench" data-slot="${slotIdx}" data-uid="${esc(slot.card.uid)}"`;
+    }
   }
 
   return `
     <div
-      class="play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${isTarget ? 'is-targetable' : ''}"
+      class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${dragAttrs ? 'is-draggable' : ''}"
+      ${dropZoneAttrs}
       ${actionAttr}
+      ${dragAttrs}
     >
-      <div class="play-slot-top">
-        <span class="play-slot-badge ${isActive ? 'is-active-badge' : ''}">${roleLabel}</span>
-        ${isActive ? `<span class="play-slot-retreat">撤退 ${retreatVal}</span>` : ''}
-        <button class="play-mini-info" type="button" data-action="inspect-card" data-id="${esc(slot.card.cardId)}" title="查看卡牌詳情">詳</button>
+      ${renderCardImgTag(rawCard, { cls: 'ptcgp-slot-art' })}
+      <div class="ptcgp-hp-badge">
+        <div class="ptcgp-hp-line">
+          <small>HP</small>
+          <strong>${Math.max(0, slot.hp)}</strong>
+        </div>
+        <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
       </div>
-      <div class="play-slot-main">
-        <div class="play-slot-thumb">
-          ${renderCardImgTag(rawCard, { cls: 'play-slot-img' })}
-        </div>
-        <div class="play-slot-meta">
-          <div class="play-slot-name" title="${esc(slot.card.name)}">${esc(slot.card.name)}</div>
-          <div class="play-hp-row">
-            <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
-            <span class="play-hp-num">${Math.max(0, slot.hp)}/${slot.maxHp}</span>
-          </div>
-          ${energies.length ? `<div class="play-slot-energies">${energyHtml}</div>` : '<div class="play-slot-no-e">0 能</div>'}
-          ${toolHtml}
-          ${renderPlayStatusPills(slot.status)}
-        </div>
+      ${isActive ? `<span class="ptcgp-retreat-pill">撤退 ${retreatVal}</span>` : ''}
+      <button class="play-mini-info" type="button" data-action="inspect-card" data-id="${esc(slot.card.cardId)}" title="查看卡牌詳情">詳</button>
+      <div class="ptcgp-slot-foot">
+        ${toolHtml}
+        ${renderPlayStatusPills(slot.status)}
+        ${energies.length ? `<div class="play-slot-energies">${energyHtml}</div>` : ''}
       </div>
     </div>
   `;
+}
+
+export function buildPlayDiscardModal(side, session) {
+  const list = [...(session?.discards?.[side] || [])].reverse();
+  if (!list.length) {
+    return `<div class="empty-box is-compact"><strong>棄牌區目前為空</strong></div>`;
+  }
+  const rows = list.map((c) => {
+    const raw = state.cardsById.get(c.cardId) || c.card;
+    const thumb = raw ? renderCardImgTag(raw, { cls: 'rep-thumb' }) : '';
+    return `
+      <li class="rep-row" data-action="inspect-card" data-id="${esc(c.cardId)}" role="button" tabindex="0">
+        ${thumb ? `<span class="rep-thumb-wrap">${thumb}</span>` : ''}
+        <span class="rep-id">${esc(c.cardId)}</span>
+        <span class="rep-name">${esc(c.name)}</span>
+      </li>
+    `;
+  }).join('');
+  return `<ul class="rep-list qr-preview-list">${rows}</ul>`;
 }
 
 export function renderPlayArenaSection() {
@@ -1569,21 +1604,17 @@ export function renderPlayArenaSection() {
     `;
   }
 
-  // Energy Zone bar
+  // Energy Zone bar (PTCGP glowing bottom-right emitter)
   const curEnergyKey = s.turnEnergyType < 8 ? ENERGY_KEYS[s.turnEnergyType] : null;
   const nxtEnergyKey = s.nextEnergyType?.[0] < 8 ? ENERGY_KEYS[s.nextEnergyType[0]] : 'colorless';
-  let curEnergyStatus = '本回合可附著';
+  let curEnergyStatus = '可附能';
   if (s.phase === 'setup') curEnergyStatus = '開局後產生';
   else if (s.turn === 1 && s.firstPlayer === 0) curEnergyStatus = '首回合先攻不可附能';
-  else if (s.energyAttached) curEnergyStatus = '本回合已附著';
+  else if (s.energyAttached) curEnergyStatus = '已附能';
 
-  const energyButtonsHtml = isPlayerTurn && legalEnergies.length
-    ? legalEnergies.map((ea) => `
-        <button class="play-action-chip" type="button" data-action="play-run-action" data-key="${esc(ea.key)}">
-          ${renderEnergyToken(ENERGY_KEYS[ea.etype] || 'colorless', 'sm')} → ${esc(ea.targetCard?.name || '寶可夢')}
-        </button>
-      `).join('')
-    : '';
+  const aiCurEnergyKey = s.cur === 1 && s.turnEnergyType < 8
+    ? ENERGY_KEYS[s.turnEnergyType]
+    : (ENERGY_KEYS[s.nextEnergyType?.[1] ?? 1] || 'colorless');
 
   // Attacks bar
   const atkButtonsHtml = (activePlayerCard?.attacks || []).map((atk, ai) => {
@@ -1609,8 +1640,9 @@ export function renderPlayArenaSection() {
     `;
   }).join('');
 
-  // Hand cards
-  const handHtml = s.hands[0].map((hc) => {
+  // Hand cards (fanned PTCGP tray)
+  const handCount = s.hands[0].length;
+  const handHtml = s.hands[0].map((hc, idx) => {
     const raw = state.cardsById.get(hc.cardId) || hc.card;
     const setupBasicOk = s.phase === 'setup' && hc.isPokemon === 1 && hc.stage === 0 && (hc.metaHi & 4) === 0 && s.board[0].some((x) => !x.occ);
     const acts = handActionMap.get(hc.uid) || [];
@@ -1618,20 +1650,80 @@ export function renderPlayArenaSection() {
     const kindAction = s.phase === 'setup'
       ? (setupBasicOk ? `data-action="play-setup-card" data-uid="${esc(hc.uid)}"` : '')
       : (playable ? `data-action="play-hand-card" data-uid="${esc(hc.uid)}"` : '');
-    const hintTag = acts[0]?.kind === 'evolve' ? '可進化' : (acts[0]?.kind === 'place_basic' ? '放備戰' : (acts.length ? '可使用' : ''));
+    let hintTag = '';
+    if (playable) {
+      if (s.phase === 'setup') hintTag = '出戰';
+      else if (acts[0]?.kind === 'evolve') hintTag = '進化';
+      else if (acts[0]?.kind === 'place_basic') hintTag = '備戰';
+      else if (acts[0]?.trnKind === 5) hintTag = '道具';
+      else if (acts[0]?.trnKind === 7) hintTag = '場地';
+      else hintTag = '使用';
+    }
+    const mid = (handCount - 1) / 2;
+    const deg = handCount > 1 ? ((idx - mid) * 2.2).toFixed(1) : '0';
     return `
-      <div class="play-hand-card ${playable ? 'is-playable' : ''}" ${kindAction} role="button" tabindex="0">
+      <div
+        class="play-hand-card ptcgp-hand-card ${playable ? 'is-playable' : ''}"
+        style="--fan-deg:${deg}deg"
+        ${kindAction}
+        ${playable ? `data-drag-kind="hand" data-uid="${esc(hc.uid)}" data-card-id="${esc(hc.cardId)}"` : ''}
+        role="button"
+        tabindex="0"
+      >
         ${renderCardImgTag(raw, { cls: 'play-hand-img' })}
-        <span class="play-hand-name">${esc(hc.name)}</span>
-        ${playable && (s.phase === 'setup' ? '首發/備戰' : hintTag)
-          ? `<span class="play-hand-tag">${s.phase === 'setup' ? '派上場' : hintTag}</span>`
-          : ''}
+        ${hintTag ? `<span class="play-hand-tag">${hintTag}</span>` : ''}
         <button class="play-mini-info is-hand" type="button" data-action="inspect-card" data-id="${esc(hc.cardId)}" title="查看卡牌詳情">詳</button>
       </div>
     `;
   }).join('');
 
-  const logsSlice = uiState.battle.playShowFullLog ? [...s.logs].reverse() : [...s.logs].slice(-12).reverse();
+  const aiHandBackCount = Math.min(10, s.hands[1].length);
+  const aiHandBacksHtml = Array.from({ length: aiHandBackCount }, (_, i) => {
+    const mid = (aiHandBackCount - 1) / 2;
+    const deg = aiHandBackCount > 1 ? ((mid - i) * 3.2).toFixed(1) : '0';
+    return `<span class="ptcgp-cardback" style="--fan-deg:${deg}deg" aria-hidden="true"></span>`;
+  }).join('');
+
+  const dragCtx = {
+    aiBusy: uiState.battle.playAiBusy,
+    canRetreat: legalRetreats.length > 0,
+    canAttack: legalAttacks.size > 0
+  };
+
+  const prizePips = (count, tone) => [0, 1, 2].map((i) => `<span class="ptcgp-pip ${i < count ? `is-on ${tone}` : ''}"></span>`).join('');
+  const stadiumCard = s.stadiumCardId ? state.cardsById.get(s.stadiumCardId) : null;
+  const playerTopDisc = s.discards[0]?.[s.discards[0].length - 1];
+  const aiTopDisc = s.discards[1]?.[s.discards[1].length - 1];
+  const playerDiscThumb = playerTopDisc ? (state.cardsById.get(playerTopDisc.cardId) || playerTopDisc.card) : null;
+  const aiDiscThumb = aiTopDisc ? (state.cardsById.get(aiTopDisc.cardId) || aiTopDisc.card) : null;
+
+  const activeSheetHtml = uiState.battle.playActiveMenu && isPlayerTurn && activePlayerCard
+    ? `
+      <div class="ptcgp-active-sheet" data-action="play-close-active-menu" role="dialog" aria-label="${esc(activePlayerCard.name)}">
+        <div class="ptcgp-active-sheet-card">
+          ${renderCardImgTag(activePlayerCard, { cls: 'ptcgp-sheet-img' })}
+          <div class="ptcgp-active-sheet-cmds">
+            <div class="ptcgp-sheet-head">
+              <strong>${esc(activePlayerCard.name)}</strong>
+              <button class="mini-reset" type="button" data-action="play-toggle-active-menu">關閉</button>
+            </div>
+            ${atkButtonsHtml}
+            <div class="ptcgp-sheet-sub">
+              ${legalAbilities.filter((ab) => ab.boardSlot === 0).map((ab) => `
+                <button class="play-action-chip is-ability" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">${esc(ab.label)}</button>
+              `).join('')}
+              ${legalRetreats.length ? `
+                <button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退（需 ${effRetreatCost(s, 0)} 能）</button>
+              ` : ''}
+              <button class="btn btn-outline" type="button" data-action="inspect-card" data-id="${esc(activePlayerCard.id)}">查看詳情</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `
+    : '';
+
+  const logsSlice = uiState.battle.playShowFullLog ? [...s.logs].reverse() : [...s.logs].slice(-14).reverse();
   const logsHtml = logsSlice.map((entry) => `
     <li class="play-log-item is-${esc(entry.actor === 0 ? 'me' : entry.actor === 1 ? 'ai' : 'sys')}">
       <span class="play-log-turn">T${entry.turn}</span>
@@ -1640,105 +1732,150 @@ export function renderPlayArenaSection() {
   `).join('');
 
   return `
-    <div class="play-arena" id="play-arena-shell">
+    <div class="play-arena ptcgp-stage" id="play-arena-shell">
       <div class="play-topbar panel">
         <div class="play-top-left">
-          <span class="play-turn-badge ${s.cur === 0 ? 'is-me' : 'is-ai'}">回合 ${s.turn} · ${phaseTag}</span>
-          <span class="play-score-pill">玩家 <b>${s.points[0]}</b>/3 — AI <b>${s.points[1]}</b>/3</span>
-          ${s.stadiumName ? `<span class="play-stadium-pill">競技場：${esc(s.stadiumName)}</span>` : ''}
+          <span class="play-turn-badge ${s.cur === 0 ? 'is-me' : 'is-ai'}">T${s.turn} · ${phaseTag}</span>
+          <span class="play-score-pill">${esc(s.playerDeckName)} vs ${esc(s.aiDeckName)}</span>
         </div>
         <div class="play-top-actions">
-          <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示：關'}</button>
-          <button class="btn btn-outline" type="button" data-action="play-rematch">重新開局</button>
-          <button class="btn btn-outline" type="button" data-action="play-exit">返回選牌</button>
+          <button class="mini-pill ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer">戰報 (${s.logs.length})</button>
+          <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
+          <button class="btn btn-outline" type="button" data-action="play-rematch">重開</button>
+          <button class="btn btn-outline" type="button" data-action="play-exit">離開</button>
         </div>
       </div>
 
       ${promptStripHtml}
 
-      <div class="play-layout">
-        <section class="panel play-board">
-          <div class="play-zone-meta">
-            <strong>AI：${esc(s.aiDeckName)}</strong>
-            <span class="play-zone-counts">手牌 ${s.hands[1].length} · 牌庫 ${s.libs[1].length} · 棄牌 ${s.discards[1].length}</span>
-          </div>
-          <div class="play-bench-row is-ai">
-            ${[1, 2, 3].map((idx) => renderArenaSlot(s, 1, idx, pending)).join('')}
-          </div>
-          <div class="play-active-row">
-            ${renderArenaSlot(s, 1, 0, pending)}
-          </div>
-
-          <div class="play-center-divider">
-            <span>${s.stadiumName ? `競技場：${esc(s.stadiumName)}` : '戰鬥前線'}</span>
-          </div>
-
-          <div class="play-active-row">
-            ${renderArenaSlot(s, 0, 0, pending)}
-          </div>
-          <div class="play-bench-row is-player">
-            ${[1, 2, 3].map((idx) => renderArenaSlot(s, 0, idx, pending)).join('')}
-          </div>
-          <div class="play-zone-meta">
-            <strong>玩家：${esc(s.playerDeckName)}</strong>
-            <span class="play-zone-counts">手牌 ${s.hands[0].length} · 牌庫 ${s.libs[0].length} · 棄牌 ${s.discards[0].length}</span>
-          </div>
-
-          <div class="play-controls-box">
-            <div class="play-energy-zone">
-              <div class="play-ez-cur">
-                <span class="play-ez-label">本回合能量</span>
-                ${curEnergyKey
-                  ? `<button class="play-ez-orb ${isPlayerTurn && legalEnergies.length ? 'is-ready' : ''}" type="button" data-action="play-start-attach" ${isPlayerTurn && legalEnergies.length ? '' : 'disabled'}>${renderEnergyToken(curEnergyKey, 'md')}</button>`
-                  : '<span class="play-ez-empty">—</span>'}
-                <span class="play-ez-status">${curEnergyStatus}</span>
+      <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
+        <section class="ptcgp-mat play-board" data-drop-zone="field">
+          <!-- AI 頂端手牌與牌庫/棄牌 -->
+          <div class="ptcgp-opp-edge">
+            <div class="ptcgp-piles">
+              <div class="ptcgp-pile is-deck" title="AI 牌庫">
+                <span class="ptcgp-cardback is-mini"></span>
+                <b>${s.libs[1].length}</b>
               </div>
-              <div class="play-ez-next">
-                <span class="play-ez-label">下回合</span>
-                ${renderEnergyToken(nxtEnergyKey, 'sm')}
-                <span>${esc(ENERGY_ZH[s.nextEnergyType?.[0] ?? 1] || '')}</span>
-              </div>
+              <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="1" title="AI 棄牌區">
+                ${aiDiscThumb ? renderCardImgTag(aiDiscThumb, { cls: 'ptcgp-pile-img' }) : '<span class="ptcgp-pile-empty">棄牌</span>'}
+                <b>${s.discards[1].length}</b>
+              </button>
             </div>
+            <div class="ptcgp-opp-hand" aria-label="AI 手牌 ${s.hands[1].length} 張">
+              <div class="ptcgp-opp-backs">${aiHandBacksHtml || '<span class="ptcgp-hand-zero">0</span>'}</div>
+              <span class="ptcgp-hand-cnt">${s.hands[1].length}</span>
+            </div>
+            <div class="ptcgp-opp-ez" title="AI 下回合能量">
+              ${renderEnergyToken(aiCurEnergyKey, 'sm')}
+              <span>AI</span>
+            </div>
+          </div>
 
-            ${recommended ? `
-              <div class="play-hint-bar">
-                <span>建議步驟：<b>${esc(recommended.label)}</b></span>
-                <button class="mini-pill is-on" type="button" data-action="play-run-recommended">執行建議</button>
-              </div>
-            ` : ''}
+          <!-- AI 備戰席與戰鬥場 -->
+          <div class="ptcgp-zone-ai">
+            <div class="play-bench-row ptcgp-bench is-ai">
+              ${[1, 2, 3].map((idx) => renderArenaSlot(s, 1, idx, pending, dragCtx)).join('')}
+            </div>
+            <div class="play-active-row ptcgp-active-row is-ai">
+              ${renderArenaSlot(s, 1, 0, pending, dragCtx)}
+            </div>
+          </div>
 
-            <div class="play-cmd-section">
-              <div class="play-atk-row">${atkButtonsHtml}</div>
-              ${(energyButtonsHtml || legalAbilities.length || legalRetreats.length || isPlayerTurn) ? `
+          <!-- 中央地平線：分數點 / 競技場 / 結束回合鈕 -->
+          <div class="ptcgp-horizon">
+            <div class="ptcgp-prizes">
+              <div class="ptcgp-prize-row is-ai">${prizePips(s.points[1], 'is-ai')}<small>${s.points[1]}/3</small></div>
+              <div class="ptcgp-prize-row is-me">${prizePips(s.points[0], 'is-me')}<small>${s.points[0]}/3</small></div>
+            </div>
+            <div class="ptcgp-stadium-wrap">
+              ${s.stadiumName
+                ? `<button class="ptcgp-stadium-card" type="button" data-action="inspect-card" data-id="${esc(s.stadiumCardId || '')}">
+                     ${stadiumCard ? renderCardImgTag(stadiumCard, { cls: 'ptcgp-stadium-thumb' }) : ''}
+                     <span>${esc(s.stadiumName)}</span>
+                   </button>`
+                : '<span class="ptcgp-stadium-empty">競技場</span>'}
+            </div>
+            <div class="ptcgp-turn-ctrl">
+              ${isPlayerTurn
+                ? `<button class="ptcgp-turn-btn play-end-btn" type="button" data-action="play-run-action" data-key="end_turn">結束回合</button>`
+                : `<span class="ptcgp-turn-btn is-wait">${s.phase === 'ai_turn' ? 'AI 回合' : phaseTag}</span>`}
+            </div>
+          </div>
+
+          <!-- 玩家戰鬥場與備戰席 -->
+          <div class="ptcgp-zone-player">
+            <div class="play-active-row ptcgp-active-row is-player">
+              ${renderArenaSlot(s, 0, 0, pending, dragCtx)}
+            </div>
+            <div class="play-bench-row ptcgp-bench is-player">
+              ${[1, 2, 3].map((idx) => renderArenaSlot(s, 0, idx, pending, dragCtx)).join('')}
+            </div>
+          </div>
+
+          <!-- 快捷指令列（招式 / 特性 / 撤退 / AI 提示） -->
+          ${(atkButtonsHtml || legalAbilities.length || legalRetreats.length || recommended) ? `
+            <div class="ptcgp-cmd-dock">
+              ${recommended ? `
+                <div class="play-hint-bar">
+                  <span>建議：<b>${esc(recommended.label)}</b></span>
+                  <button class="mini-pill is-on" type="button" data-action="play-run-recommended">執行</button>
+                </div>
+              ` : ''}
+              ${atkButtonsHtml ? `<div class="play-atk-row">${atkButtonsHtml}</div>` : ''}
+              ${(legalAbilities.length || legalRetreats.length) ? `
                 <div class="play-misc-actions">
-                  ${energyButtonsHtml}
                   ${legalAbilities.map((ab) => `
                     <button class="play-action-chip is-ability" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">${esc(ab.label)}</button>
                   `).join('')}
-                  ${legalRetreats.map((ret) => `
-                    <button class="play-action-chip is-retreat" type="button" data-action="play-run-action" data-key="${esc(ret.key)}">${esc(ret.label)}</button>
-                  `).join('')}
-                  ${isPlayerTurn ? `
-                    <button class="btn btn-primary play-end-btn" type="button" data-action="play-run-action" data-key="end_turn">結束回合</button>
+                  ${legalRetreats.length ? `
+                    <button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退（${effRetreatCost(s, 0)} 能）</button>
                   ` : ''}
                 </div>
               ` : ''}
             </div>
+          ` : ''}
 
-            <div class="play-hand-wrap">
-              <div class="play-hand-head">
-                <strong>我的手牌（${s.hands[0].length}）</strong>
-                <span>${s.supporterUsed ? '支援者已使用' : ''}</span>
+          <!-- 玩家底欄：牌庫/棄牌 + 扇形手牌 + 發光能量區 -->
+          <div class="ptcgp-player-edge">
+            <div class="ptcgp-piles">
+              <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="0" title="我方棄牌區">
+                ${playerDiscThumb ? renderCardImgTag(playerDiscThumb, { cls: 'ptcgp-pile-img' }) : '<span class="ptcgp-pile-empty">棄牌</span>'}
+                <b>${s.discards[0].length}</b>
+              </button>
+              <div class="ptcgp-pile is-deck" title="我方牌庫">
+                <span class="ptcgp-cardback is-mini"></span>
+                <b>${s.libs[0].length}</b>
               </div>
-              <div class="play-hand">${handHtml || '<span class="muted">無手牌</span>'}</div>
+            </div>
+
+            <div class="play-hand ptcgp-hand" data-drop-zone="setup-hand">
+              ${handHtml || '<span class="muted">無手牌</span>'}
+            </div>
+
+            <div class="play-energy-zone ptcgp-ez">
+              <div class="ptcgp-ez-orbs">
+                ${curEnergyKey
+                  ? `<button class="play-ez-orb ${isPlayerTurn && legalEnergies.length ? 'is-ready' : ''}" type="button" data-action="play-start-attach" ${isPlayerTurn && legalEnergies.length ? 'data-drag-kind="energy"' : ''} ${isPlayerTurn && legalEnergies.length ? '' : 'disabled'}>${renderEnergyToken(curEnergyKey, 'md')}</button>`
+                  : '<span class="play-ez-empty">—</span>'}
+                <div class="ptcgp-ez-next" title="下回合能量">
+                  <small>下回</small>
+                  ${renderEnergyToken(nxtEnergyKey, 'sm')}
+                </div>
+              </div>
+              <span class="play-ez-status">${curEnergyStatus}</span>
             </div>
           </div>
+
+          ${activeSheetHtml}
         </section>
 
         <aside class="panel play-log-panel">
           <div class="play-log-head">
             <strong>對戰紀錄</strong>
-            ${s.logs.length > 12 ? `<button class="text-link" type="button" data-action="play-toggle-log">${uiState.battle.playShowFullLog ? '僅看最近' : `全部 (${s.logs.length})`}</button>` : ''}
+            <div class="actions">
+              ${s.logs.length > 14 ? `<button class="text-link" type="button" data-action="play-toggle-log">${uiState.battle.playShowFullLog ? '僅看最近' : `全部 (${s.logs.length})`}</button>` : ''}
+            </div>
           </div>
           <ol class="play-log-list">${logsHtml}</ol>
         </aside>

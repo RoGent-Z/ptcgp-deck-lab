@@ -371,6 +371,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     buildAccountModal,
     buildCardDetailModal,
     buildCollectionToolsModal,
+    buildPlayDiscardModal,
     buildQrExportModal,
     buildQrImportModal,
     filterCatalogCards,
@@ -619,6 +620,12 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSession = liveSession;
     const playArenaSetupHtml = renderBattle();
     assert.match(playArenaSetupHtml, /id="play-arena-shell"/);
+    assert.match(playArenaSetupHtml, /ptcgp-mat/);
+    assert.match(playArenaSetupHtml, /ptcgp-horizon/);
+    assert.match(playArenaSetupHtml, /ptcgp-prizes/);
+    assert.match(playArenaSetupHtml, /data-drag-kind="hand"/);
+    assert.match(playArenaSetupHtml, /data-drop-zone="board"/);
+    assert.match(playArenaSetupHtml, /data-drop-zone="field"/);
     assert.match(playArenaSetupHtml, /自動佈陣/);
     assert.match(playArenaSetupHtml, /確定開局/);
 
@@ -630,6 +637,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArenaTurnHtml, /play-atk-btn/);
     assert.match(playArenaTurnHtml, /結束回合/);
     assert.match(playArenaTurnHtml, /play-log-list/);
+    assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);
 
     assert.match(renderDecks(), /data-action="deck-to-play"/);
 

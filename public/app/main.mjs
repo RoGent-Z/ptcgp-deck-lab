@@ -17,6 +17,7 @@ import {
   bindCardImageFallback,
   bindFoilEffects,
   esc,
+  renderEnergyToken,
   resolveFeaturedPokemon,
   sortDeckEntriesPtcgpDefault
 } from './cardface.mjs';
@@ -73,11 +74,15 @@ import {
 import {
   applyPlayAction,
   autoSetupPlayer,
+  computePlayDropZones,
   confirmPlayerSetup,
   createPlaySession,
+  ENERGY_KEYS,
   ENERGY_ZH,
   getLegalActions,
   getRecommendedAction,
+  playerSetupPlaceAtSlot,
+  playerSetupReturnToHand,
   playerSetupSetActive,
   playerSetupToggleBench,
   resolveGustChoice,
@@ -91,6 +96,7 @@ import {
   buildCollectionToolsModal,
   buildDeckShowcaseModal,
   buildMetaDetailModal,
+  buildPlayDiscardModal,
   buildQrExportModal,
   buildQrImportModal,
   filterCatalogCards,
@@ -605,8 +611,66 @@ function mutateDraftCard(id, delta) {
 }
 
 let playAiTimer = null;
+let playDrag = null;
+let suppressPlayClickUntil = 0;
+
+function clearPlayDragVisuals() {
+  document.querySelectorAll('.ptcgp-drag-ghost').forEach((el) => el.remove());
+  document.querySelectorAll('.is-drag-source, .is-drop-valid, .is-drop-hover').forEach((el) => {
+    el.classList.remove('is-drag-source', 'is-drop-valid', 'is-drop-hover');
+  });
+}
+
+function cancelPlayDrag() {
+  playDrag = null;
+  clearPlayDragVisuals();
+}
+
+function matchDropEntry(zoneEl, drops) {
+  if (!zoneEl || !drops?.length) return null;
+  const zType = zoneEl.dataset.dropZone;
+  if (zType === 'board') {
+    const side = Number(zoneEl.dataset.side);
+    const slot = Number(zoneEl.dataset.slot);
+    return drops.find((d) => d.zoneType === 'board' && d.side === side && d.slot === slot) || null;
+  }
+  if (zType === 'setup-hand') {
+    return drops.find((d) => d.zoneType === 'setup-hand') || null;
+  }
+  if (zType === 'field') {
+    return drops.find((d) => d.zoneType === 'field') || null;
+  }
+  return null;
+}
+
+function findValidDropElements(drops) {
+  const result = [];
+  for (const el of document.querySelectorAll('#play-arena-shell [data-drop-zone]')) {
+    if (matchDropEntry(el, drops)) result.push(el);
+  }
+  return result;
+}
+
+function findDropAtPoint(drag, x, y) {
+  const els = document.elementsFromPoint(x, y);
+  // Prioritize specific card/hand drop zones before whole playfield fallback
+  for (const el of els) {
+    if (el.classList?.contains('is-drop-valid') && el.dataset.dropZone !== 'field') {
+      const entry = matchDropEntry(el, drag.drops);
+      if (entry) return { el, entry };
+    }
+  }
+  for (const el of els) {
+    if (el.classList?.contains('is-drop-valid') && el.dataset.dropZone === 'field') {
+      const entry = matchDropEntry(el, drag.drops);
+      if (entry) return { el, entry };
+    }
+  }
+  return null;
+}
 
 function stopPlayAiLoop() {
+  cancelPlayDrag();
   if (playAiTimer) {
     clearTimeout(playAiTimer);
     playAiTimer = null;
@@ -615,6 +679,7 @@ function stopPlayAiLoop() {
 }
 
 function refreshPlayView() {
+  cancelPlayDrag();
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
   const shell = document.getElementById('play-arena-shell');
   if (shell) {
@@ -665,6 +730,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
     ensureCardCoverage(coverIds);
   }
   uiState.battle.playPendingAction = null;
+  uiState.battle.playActiveMenu = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playSession = createPlaySession({
     playerDeck,
@@ -708,6 +774,7 @@ function dispatchPlayerAction(action) {
     }
   }
   uiState.battle.playPendingAction = null;
+  uiState.battle.playActiveMenu = false;
   applyPlayAction(s, 0, action);
   refreshPlayView();
   if (s.phase === 'ai_turn' && s.cur === 1) {
@@ -1901,7 +1968,7 @@ async function handleAction(el) {
       if (act) dispatchPlayerAction(act);
       return;
     }
-    if (pending.kind === 'pick_evolve_slot') {
+    if (pending.kind === 'pick_evolve_slot' || pending.kind === 'retreat_pick') {
       const act = pending.variantsBySlot?.[slotIdx];
       if (act) dispatchPlayerAction(act);
       return;
@@ -1947,6 +2014,54 @@ async function handleAction(el) {
   if (action === 'play-toggle-hint') {
     uiState.battle.playShowHint = !uiState.battle.playShowHint;
     refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-toggle-drawer') {
+    uiState.battle.playShowDrawer = !uiState.battle.playShowDrawer;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-toggle-active-menu') {
+    uiState.battle.playActiveMenu = !uiState.battle.playActiveMenu;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-close-active-menu') {
+    if (uiState.battle.playActiveMenu) {
+      uiState.battle.playActiveMenu = false;
+      refreshPlayView();
+    }
+    return;
+  }
+
+  if (action === 'play-start-retreat') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    uiState.battle.playActiveMenu = false;
+    const retreats = getLegalActions(s, 0).filter((a) => a.kind === 'retreat');
+    if (!retreats.length) return;
+    if (retreats.length === 1) {
+      dispatchPlayerAction(retreats[0]);
+    } else {
+      uiState.battle.playPendingAction = {
+        kind: 'retreat_pick',
+        label: '請選擇接替出戰的備戰寶可夢',
+        targets: retreats.map((r) => r.benchSlot),
+        variantsBySlot: Object.fromEntries(retreats.map((r) => [r.benchSlot, r]))
+      };
+      refreshPlayView();
+    }
+    return;
+  }
+
+  if (action === 'play-open-discard') {
+    const s = uiState.battle.playSession;
+    if (!s) return;
+    const side = Number(el.dataset.side || 0);
+    openModal(`${side === 0 ? '我方' : 'AI '}棄牌區 (${s.discards[side].length})`, buildPlayDiscardModal(side, s));
     return;
   }
 
@@ -2271,7 +2386,136 @@ async function handleAction(el) {
 }
 
 // 全局事件绑定
+document.addEventListener('pointerdown', (e) => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  if (e.target.closest?.('[data-action="inspect-card"]')) return;
+  const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
+  const s = uiState.battle.playSession;
+  if (!srcEl || !s || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
+  const spec = {
+    kind: srcEl.dataset.dragKind,
+    uid: Number(srcEl.dataset.uid || 0),
+    slot: srcEl.dataset.slot != null ? Number(srcEl.dataset.slot) : -1
+  };
+  const drops = computePlayDropZones(s, spec);
+  if (!drops.length) return;
+  cancelPlayDrag();
+  playDrag = {
+    pointerId: e.pointerId,
+    startX: e.clientX,
+    startY: e.clientY,
+    active: false,
+    srcEl,
+    spec,
+    drops,
+    ghostEl: null,
+    labelEl: null,
+    hoveredDrop: null,
+    hoverZoneEl: null
+  };
+});
+
+document.addEventListener('pointermove', (e) => {
+  if (!playDrag || e.pointerId !== playDrag.pointerId) return;
+  const s = uiState.battle.playSession;
+  if (!s) { cancelPlayDrag(); return; }
+  const dx = e.clientX - playDrag.startX;
+  const dy = e.clientY - playDrag.startY;
+
+  if (!playDrag.active) {
+    if (Math.hypot(dx, dy) < 8) return;
+    playDrag.active = true;
+    playDrag.srcEl.classList.add('is-drag-source');
+    for (const el of findValidDropElements(playDrag.drops)) {
+      el.classList.add('is-drop-valid');
+    }
+
+    const ghost = document.createElement('div');
+    ghost.className = 'ptcgp-drag-ghost';
+    if (playDrag.spec.kind === 'energy') {
+      const eKey = ENERGY_KEYS[s.turnEnergyType] || 'colorless';
+      ghost.innerHTML = `<div class="ptcgp-ghost-orb">${renderEnergyToken(eKey, 'md')}</div><span class="ptcgp-ghost-label">${esc(ENERGY_ZH[s.turnEnergyType] || '')}能量</span>`;
+    } else {
+      const imgSrc = playDrag.srcEl.querySelector('img')?.currentSrc || playDrag.srcEl.querySelector('img')?.src || '';
+      ghost.innerHTML = `<div class="ptcgp-ghost-card">${imgSrc ? `<img src="${esc(imgSrc)}" alt="">` : ''}</div><span class="ptcgp-ghost-label">${esc(playDrag.drops[0]?.label || '拖曳出牌')}</span>`;
+    }
+    ghost.style.left = `${e.clientX}px`;
+    ghost.style.top = `${e.clientY}px`;
+    document.body.appendChild(ghost);
+    playDrag.ghostEl = ghost;
+    playDrag.labelEl = ghost.querySelector('.ptcgp-ghost-label');
+  }
+
+  e.preventDefault();
+  if (playDrag.ghostEl) {
+    playDrag.ghostEl.style.left = `${e.clientX}px`;
+    playDrag.ghostEl.style.top = `${e.clientY}px`;
+  }
+
+  const hit = findDropAtPoint(playDrag, e.clientX, e.clientY);
+  if (playDrag.hoverZoneEl && playDrag.hoverZoneEl !== hit?.el) {
+    playDrag.hoverZoneEl.classList.remove('is-drop-hover');
+  }
+  playDrag.hoverZoneEl = hit?.el || null;
+  playDrag.hoveredDrop = hit?.entry || null;
+  if (playDrag.hoverZoneEl) playDrag.hoverZoneEl.classList.add('is-drop-hover');
+  if (playDrag.labelEl) {
+    if (playDrag.hoveredDrop) {
+      playDrag.labelEl.textContent = playDrag.hoveredDrop.label;
+      playDrag.labelEl.classList.add('is-hit');
+    } else {
+      playDrag.labelEl.textContent = playDrag.drops[0]?.label || '拖曳出牌';
+      playDrag.labelEl.classList.remove('is-hit');
+    }
+  }
+});
+
+document.addEventListener('pointerup', (e) => {
+  if (!playDrag || e.pointerId !== playDrag.pointerId) return;
+  const finished = playDrag;
+  playDrag = null;
+  if (!finished.active) {
+    clearPlayDragVisuals();
+    return;
+  }
+  suppressPlayClickUntil = performance.now() + 260;
+  const hit = finished.hoveredDrop
+    ? { entry: finished.hoveredDrop }
+    : findDropAtPoint(finished, e.clientX, e.clientY);
+  clearPlayDragVisuals();
+  const drop = hit?.entry;
+  const s = uiState.battle.playSession;
+  if (!drop || !s) return;
+
+  if (drop.setupOp === 'place') {
+    if (playerSetupPlaceAtSlot(s, finished.spec.uid, drop.slot)) refreshPlayView();
+  } else if (drop.setupOp === 'return') {
+    if (playerSetupReturnToHand(s, drop.srcSlot)) refreshPlayView();
+  } else if (drop.openActiveMenu) {
+    uiState.battle.playActiveMenu = true;
+    refreshPlayView();
+  } else if (drop.rareCandyPairs) {
+    if (drop.rareCandyPairs.length === 1) {
+      dispatchPlayerAction({ ...drop.rareCandyAction, rareCandyPair: drop.rareCandyPairs[0] });
+    } else {
+      uiState.battle.playPendingAction = { ...drop.rareCandyAction, targets: drop.rareCandyPairs };
+      refreshPlayView();
+    }
+  } else if (drop.action) {
+    dispatchPlayerAction(drop.action);
+  }
+});
+
+document.addEventListener('pointercancel', (e) => {
+  if (playDrag && e.pointerId === playDrag.pointerId) cancelPlayDrag();
+});
+
+window.addEventListener('blur', cancelPlayDrag);
+
 document.addEventListener('click', (e) => {
+  if (performance.now() < suppressPlayClickUntil && e.target.closest?.('#play-arena-shell')) {
+    return;
+  }
   const insidePicker = Boolean(e.target.closest?.('.tag-picker-wrap, .swiss-select-wrap'));
   if ((uiState.catalog.pokeTagOpen || uiState.openSelect) && !insidePicker) {
     uiState.catalog.pokeTagOpen = false;

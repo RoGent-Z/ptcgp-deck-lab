@@ -1366,6 +1366,7 @@ export function createPlaySession({
     delayedDmg: [0, 0],
     stadium: 0,
     stadiumName: '',
+    stadiumCardId: '',
     turn: 0,
     sideTurns: [0, 0],
     cur: firstPlayer === 1 ? 1 : 0,
@@ -1460,6 +1461,36 @@ export function autoSetupPlayer(session) {
     playerSetupToggleBench(session, bc.uid);
   }
   return session.board[0][0].occ;
+}
+
+export function playerSetupPlaceAtSlot(session, uid, targetSlot) {
+  if (session.phase !== 'setup' || targetSlot < 0 || targetSlot > 3) return false;
+  for (let s = 0; s < 4; s++) {
+    if (session.board[0][s].occ && session.board[0][s].card.uid === uid) {
+      if (s === targetSlot) return false;
+      const tmp = session.board[0][s];
+      session.board[0][s] = session.board[0][targetSlot];
+      session.board[0][targetSlot] = tmp;
+      return true;
+    }
+  }
+  const idx = session.hands[0].findIndex((c) => c.uid === uid && c.isPokemon === 1 && c.stage === 0 && !isFossil(c));
+  if (idx < 0) return false;
+  const chosen = session.hands[0][idx];
+  session.hands[0].splice(idx, 1);
+  if (session.board[0][targetSlot].occ) {
+    session.hands[0].push(session.board[0][targetSlot].card);
+  }
+  session.board[0][targetSlot] = { ...makeEmptySlot(), occ: true, card: chosen, hp: chosen.hp, maxHp: chosen.hp, turnPlaced: 0 };
+  return true;
+}
+
+export function playerSetupReturnToHand(session, srcSlot) {
+  if (session.phase !== 'setup' || srcSlot < 0 || srcSlot > 3) return false;
+  if (!session.board[0][srcSlot]?.occ) return false;
+  session.hands[0].push(session.board[0][srcSlot].card);
+  session.board[0][srcSlot] = makeEmptySlot();
+  return true;
 }
 
 export function confirmPlayerSetup(session) {
@@ -2513,7 +2544,7 @@ export function applyPlayAction(session, side, action) {
             if (session.stadium === 3) {
               for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (board[pp][ss].occ && board[pp][ss].card.stage === 0) { board[pp][ss].maxHp = Math.max(10, board[pp][ss].maxHp - 20); board[pp][ss].hp = Math.min(board[pp][ss].hp, board[pp][ss].maxHp); }
             }
-            session.stadium = 0; session.stadiumName = '';
+            session.stadium = 0; session.stadiumName = ''; session.stadiumCardId = '';
           }
         } else if (sub === 12 && board[foe][0].occ && board[foe][0].energy > 0) {
           let disc = 0;
@@ -2632,6 +2663,7 @@ export function applyPlayAction(session, side, action) {
         }
         session.stadium = newSt;
         session.stadiumName = c.name;
+        session.stadiumCardId = c.cardId;
       }
       break;
     }
@@ -3492,4 +3524,192 @@ export function stepAiTurn(session) {
   }
   const doneTurn = Boolean(res.endedTurn || session.phase === 'finished' || session.phase === 'player_turn' || session.phase === 'need_promote');
   return { doneTurn, action: best };
+}
+
+export function computePlayDropZones(session, dragSpec) {
+  if (!session || !dragSpec) return [];
+  const { phase, cur, board, hands } = session;
+
+  if (phase === 'setup') {
+    if (dragSpec.kind === 'hand') {
+      const uid = Number(dragSpec.uid);
+      const basicOk = hands[0].some((c) => c.uid === uid && c.isPokemon === 1 && c.stage === 0 && !isFossil(c));
+      if (!basicOk) return [];
+      return [0, 1, 2, 3].map((s) => ({
+        zoneType: 'board',
+        side: 0,
+        slot: s,
+        label: s === 0 ? '設為首發' : `放備戰 ${s}`,
+        setupOp: 'place'
+      }));
+    }
+    if (dragSpec.kind === 'setup-board') {
+      const srcSlot = Number(dragSpec.slot);
+      if (srcSlot < 0 || srcSlot > 3 || !board[0][srcSlot]?.occ) return [];
+      const out = [0, 1, 2, 3]
+        .filter((s) => s !== srcSlot)
+        .map((s) => ({
+          zoneType: 'board',
+          side: 0,
+          slot: s,
+          label: s === 0 ? '換為首發' : `移至備戰 ${s}`,
+          setupOp: 'place'
+        }));
+      if (srcSlot > 0 || [1, 2, 3].some((k) => board[0][k].occ)) {
+        out.push({ zoneType: 'setup-hand', srcSlot, label: '收回合手牌', setupOp: 'return' });
+      }
+      return out;
+    }
+    return [];
+  }
+
+  if (phase !== 'player_turn' || cur !== 0) return [];
+  const legal = getLegalActions(session, 0);
+
+  if (dragSpec.kind === 'hand') {
+    const uid = Number(dragSpec.uid);
+    const acts = legal.filter((a) => a.uid === uid);
+    if (!acts.length) return [];
+    const drops = [];
+    for (const act of acts) {
+      if (act.kind === 'place_basic') {
+        for (let s = 1; s < 4; s++) {
+          if (!board[0][s].occ) {
+            drops.push({
+              zoneType: 'board',
+              side: 0,
+              slot: s,
+              label: `放備戰 ${s}`,
+              action: { ...act, benchSlot: s }
+            });
+          }
+        }
+      } else if (act.kind === 'evolve') {
+        drops.push({
+          zoneType: 'board',
+          side: 0,
+          slot: act.boardSlot,
+          label: `進化為「${act.card.name}」`,
+          action: act
+        });
+      } else if (act.kind === 'trainer') {
+        if (act.targetType === 'ally' || act.targetType === 'bench_energy') {
+          for (const s of act.targets || []) {
+            drops.push({
+              zoneType: 'board',
+              side: 0,
+              slot: s,
+              label: act.trnKind === 5 ? '裝備道具' : '對其使用',
+              action: { ...act, targetSlot: s }
+            });
+          }
+        } else if (act.targetType === 'enemy_bench') {
+          for (const s of act.targets || []) {
+            drops.push({
+              zoneType: 'board',
+              side: 1,
+              slot: s,
+              label: '強制上場',
+              action: { ...act, targetSlot: s }
+            });
+          }
+        } else if (act.targetType === 'rare_candy') {
+          const bySlot = new Map();
+          for (const pair of act.targets || []) {
+            if (!bySlot.has(pair.s)) bySlot.set(pair.s, []);
+            bySlot.get(pair.s).push(pair);
+          }
+          for (const [s, pairs] of bySlot.entries()) {
+            drops.push({
+              zoneType: 'board',
+              side: 0,
+              slot: s,
+              label: '奇異糖果進化',
+              rareCandyAction: act,
+              rareCandyPairs: pairs
+            });
+          }
+        } else {
+          drops.push({
+            zoneType: 'field',
+            label: act.trnKind === 7 ? '發動競技場' : `使用「${act.card.name}」`,
+            action: act
+          });
+        }
+      }
+    }
+    return drops;
+  }
+
+  if (dragSpec.kind === 'energy') {
+    return legal
+      .filter((a) => a.kind === 'attach_energy')
+      .map((act) => ({
+        zoneType: 'board',
+        side: 0,
+        slot: act.boardSlot,
+        label: `附著 [${ENERGY_ZH[act.etype]}]`,
+        action: act
+      }));
+  }
+
+  if (dragSpec.kind === 'board-active') {
+    const drops = [];
+    for (const ret of legal.filter((a) => a.kind === 'retreat')) {
+      drops.push({
+        zoneType: 'board',
+        side: 0,
+        slot: ret.benchSlot,
+        label: '撤退換人',
+        action: ret
+      });
+    }
+    const atks = legal.filter((a) => a.kind === 'attack');
+    if (atks.length === 1) {
+      const a = atks[0];
+      if (a.targets?.length) {
+        for (const ts of a.targets) {
+          drops.push({
+            zoneType: 'board',
+            side: 1,
+            slot: ts,
+            label: `攻擊「${a.name}」`,
+            action: { ...a, targetSlot: ts }
+          });
+        }
+      } else if (board[1][0]?.occ) {
+        drops.push({
+          zoneType: 'board',
+          side: 1,
+          slot: 0,
+          label: `攻擊「${a.name}」`,
+          action: a
+        });
+      }
+    } else if (atks.length >= 2 && board[1][0]?.occ) {
+      drops.push({
+        zoneType: 'board',
+        side: 1,
+        slot: 0,
+        label: '選擇招式攻擊',
+        openActiveMenu: true
+      });
+    }
+    return drops;
+  }
+
+  if (dragSpec.kind === 'board-bench') {
+    const srcSlot = Number(dragSpec.slot);
+    const ret = legal.find((a) => a.kind === 'retreat' && a.benchSlot === srcSlot);
+    if (!ret) return [];
+    return [{
+      zoneType: 'board',
+      side: 0,
+      slot: 0,
+      label: '撤退上場',
+      action: ret
+    }];
+  }
+
+  return [];
 }
