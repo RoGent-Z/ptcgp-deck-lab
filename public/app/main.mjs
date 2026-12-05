@@ -53,6 +53,7 @@ import { icon } from './icons.mjs';
 import {
   buildFullGameFlowModal,
   buildStrategyLexiconModal,
+  computeDeckFingerprint,
   ensureCardCoverage,
   executeBattleBatch,
   executeCustomDeckGtgDuel,
@@ -66,8 +67,23 @@ import {
   renderDeckOptimizerModal,
   renderSingleOpponentDeepModal,
   renderSingleOpponentDeepProgress,
-  resolveOpponentLineup
+  resolveOpponentLineup,
+  trainPlayAiStrategy
 } from './battle.mjs';
+import {
+  applyPlayAction,
+  autoSetupPlayer,
+  confirmPlayerSetup,
+  createPlaySession,
+  ENERGY_ZH,
+  getLegalActions,
+  getRecommendedAction,
+  playerSetupSetActive,
+  playerSetupToggleBench,
+  resolveGustChoice,
+  resolvePromoteChoice,
+  stepAiTurn
+} from './play-engine.mjs';
 import {
   buildAccountModal,
   buildCardDetailModal,
@@ -89,11 +105,14 @@ import {
   renderHpFilterPopoverBody,
   renderHpFilterTriggerLabel,
   renderMeta,
+  renderPlayArenaSection,
+  renderPlayTrainProgress,
   renderPokeTagPopoverBody,
   renderPokeTagTriggerLabel,
   renderRetreatFilterPopoverBody,
   renderRetreatFilterTriggerLabel,
   renderSources,
+  resolvePlayDeckByKey,
   uiState
 } from './views.mjs';
 
@@ -220,6 +239,10 @@ function applySwissSelectValue(selectId, value) {
     uiState.battle.duelDeckAId = value;
   } else if (selectId === 'battle-duel-deck-b') {
     uiState.battle.duelDeckBId = value;
+  } else if (selectId === 'play-player-deck') {
+    uiState.battle.playPlayerDeckId = value;
+  } else if (selectId === 'play-ai-deck') {
+    uiState.battle.playAiDeckKey = value;
   }
   uiState.openSelect = null;
   renderRoute();
@@ -581,6 +604,117 @@ function mutateDraftCard(id, delta) {
   }
 }
 
+let playAiTimer = null;
+
+function stopPlayAiLoop() {
+  if (playAiTimer) {
+    clearTimeout(playAiTimer);
+    playAiTimer = null;
+  }
+  uiState.battle.playAiBusy = false;
+}
+
+function refreshPlayView() {
+  if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
+  const shell = document.getElementById('play-arena-shell');
+  if (shell) {
+    shell.outerHTML = renderPlayArenaSection();
+    bindFoilEffects(mainEl);
+  } else {
+    renderRoute();
+  }
+}
+
+function runPlayAiLoop() {
+  if (playAiTimer) return;
+  const s = uiState.battle.playSession;
+  if (!s || s.phase !== 'ai_turn' || s.cur !== 1) {
+    uiState.battle.playAiBusy = false;
+    refreshPlayView();
+    return;
+  }
+  uiState.battle.playAiBusy = true;
+  refreshPlayView();
+
+  const tick = () => {
+    playAiTimer = null;
+    const cur = uiState.battle.playSession;
+    if (!cur || cur.phase !== 'ai_turn' || cur.cur !== 1 || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
+      uiState.battle.playAiBusy = false;
+      refreshPlayView();
+      return;
+    }
+    stepAiTurn(cur);
+    if (cur.phase === 'ai_turn' && cur.cur === 1) {
+      refreshPlayView();
+      playAiTimer = setTimeout(tick, 420);
+    } else {
+      uiState.battle.playAiBusy = false;
+      refreshPlayView();
+    }
+  };
+  playAiTimer = setTimeout(tick, 380);
+}
+
+function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirstMode = null) {
+  stopPlayAiLoop();
+  const mode = overrideFirstMode || uiState.battle.playFirstMode || 'random';
+  const firstPlayer = mode === '1' ? 1 : (mode === '0' ? 0 : (Math.random() < 0.5 ? 0 : 1));
+  if (state.runtimeFn) {
+    const coverIds = [...(playerDeck?.cards || []).map((c) => c.id), ...(aiDeck?.cards || []).map((c) => c.id)];
+    ensureCardCoverage(coverIds);
+  }
+  uiState.battle.playPendingAction = null;
+  uiState.battle.playShowFullLog = false;
+  uiState.battle.playSession = createPlaySession({
+    playerDeck,
+    aiDeck,
+    firstPlayer,
+    playerWeights: strategy?.playerWeights,
+    aiWeights: strategy?.enemyWeights,
+    cardById: state.cardsById,
+    playerBonuses: strategy?.playerBonuses,
+    aiBonuses: strategy?.aiBonuses,
+    autoSetup: false
+  });
+  uiState.battle.playSession.playerDeckKey = playerDeck.id;
+  uiState.battle.playSession.aiDeckKey = aiDeck.id;
+  uiState.battle.playSession.playerBonuses = strategy?.playerBonuses;
+  uiState.battle.playSession.aiBonuses = strategy?.aiBonuses;
+  uiState.battle.tab = 'play';
+  renderRoute();
+}
+
+function dispatchPlayerAction(action) {
+  const s = uiState.battle.playSession;
+  if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy || !action) return;
+  if (action.targetType === 'rare_candy') {
+    if (!action.rareCandyPair) {
+      if (action.targets?.length === 1) {
+        action = { ...action, rareCandyPair: action.targets[0] };
+      } else if (action.targets?.length > 1) {
+        uiState.battle.playPendingAction = action;
+        refreshPlayView();
+        return;
+      }
+    }
+  } else if (action.targets && action.targetSlot == null) {
+    if (action.targets.length === 1) {
+      action = { ...action, targetSlot: action.targets[0] };
+    } else if (action.targets.length > 1) {
+      uiState.battle.playPendingAction = action;
+      refreshPlayView();
+      return;
+    }
+  }
+  uiState.battle.playPendingAction = null;
+  applyPlayAction(s, 0, action);
+  refreshPlayView();
+  if (s.phase === 'ai_turn' && s.cur === 1) {
+    runPlayAiLoop();
+  }
+}
+
 async function handleAction(el) {
   const action = el.dataset.action;
   const id = el.dataset.id;
@@ -661,6 +795,17 @@ async function handleAction(el) {
     state.draft = structuredClone(saved);
     await saveDraft(state.draft);
     uiState.battle.deckId = saved.id;
+    location.hash = '#battle';
+    return;
+  }
+
+  if (action === 'draft-to-play') {
+    await saveDraft(state.draft);
+    stopPlayAiLoop();
+    uiState.battle.playSession = null;
+    uiState.battle.playPendingAction = null;
+    uiState.battle.playPlayerDeckId = '__draft__';
+    uiState.battle.tab = 'play';
     location.hash = '#battle';
     return;
   }
@@ -1171,6 +1316,17 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'deck-to-play') {
+    if (dialogEl.open) dialogEl.close();
+    stopPlayAiLoop();
+    uiState.battle.playSession = null;
+    uiState.battle.playPendingAction = null;
+    uiState.battle.playPlayerDeckId = id;
+    uiState.battle.tab = 'play';
+    location.hash = '#battle';
+    return;
+  }
+
   if (action === 'toggle-draft-pokemon') {
     const slug = el.dataset.slug;
     if (!state.draft || !slug) return;
@@ -1419,8 +1575,15 @@ async function handleAction(el) {
   }
 
   if (action === 'battle-tab') {
-    uiState.battle.tab = el.dataset.tab === 'my-duel' ? 'my-duel' : 'meta';
+    const nextTab = el.dataset.tab === 'play'
+      ? 'play'
+      : (el.dataset.tab === 'my-duel' ? 'my-duel' : 'meta');
+    if (nextTab !== 'play') stopPlayAiLoop();
+    uiState.battle.tab = nextTab;
     renderRoute();
+    if (nextTab === 'play' && uiState.battle.playSession?.phase === 'ai_turn' && uiState.battle.playSession?.cur === 1) {
+      runPlayAiLoop();
+    }
     return;
   }
 
@@ -1546,6 +1709,277 @@ async function handleAction(el) {
     uiState.battle.duelProgress = null;
     renderRoute();
     showNotice('已清空本次互打紀錄');
+    return;
+  }
+
+  if (action === 'play-set-first') {
+    if (uiState.battle.playTrainRunning) return;
+    uiState.battle.playFirstMode = el.dataset.mode === '0' ? '0' : (el.dataset.mode === '1' ? '1' : 'random');
+    renderRoute();
+    return;
+  }
+
+  if (action === 'start-play-strategy-train') {
+    if (uiState.battle.playTrainRunning || uiState.battle.running || uiState.battle.duelRunning) return;
+    const playerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
+    const aiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
+    if (!playerDeck || !aiDeck) { showNotice('請先選擇玩家與 AI 牌組'); return; }
+    if (!state.engineReady) { showNotice('對戰模擬功能尚未就緒'); return; }
+
+    uiState.battle.playAbortCtrl?.abort();
+    const ctrl = new AbortController();
+    uiState.battle.playAbortCtrl = ctrl;
+    uiState.battle.playTrainRunning = true;
+    uiState.battle.playTrainProgress = {
+      running: true,
+      aiDeckName: aiDeck.name,
+      round: 0,
+      frac: 0.04,
+      history: []
+    };
+    renderRoute();
+
+    let trained = null;
+    try {
+      trained = await trainPlayAiStrategy({
+        playerDeck,
+        aiDeck,
+        aiOppId: aiDeck.oppId || null,
+        signal: ctrl.signal,
+        onProgress: (info) => {
+          if (ctrl.signal.aborted) return;
+          uiState.battle.playTrainProgress = {
+            running: true,
+            aiDeckName: aiDeck.name,
+            ...info
+          };
+          const area = document.getElementById('play-train-progress-area');
+          if (area) area.innerHTML = renderPlayTrainProgress(uiState.battle.playTrainProgress);
+        }
+      });
+      if (!trained || ctrl.signal.aborted) {
+        showNotice('已取消 AI 策略訓練');
+      } else {
+        uiState.battle.playStrategies[trained.key] = trained;
+        showNotice('AI 策略訓練完成，進入實戰對戰');
+      }
+    } catch (err) {
+      showNotice(err?.message || 'AI 策略訓練失敗');
+    } finally {
+      uiState.battle.playTrainRunning = false;
+      uiState.battle.playTrainProgress = null;
+    }
+
+    if (trained && !ctrl.signal.aborted) {
+      launchPlayMatchFromStrategy(playerDeck, aiDeck, trained);
+    } else {
+      renderRoute();
+    }
+    return;
+  }
+
+  if (action === 'cancel-play-train') {
+    uiState.battle.playAbortCtrl?.abort();
+    uiState.battle.playTrainRunning = false;
+    uiState.battle.playTrainProgress = null;
+    renderRoute();
+    showNotice('已取消 AI 策略訓練');
+    return;
+  }
+
+  if (action === 'start-play-match') {
+    const playerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
+    const aiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
+    if (!playerDeck || !aiDeck) { showNotice('請先選擇玩家與 AI 牌組'); return; }
+    const key = `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`;
+    const strat = uiState.battle.playStrategies[key];
+    if (!strat) { showNotice('請先訓練 AI 策略'); return; }
+    launchPlayMatchFromStrategy(playerDeck, aiDeck, strat);
+    return;
+  }
+
+  if (action === 'play-setup-card') {
+    const s = uiState.battle.playSession;
+    const uid = Number(el.dataset.uid);
+    if (!s || s.phase !== 'setup') return;
+    const onBench = s.board[0].some((x, idx) => idx > 0 && x.occ && x.card.uid === uid);
+    if (onBench) {
+      playerSetupToggleBench(s, uid);
+    } else if (!s.board[0][0].occ) {
+      playerSetupSetActive(s, uid);
+    } else if ([1, 2, 3].some((k) => !s.board[0][k].occ)) {
+      playerSetupToggleBench(s, uid);
+    } else {
+      playerSetupSetActive(s, uid);
+    }
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-setup-auto') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'setup') return;
+    autoSetupPlayer(s);
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-setup-confirm') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'setup') return;
+    if (!confirmPlayerSetup(s)) {
+      showNotice('請先選擇 1 隻基礎寶可夢作為首發');
+      return;
+    }
+    refreshPlayView();
+    if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    return;
+  }
+
+  if (action === 'play-hand-card') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    const uid = Number(el.dataset.uid);
+    const acts = getLegalActions(s, 0).filter((a) => a.uid === uid);
+    if (!acts.length) return;
+    if (acts.length > 1 && acts.every((a) => a.kind === 'evolve')) {
+      uiState.battle.playPendingAction = {
+        kind: 'pick_evolve_slot',
+        card: acts[0].card,
+        label: `選擇進化目標：${acts[0].card.name}`,
+        targets: acts.map((a) => a.boardSlot),
+        variantsBySlot: Object.fromEntries(acts.map((a) => [a.boardSlot, a]))
+      };
+      refreshPlayView();
+      return;
+    }
+    dispatchPlayerAction(acts[0]);
+    return;
+  }
+
+  if (action === 'play-start-attach') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    const acts = getLegalActions(s, 0).filter((a) => a.kind === 'attach_energy');
+    if (!acts.length) return;
+    if (acts.length === 1) {
+      dispatchPlayerAction(acts[0]);
+    } else {
+      uiState.battle.playPendingAction = {
+        kind: 'attach_energy_pick',
+        label: `請選擇附著 [${ENERGY_ZH[s.turnEnergyType] || ''}] 能量的寶可夢`
+      };
+      refreshPlayView();
+    }
+    return;
+  }
+
+  if (action === 'play-run-action') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    const key = el.dataset.key;
+    const act = getLegalActions(s, 0).find((a) => a.key === key);
+    if (act) dispatchPlayerAction(act);
+    return;
+  }
+
+  if (action === 'play-run-recommended') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    const rec = getRecommendedAction(s, 0, s.playerWeights);
+    if (rec) dispatchPlayerAction(rec);
+    return;
+  }
+
+  if (action === 'play-pick-target') {
+    const s = uiState.battle.playSession;
+    const pending = uiState.battle.playPendingAction;
+    if (!s || !pending) return;
+    const slotIdx = Number(el.dataset.slot);
+    if (pending.kind === 'attach_energy_pick') {
+      const act = getLegalActions(s, 0).find((a) => a.kind === 'attach_energy' && a.boardSlot === slotIdx);
+      if (act) dispatchPlayerAction(act);
+      return;
+    }
+    if (pending.kind === 'pick_evolve_slot') {
+      const act = pending.variantsBySlot?.[slotIdx];
+      if (act) dispatchPlayerAction(act);
+      return;
+    }
+    dispatchPlayerAction({ ...pending, targetSlot: slotIdx });
+    return;
+  }
+
+  if (action === 'play-pick-rare-candy') {
+    const pending = uiState.battle.playPendingAction;
+    if (!pending || pending.targetType !== 'rare_candy') return;
+    const pair = pending.targets?.[Number(el.dataset.idx)];
+    if (pair) dispatchPlayerAction({ ...pending, rareCandyPair: pair });
+    return;
+  }
+
+  if (action === 'play-cancel-target') {
+    uiState.battle.playPendingAction = null;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-promote') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_promote') return;
+    if (resolvePromoteChoice(s, Number(el.dataset.slot))) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-gust') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_gust_pick') return;
+    if (resolveGustChoice(s, Number(el.dataset.slot))) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-toggle-hint') {
+    uiState.battle.playShowHint = !uiState.battle.playShowHint;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-toggle-log') {
+    uiState.battle.playShowFullLog = !uiState.battle.playShowFullLog;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-exit') {
+    stopPlayAiLoop();
+    uiState.battle.playSession = null;
+    uiState.battle.playPendingAction = null;
+    renderRoute();
+    return;
+  }
+
+  if (action === 'play-rematch' || action === 'play-rematch-swap') {
+    const s = uiState.battle.playSession;
+    const playerDeck = resolvePlayDeckByKey(s?.playerDeckKey || uiState.battle.playPlayerDeckId, 'player');
+    const aiDeck = resolvePlayDeckByKey(s?.aiDeckKey || uiState.battle.playAiDeckKey, 'ai');
+    if (!playerDeck || !aiDeck) return;
+    const key = `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`;
+    const strat = uiState.battle.playStrategies[key] || {
+      playerWeights: s?.playerWeights,
+      enemyWeights: s?.aiWeights,
+      playerBonuses: s?.playerBonuses,
+      aiBonuses: s?.aiBonuses
+    };
+    const nextFirstMode = action === 'play-rematch-swap'
+      ? (s?.firstPlayer === 0 ? '1' : '0')
+      : null;
+    launchPlayMatchFromStrategy(playerDeck, aiDeck, strat, nextFirstMode);
     return;
   }
 
@@ -2151,7 +2585,15 @@ document.getElementById('refresh')?.addEventListener('click', async () => {
   }
 });
 
-window.addEventListener('hashchange', () => renderRoute(true));
+window.addEventListener('hashchange', () => {
+  if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
+    stopPlayAiLoop();
+  }
+  renderRoute(true);
+  if (currentRoute() === 'battle' && uiState.battle.tab === 'play' && uiState.battle.playSession?.phase === 'ai_turn' && uiState.battle.playSession?.cur === 1) {
+    runPlayAiLoop();
+  }
+});
 
 async function exportJsonFile(filename, jsonText, noticeMessage) {
   if (typeof window.PocketLabNative?.exportTextFile === 'function') {

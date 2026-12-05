@@ -2397,6 +2397,7 @@ export async function executeCustomDeckGtgDuel({
   deckA,
   deckB,
   baseWeights,
+  enemyBaseWeights = null,
   simProfile = null,
   onProgress = null,
   signal = null
@@ -2412,12 +2413,15 @@ export async function executeCustomDeckGtgDuel({
 
   const isMirror = areDecksIdentical(deckA, deckB);
   const diffCount = countDeckDifferences(deckA, deckB);
+  const effEnemyBase = Array.isArray(enemyBaseWeights) && enemyBaseWeights.length === 22
+    ? enemyBaseWeights
+    : baseWeights;
 
-  // 雙邊採用完全一致的起始基準策略，確保兩副自訂牌組絕對公平對弈
+  // 雙邊分別套用各自起手策略先驗後進行 GTG 雙邊協同收斂
   const matchedA = matchDeckStrategies(deckA, [], lexicon, baseWeights, pairwiseDb, state.cardsById);
-  const matchedB = isMirror
+  const matchedB = (isMirror && effEnemyBase === baseWeights)
     ? matchedA
-    : matchDeckStrategies(deckB, [], lexicon, baseWeights, pairwiseDb, state.cardsById);
+    : matchDeckStrategies(deckB, [], lexicon, effEnemyBase, pairwiseDb, state.cardsById);
 
   const myFastDeck = expandDeckForFastSim(deckA, matchedA.cardBonusById);
   const oppFastDeck = expandDeckForFastSim(deckB, matchedB.cardBonusById);
@@ -2491,6 +2495,8 @@ export async function executeCustomDeckGtgDuel({
     baseWeights,
     playerWeights: gtg.finalPlayerWeights,
     enemyWeights: gtg.finalEnemyWeights,
+    playerBonuses: matchedA.cardBonusById,
+    aiBonuses: matchedB.cardBonusById,
     rounds: gtg.rounds,
     converged: gtg.converged,
     history: gtg.history || [],
@@ -2501,6 +2507,60 @@ export async function executeCustomDeckGtgDuel({
     myFastDeck,
     oppFastDeck,
     completedAt: new Date().toISOString()
+  };
+}
+
+export function computeDeckFingerprint(deck) {
+  const cards = (deck?.cards || [])
+    .filter((c) => Number(c?.count || 0) > 0 && c?.id)
+    .map((c) => `${String(c.id)}x${Number(c.count)}`)
+    .sort()
+    .join(',');
+  const energy = [...new Set((deck?.energy || []).map((e) => String(e).toLowerCase()))].sort().join(',');
+  return `${cards}|${energy}`;
+}
+
+// 使用 GTG 輕量模型讓玩家牌組與 AI 選定牌組先互打學習，產出實戰 AI 決策權重與配對加成
+export async function trainPlayAiStrategy({
+  playerDeck,
+  aiDeck,
+  aiOppId = null,
+  baseWeights = null,
+  onProgress = null,
+  signal = null
+}) {
+  const pBase = Array.isArray(baseWeights) && baseWeights.length === 22
+    ? baseWeights
+    : (state.modelsById?.get('gtg-elite-lite')?.weights || state.modelInfo?.weights || Array(22).fill(0));
+  const eBase = aiOppId ? getOpponentEliteWeights(aiOppId, pBase) : pBase;
+
+  const duelRes = await executeCustomDeckGtgDuel({
+    deckA: playerDeck,
+    deckB: aiDeck,
+    baseWeights: pBase,
+    enemyBaseWeights: eBase,
+    simProfile: { id: 'gtg-elite-lite' },
+    onProgress,
+    signal
+  });
+  if (!duelRes || signal?.aborted) return null;
+
+  const agg = duelRes.agg || {};
+  const total = Math.max(1, Number(agg.total || 0));
+  return {
+    key: `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`,
+    playerDeckName: playerDeck.name || '玩家牌組',
+    aiDeckName: aiDeck.name || 'AI 牌組',
+    playerWeights: duelRes.playerWeights,
+    enemyWeights: duelRes.enemyWeights,
+    playerBonuses: duelRes.playerBonuses || new Map(),
+    aiBonuses: duelRes.aiBonuses || new Map(),
+    rounds: duelRes.rounds,
+    converged: duelRes.converged,
+    winRate: (Number(agg.wins || 0) + 0.5 * Number(agg.draws || 0)) / total,
+    aiWinRate: (Number(agg.losses || 0) + 0.5 * Number(agg.draws || 0)) / total,
+    history: duelRes.history || [],
+    completedAt: duelRes.completedAt
   };
 }
 

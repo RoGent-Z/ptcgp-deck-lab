@@ -328,8 +328,8 @@ test('project UI rule: battle page & card detail never expose internal decision 
   const viewsSrc = readFileSync(new URL('../public/app/views.mjs', import.meta.url), 'utf8');
   const battleSrc = readFileSync(new URL('../public/app/battle.mjs', import.meta.url), 'utf8');
 
-  // Extract renderBattle() and buildCardDetailModal() bodies from views.mjs
-  const battleViewBody = viewsSrc.slice(viewsSrc.indexOf('export function renderBattle()'), viewsSrc.indexOf('export function renderSources()'));
+  // Extract Play Arena helpers + renderBattle() and buildCardDetailModal() bodies from views.mjs
+  const battleViewBody = viewsSrc.slice(viewsSrc.indexOf('export function resolvePlayDeckByKey('), viewsSrc.indexOf('export function renderSources()'));
   const cardDetailBody = viewsSrc.slice(viewsSrc.indexOf('export function buildCardDetailModal('));
   const battleReportBody = battleSrc.slice(battleSrc.indexOf('export function renderBattleReport('), battleSrc.indexOf('const ENERGY_ZH_MAP'));
   const customDuelBody = battleSrc.slice(battleSrc.indexOf('export function renderCustomDuelReport('), battleSrc.indexOf('// 單一對手卡組專項執行器'));
@@ -385,7 +385,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     renderSources,
     uiState
   } = await import('../public/app/views.mjs');
-  const { buildFullGameFlowModal, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
+  const { buildFullGameFlowModal, computeDeckFingerprint, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
+  const { createPlaySession, autoSetupPlayer, confirmPlayerSetup } = await import('../public/app/play-engine.mjs');
   const { instantiateFastSim } = await import('../public/battle/fastsim-runtime.mjs');
 
   const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
@@ -406,6 +407,11 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevEngineReady = state.engineReady;
   const prevDuelModelId = uiState.battle.duelModelId;
   const prevDuelResult = uiState.battle.duelResult;
+  const prevPlayPlayerDeckId = uiState.battle.playPlayerDeckId;
+  const prevPlayAiDeckKey = uiState.battle.playAiDeckKey;
+  const prevPlayStrategies = uiState.battle.playStrategies;
+  const prevPlaySession = uiState.battle.playSession;
+  const prevDraft = state.draft;
 
   try {
     state.cards = cards;
@@ -566,6 +572,67 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       Object.assign(uiState.catalog, prevCatalog);
     }
 
+    // 5. #battle 實戰試玩 (VS AI) tab: deck/AI grouped select, GTG Lite trained status, interactive setup & live tabletop
+    uiState.battle.tab = 'play';
+    state.draft = { id: '__draft__', name: '測試草稿', cards: metaTop.entries[0].representative.cards, energy: metaTop.entries[0].representative.energy };
+    uiState.battle.playPlayerDeckId = '__draft__';
+    uiState.battle.playAiDeckKey = `meta:${metaTop.entries[1].id}`;
+    uiState.battle.playStrategies = {};
+    uiState.battle.playSession = null;
+    const playSetupUntrainedHtml = renderBattle();
+    assert.match(playSetupUntrainedHtml, /實戰試玩 \(VS AI\)/);
+    assert.match(playSetupUntrainedHtml, /id="play-player-deck"/);
+    assert.match(playSetupUntrainedHtml, /id="play-ai-deck"/);
+    assert.match(playSetupUntrainedHtml, /目前草稿：測試草稿/);
+    assert.match(playSetupUntrainedHtml, /賽事前十熱門/);
+    assert.match(playSetupUntrainedHtml, /訓練 AI 策略並開始試玩/);
+    assert.doesNotMatch(playSetupUntrainedHtml, /<select\b/);
+
+    const pDeckObj = { id: '__draft__', ...state.draft };
+    const aiDeckObj = { id: `meta:${metaTop.entries[1].id}`, name: metaTop.entries[1].name, ...metaTop.entries[1].representative };
+    const fpKey = `${computeDeckFingerprint(pDeckObj)}::${computeDeckFingerprint(aiDeckObj)}`;
+    uiState.battle.playStrategies = {
+      [fpKey]: {
+        key: fpKey,
+        playerWeights: v3.weights,
+        enemyWeights: v3.weights,
+        rounds: 3,
+        converged: true,
+        winRate: 0.523,
+        aiWinRate: 0.457
+      }
+    };
+    const playSetupTrainedHtml = renderBattle();
+    assert.match(playSetupTrainedHtml, /GTG精英轻量模型 · AI 策略已就緒/);
+    assert.match(playSetupTrainedHtml, /開始實戰對戰/);
+    assert.match(playSetupTrainedHtml, /重新訓練 AI 策略/);
+
+    const liveSession = createPlaySession({
+      playerDeck: pDeckObj,
+      aiDeck: aiDeckObj,
+      firstPlayer: 0,
+      playerWeights: v3.weights,
+      aiWeights: v3.weights,
+      cardById: state.cardsById,
+      seed: 42
+    });
+    uiState.battle.playSession = liveSession;
+    const playArenaSetupHtml = renderBattle();
+    assert.match(playArenaSetupHtml, /id="play-arena-shell"/);
+    assert.match(playArenaSetupHtml, /自動佈陣/);
+    assert.match(playArenaSetupHtml, /確定開局/);
+
+    autoSetupPlayer(liveSession);
+    confirmPlayerSetup(liveSession);
+    const playArenaTurnHtml = renderBattle();
+    assert.match(playArenaTurnHtml, /play-energy-zone/);
+    assert.match(playArenaTurnHtml, /首回合先攻不可附能/);
+    assert.match(playArenaTurnHtml, /play-atk-btn/);
+    assert.match(playArenaTurnHtml, /結束回合/);
+    assert.match(playArenaTurnHtml, /play-log-list/);
+
+    assert.match(renderDecks(), /data-action="deck-to-play"/);
+
     const pageHtmls = [
       ['#home', renderHome()],
       ['#catalog', catalogPokeHtml],
@@ -573,6 +640,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#meta', renderMeta()],
       ['#battle(meta)', battleMetaHtml],
       ['#battle(duel)', battleDuelHtml],
+      ['#battle(play-setup)', playSetupTrainedHtml],
+      ['#battle(play-arena)', playArenaTurnHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
@@ -623,5 +692,10 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.tab = 'meta';
     uiState.battle.duelModelId = prevDuelModelId;
     uiState.battle.duelResult = prevDuelResult;
+    uiState.battle.playPlayerDeckId = prevPlayPlayerDeckId;
+    uiState.battle.playAiDeckKey = prevPlayAiDeckKey;
+    uiState.battle.playStrategies = prevPlayStrategies;
+    uiState.battle.playSession = prevPlaySession;
+    state.draft = prevDraft;
   }
 });

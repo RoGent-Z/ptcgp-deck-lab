@@ -43,6 +43,7 @@ import { findVariantsForCard, foldText, state } from './data.mjs';
 import { icon } from './icons.mjs';
 import {
   areDecksIdentical,
+  computeDeckFingerprint,
   countDeckDifferences,
   ensureCardCoverage,
   getUnsupportedCards,
@@ -50,6 +51,22 @@ import {
   renderCustomDuelReport,
   resolveOpponentLineup
 } from './battle.mjs';
+import {
+  decodeSlotEnergyList,
+  effRetreatCost,
+  ENERGY_KEYS,
+  ENERGY_ZH,
+  getLegalActions,
+  getRecommendedAction,
+  ST_BURN,
+  ST_CONFUSE,
+  ST_DEEP_SLEEP,
+  ST_PARALYZE,
+  ST_POISON,
+  ST_SLEEP,
+  ST_TOXIC20,
+  ST_TOXIC40
+} from './play-engine.mjs';
 
 function renderPokemonPicker(deck, mode = 'draft') {
   if (mode !== 'draft') return '';
@@ -156,7 +173,19 @@ export const uiState = {
     duelRunning: false,
     duelProgress: null,
     duelResult: null,
-    duelAbortCtrl: null
+    duelAbortCtrl: null,
+    playPlayerDeckId: null,
+    playAiDeckKey: null,
+    playFirstMode: 'random',
+    playTrainRunning: false,
+    playTrainProgress: null,
+    playStrategies: {},
+    playSession: null,
+    playPendingAction: null,
+    playShowHint: false,
+    playShowFullLog: false,
+    playAbortCtrl: null,
+    playAiBusy: false
   },
   auth: { mode: 'login' },
   qrImport: {
@@ -446,6 +475,7 @@ export function renderDraftPanel() {
         <button class="btn btn-primary" type="button" data-action="save-draft">儲存牌組</button>
         <button class="btn btn-outline" type="button" data-action="new-draft">清空新建</button>
         <button class="btn btn-outline is-full-row" type="button" data-action="draft-to-battle">用此牌組對戰測試 →</button>
+        <button class="btn btn-outline is-full-row" type="button" data-action="draft-to-play" ${draftCards.length ? '' : 'disabled'}>與 AI 實戰試玩 →</button>
       </div>
     </div>
   `;
@@ -492,7 +522,8 @@ export function renderSwissSelect({
   disabled = false,
   fullWidth = false
 }) {
-  const activeOpt = options.find((o) => String(o.value) === String(value)) || options[0];
+  const selectable = options.filter((o) => !o.isGroup);
+  const activeOpt = selectable.find((o) => String(o.value) === String(value)) || selectable[0];
   const isOpen = uiState.openSelect === id;
   const hasValue = Boolean(value);
   return `
@@ -524,6 +555,9 @@ export function renderSwissSelect({
         </div>
         <div class="swiss-select-list ${columns > 1 ? 'is-grid-2' : ''}">
           ${options.map((o) => {
+            if (o.isGroup) {
+              return `<div class="swiss-opt-group" role="presentation">${esc(o.label)}</div>`;
+            }
             const selected = String(o.value) === String(value);
             return `
               <button
@@ -1101,6 +1135,7 @@ export function renderDecks() {
           <button class="btn btn-primary" type="button" data-action="open-deck-showcase" data-id="${esc(selected.id)}">沉浸大螢幕預覽</button>
           <button class="btn btn-primary" type="button" data-action="open-deck-optimizer" data-id="${esc(selected.id)}" ${isValid ? '' : 'disabled'}>牌組 AI 優化</button>
           <button class="btn btn-outline" type="button" data-action="deck-to-battle" data-id="${esc(selected.id)}">${icon('battle', 16)}前往對戰測試</button>
+          <button class="btn btn-outline" type="button" data-action="deck-to-play" data-id="${esc(selected.id)}">與 AI 實戰試玩</button>
           <button class="btn btn-outline" type="button" data-action="load-to-draft" data-id="${esc(selected.id)}">載入至草稿編輯</button>
           <button class="btn btn-outline" type="button" data-action="feature-deck" data-id="${esc(selected.id)}">${isFeatured ? '★ 已陳列於首頁' : '☆ 設為首頁陳列'}</button>
           <button class="btn btn-outline" type="button" data-action="duplicate-deck" data-id="${esc(selected.id)}">${icon('copy', 15)}複製</button>
@@ -1263,6 +1298,455 @@ function renderTrainingBenchmarkSection() {
   `;
 }
 
+// 解析「實戰試玩」選取的玩家/AI 牌組（支援草稿、已存牌組與賽事前十）
+export function resolvePlayDeckByKey(key, role = 'player') {
+  const draft = state.draft;
+  const hasDraft = Boolean(draft?.cards?.length);
+  const draftDeck = hasDraft ? {
+    id: '__draft__',
+    name: `${draft.name || '目前草稿'}（草稿）`,
+    cards: draft.cards || [],
+    energy: draft.energy || [],
+    featuredPokemon: draft.featuredPokemon || [],
+    isDraft: true
+  } : null;
+
+  if (key === '__draft__' && draftDeck) return draftDeck;
+  if (typeof key === 'string' && key.startsWith('meta:')) {
+    const oppId = key.slice(5);
+    const entry = (state.meta?.entries || []).find((e) => e.id === oppId && e.representative?.cards?.length);
+    if (entry) {
+      return {
+        id: key,
+        oppId: entry.id,
+        name: `${entry.name}（賽事前十）`,
+        cards: entry.representative.cards || [],
+        energy: entry.representative.energy || [],
+        featuredPokemon: entry.representative.featuredPokemon || [],
+        isMeta: true
+      };
+    }
+  }
+  const saved = state.decks.find((d) => d.id === key);
+  if (saved) return saved;
+
+  if (role === 'player') {
+    if (draftDeck && deckTotalCount(draftDeck) === 20) return draftDeck;
+    const sel = state.decks.find((d) => d.id === state.selectedDeckId) || state.decks[0] || null;
+    return sel || draftDeck;
+  }
+
+  const topMeta = (state.meta?.entries || []).find((e) => e.representative?.cards?.length);
+  if (topMeta) {
+    return {
+      id: `meta:${topMeta.id}`,
+      oppId: topMeta.id,
+      name: `${topMeta.name}（賽事前十）`,
+      cards: topMeta.representative.cards || [],
+      energy: topMeta.representative.energy || [],
+      featuredPokemon: topMeta.representative.featuredPokemon || [],
+      isMeta: true
+    };
+  }
+  return state.decks[1] || state.decks[0] || null;
+}
+
+export function renderPlayTrainProgress(progress) {
+  if (!progress?.running) return '';
+  const pct = Math.min(99.9, Math.max(2, Number(progress.frac || 0) * 100)).toFixed(1);
+  const roundText = progress.round > 0 ? ` · 第 ${progress.round} 次迭代` : '';
+  const liveHist = Array.isArray(progress.history) ? progress.history : [];
+  const latest = liveHist[liveHist.length - 1];
+  const liveScore = latest
+    ? `目前試算：玩家 ${(latest.winRate * 100).toFixed(1)}% ／ AI ${(latest.oppWinRate * 100).toFixed(1)}%`
+    : '正在準備 GTG 輕量對戰訓練…';
+  return `
+    <div class="strategy-synth-banner is-running play-train-banner">
+      <div class="strategy-synth-head">
+        <div>
+          <strong>正在使用 GTG精英轻量模型 訓練 AI 對戰策略（${esc(progress.aiDeckName || 'AI')}${roundText} · ${pct}%）</strong>
+          <div class="play-train-sub">${liveScore}</div>
+        </div>
+        <button class="btn btn-outline" type="button" data-action="cancel-play-train">取消</button>
+      </div>
+      <div class="progress-track is-slim">
+        <i style="width:${pct}%"></i>
+      </div>
+    </div>
+  `;
+}
+
+function renderPlayStatusPills(status) {
+  if (!status) return '';
+  const pills = [];
+  if (status & ST_TOXIC40) pills.push('<span class="play-status is-poison">劇毒 40</span>');
+  else if (status & ST_TOXIC20) pills.push('<span class="play-status is-poison">劇毒 20</span>');
+  else if (status & ST_POISON) pills.push('<span class="play-status is-poison">中毒</span>');
+  if (status & ST_BURN) pills.push('<span class="play-status is-burn">灼傷</span>');
+  if (status & ST_DEEP_SLEEP) pills.push('<span class="play-status is-sleep">深眠</span>');
+  else if (status & ST_SLEEP) pills.push('<span class="play-status is-sleep">睡眠</span>');
+  if (status & ST_PARALYZE) pills.push('<span class="play-status is-paralyze">麻痺</span>');
+  if (status & ST_CONFUSE) pills.push('<span class="play-status is-confuse">混亂</span>');
+  return pills.length ? `<div class="play-slot-statuses">${pills.join('')}</div>` : '';
+}
+
+function resolveArenaSlotTargetKind(session, side, slotIdx, pending) {
+  if (!pending) return false;
+  if (pending.kind === 'attach_energy_pick') {
+    return side === 0 && Boolean(session.board[0][slotIdx]?.occ);
+  }
+  if (pending.kind === 'pick_evolve_slot') {
+    return side === 0 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+  }
+  if (pending.kind === 'ability') {
+    if (pending.abOp === 8) return side === 1 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+    return side === 0 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+  }
+  if (pending.kind === 'attack') {
+    return side === 1 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+  }
+  if (pending.kind === 'trainer') {
+    if (pending.targetType === 'enemy_bench') return side === 1 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+    if (pending.targetType === 'ally' || pending.targetType === 'bench_energy') return side === 0 && Array.isArray(pending.targets) && pending.targets.includes(slotIdx);
+  }
+  return false;
+}
+
+function renderArenaSlot(session, side, slotIdx, pending) {
+  const slot = session.board[side][slotIdx];
+  const isActive = slotIdx === 0;
+  const roleLabel = isActive ? '戰鬥場' : `備戰 ${slotIdx}`;
+  if (!slot?.occ) {
+    return `
+      <div class="play-slot is-empty ${isActive ? 'is-active-slot' : 'is-bench-slot'}">
+        <span class="play-slot-empty-tag">${roleLabel}</span>
+      </div>
+    `;
+  }
+
+  const rawCard = state.cardsById.get(slot.card.cardId) || slot.card.card;
+  const hpPct = Math.max(0, Math.min(100, (slot.hp / Math.max(1, slot.maxHp)) * 100));
+  const hpTone = hpPct <= 30 ? 'is-low' : hpPct <= 60 ? 'is-mid' : '';
+  const energies = decodeSlotEnergyList(slot);
+  const energyHtml = energies.map((e) => renderEnergyToken(e, 'sm')).join('');
+  const tools = [slot.toolName1, slot.toolName2].filter(Boolean);
+  const toolHtml = tools.length
+    ? `<div class="play-slot-tools">${tools.map((t) => `<span class="play-tool-tag">${esc(t)}</span>`).join('')}</div>`
+    : '';
+  const retreatVal = isActive ? effRetreatCost(session, side) : (slot.card.retreat ?? 0);
+
+  let isTarget = false;
+  let actionAttr = '';
+  if (session.phase === 'setup' && side === 0 && slotIdx > 0) {
+    isTarget = true;
+    actionAttr = `data-action="play-setup-card" data-uid="${esc(slot.card.uid)}"`;
+  } else if (session.phase === 'need_promote' && side === 0 && slotIdx > 0) {
+    isTarget = true;
+    actionAttr = `data-action="play-promote" data-slot="${slotIdx}"`;
+  } else if (session.phase === 'need_gust_pick' && side === 0 && slotIdx > 0 && (!session.pendingGust?.options || session.pendingGust.options.includes(slotIdx))) {
+    isTarget = true;
+    actionAttr = `data-action="play-gust" data-slot="${slotIdx}"`;
+  } else if (resolveArenaSlotTargetKind(session, side, slotIdx, pending)) {
+    isTarget = true;
+    actionAttr = `data-action="play-pick-target" data-side="${side}" data-slot="${slotIdx}"`;
+  }
+
+  return `
+    <div
+      class="play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${isTarget ? 'is-targetable' : ''}"
+      ${actionAttr}
+    >
+      <div class="play-slot-top">
+        <span class="play-slot-badge ${isActive ? 'is-active-badge' : ''}">${roleLabel}</span>
+        ${isActive ? `<span class="play-slot-retreat">撤退 ${retreatVal}</span>` : ''}
+        <button class="play-mini-info" type="button" data-action="inspect-card" data-id="${esc(slot.card.cardId)}" title="查看卡牌詳情">詳</button>
+      </div>
+      <div class="play-slot-main">
+        <div class="play-slot-thumb">
+          ${renderCardImgTag(rawCard, { cls: 'play-slot-img' })}
+        </div>
+        <div class="play-slot-meta">
+          <div class="play-slot-name" title="${esc(slot.card.name)}">${esc(slot.card.name)}</div>
+          <div class="play-hp-row">
+            <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
+            <span class="play-hp-num">${Math.max(0, slot.hp)}/${slot.maxHp}</span>
+          </div>
+          ${energies.length ? `<div class="play-slot-energies">${energyHtml}</div>` : '<div class="play-slot-no-e">0 能</div>'}
+          ${toolHtml}
+          ${renderPlayStatusPills(slot.status)}
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+export function renderPlayArenaSection() {
+  const s = uiState.battle.playSession;
+  if (!s) return '';
+  const pending = uiState.battle.playPendingAction;
+  const isPlayerTurn = s.phase === 'player_turn' && s.cur === 0 && !uiState.battle.playAiBusy;
+  const legal = isPlayerTurn ? getLegalActions(s, 0) : [];
+  const recommended = isPlayerTurn && uiState.battle.playShowHint
+    ? getRecommendedAction(s, 0, s.playerWeights)
+    : null;
+
+  const activePlayerCard = s.board[0][0]?.occ ? (state.cardsById.get(s.board[0][0].card.cardId) || s.board[0][0].card.card) : null;
+  const legalAttacks = new Map(legal.filter((a) => a.kind === 'attack').map((a) => [a.atkIdx, a]));
+  const legalAbilities = legal.filter((a) => a.kind === 'ability');
+  const legalRetreats = legal.filter((a) => a.kind === 'retreat');
+  const legalEnergies = legal.filter((a) => a.kind === 'attach_energy');
+
+  const handActionMap = new Map();
+  for (const act of legal) {
+    if (!act.uid) continue;
+    if (!handActionMap.has(act.uid)) handActionMap.set(act.uid, []);
+    handActionMap.get(act.uid).push(act);
+  }
+
+  let phaseTag = '進行中';
+  if (s.phase === 'setup') phaseTag = '開局佈陣';
+  else if (s.phase === 'need_promote') phaseTag = '選擇接替戰鬥寶可夢';
+  else if (s.phase === 'need_gust_pick') phaseTag = '選擇換上戰鬥場';
+  else if (s.phase === 'finished') phaseTag = '對戰結束';
+  else if (s.cur === 1 || s.phase === 'ai_turn') phaseTag = 'AI 思考行動中…';
+  else phaseTag = '你的回合';
+
+  let promptStripHtml = '';
+  if (s.phase === 'setup') {
+    const benchCnt = [1, 2, 3].filter((k) => s.board[0][k].occ).length;
+    const activeReady = Boolean(s.board[0][0]?.occ);
+    promptStripHtml = `
+      <div class="play-prompt-strip">
+        <div class="play-prompt-text">
+          <strong>開局佈陣（${activeReady ? `首發：${esc(s.board[0][0].card.name)}` : '請先選首發'} · 備戰 ${benchCnt}/3）</strong>
+        </div>
+        <div class="actions">
+          <button class="btn btn-outline" type="button" data-action="play-setup-auto">自動佈陣</button>
+          <button class="btn btn-primary" type="button" data-action="play-setup-confirm" ${activeReady ? '' : 'disabled'}>確定開局</button>
+        </div>
+      </div>
+    `;
+  } else if (s.phase === 'need_promote') {
+    promptStripHtml = `
+      <div class="play-prompt-strip is-warn">
+        <strong>戰鬥寶可夢已氣絕 — 請選擇接替寶可夢</strong>
+      </div>
+    `;
+  } else if (s.phase === 'need_gust_pick') {
+    promptStripHtml = `
+      <div class="play-prompt-strip is-warn">
+        <strong>${esc(s.pendingGust?.cardName || '對手效果')} — 請選擇上場寶可夢</strong>
+      </div>
+    `;
+  } else if (s.phase === 'finished') {
+    const winnerText = s.winner === 0 ? '你獲勝了！' : (s.winner === 1 ? 'AI 獲勝' : '雙方平手');
+    promptStripHtml = `
+      <div class="play-prompt-strip ${s.winner === 0 ? 'is-win' : 'is-warn'}">
+        <div>
+          <strong>${winnerText}（${s.points[0]} : ${s.points[1]} · 共 ${s.turn} 回合）</strong>
+        </div>
+        <div class="actions">
+          <button class="btn btn-primary" type="button" data-action="play-rematch">再戰一局</button>
+          <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
+          <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
+        </div>
+      </div>
+    `;
+  } else if (pending) {
+    const rareCandyBtns = pending.targetType === 'rare_candy'
+      ? (pending.targets || []).map((pair, idx) => `
+          <button class="btn btn-primary" type="button" data-action="play-pick-rare-candy" data-idx="${idx}">${esc(pair.label)}</button>
+        `).join('')
+      : '';
+    promptStripHtml = `
+      <div class="play-prompt-strip is-pick">
+        <strong>${esc(pending.label || '請於場上選擇目標')}</strong>
+        <div class="actions">
+          ${rareCandyBtns}
+          <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
+        </div>
+      </div>
+    `;
+  }
+
+  // Energy Zone bar
+  const curEnergyKey = s.turnEnergyType < 8 ? ENERGY_KEYS[s.turnEnergyType] : null;
+  const nxtEnergyKey = s.nextEnergyType?.[0] < 8 ? ENERGY_KEYS[s.nextEnergyType[0]] : 'colorless';
+  let curEnergyStatus = '本回合可附著';
+  if (s.phase === 'setup') curEnergyStatus = '開局後產生';
+  else if (s.turn === 1 && s.firstPlayer === 0) curEnergyStatus = '首回合先攻不可附能';
+  else if (s.energyAttached) curEnergyStatus = '本回合已附著';
+
+  const energyButtonsHtml = isPlayerTurn && legalEnergies.length
+    ? legalEnergies.map((ea) => `
+        <button class="play-action-chip" type="button" data-action="play-run-action" data-key="${esc(ea.key)}">
+          ${renderEnergyToken(ENERGY_KEYS[ea.etype] || 'colorless', 'sm')} → ${esc(ea.targetCard?.name || '寶可夢')}
+        </button>
+      `).join('')
+    : '';
+
+  // Attacks bar
+  const atkButtonsHtml = (activePlayerCard?.attacks || []).map((atk, ai) => {
+    const legalAtk = legalAttacks.get(ai);
+    const costHtml = (atk.cost || []).length
+      ? (atk.cost || []).map((c) => renderEnergyToken(c, 'sm')).join('')
+      : '<span class="cost-zero-badge">0能</span>';
+    const dmgBadge = legalAtk
+      ? (legalAtk.estDmg > 0 ? `${legalAtk.estDmg}` : (atk.damage || '效果'))
+      : (atk.damage || '—');
+    return `
+      <button
+        class="play-atk-btn ${legalAtk ? 'is-ready' : ''}"
+        type="button"
+        data-action="play-run-action"
+        data-key="atk:${ai}"
+        ${legalAtk ? '' : 'disabled'}
+      >
+        <span class="play-atk-cost">${costHtml}</span>
+        <strong class="play-atk-name">${esc(atk.name)}</strong>
+        <span class="play-atk-dmg">${esc(String(dmgBadge))}</span>
+      </button>
+    `;
+  }).join('');
+
+  // Hand cards
+  const handHtml = s.hands[0].map((hc) => {
+    const raw = state.cardsById.get(hc.cardId) || hc.card;
+    const setupBasicOk = s.phase === 'setup' && hc.isPokemon === 1 && hc.stage === 0 && (hc.metaHi & 4) === 0 && s.board[0].some((x) => !x.occ);
+    const acts = handActionMap.get(hc.uid) || [];
+    const playable = s.phase === 'setup' ? setupBasicOk : (isPlayerTurn && acts.length > 0);
+    const kindAction = s.phase === 'setup'
+      ? (setupBasicOk ? `data-action="play-setup-card" data-uid="${esc(hc.uid)}"` : '')
+      : (playable ? `data-action="play-hand-card" data-uid="${esc(hc.uid)}"` : '');
+    const hintTag = acts[0]?.kind === 'evolve' ? '可進化' : (acts[0]?.kind === 'place_basic' ? '放備戰' : (acts.length ? '可使用' : ''));
+    return `
+      <div class="play-hand-card ${playable ? 'is-playable' : ''}" ${kindAction} role="button" tabindex="0">
+        ${renderCardImgTag(raw, { cls: 'play-hand-img' })}
+        <span class="play-hand-name">${esc(hc.name)}</span>
+        ${playable && (s.phase === 'setup' ? '首發/備戰' : hintTag)
+          ? `<span class="play-hand-tag">${s.phase === 'setup' ? '派上場' : hintTag}</span>`
+          : ''}
+        <button class="play-mini-info is-hand" type="button" data-action="inspect-card" data-id="${esc(hc.cardId)}" title="查看卡牌詳情">詳</button>
+      </div>
+    `;
+  }).join('');
+
+  const logsSlice = uiState.battle.playShowFullLog ? [...s.logs].reverse() : [...s.logs].slice(-12).reverse();
+  const logsHtml = logsSlice.map((entry) => `
+    <li class="play-log-item is-${esc(entry.actor === 0 ? 'me' : entry.actor === 1 ? 'ai' : 'sys')}">
+      <span class="play-log-turn">T${entry.turn}</span>
+      <span class="play-log-text">${esc(entry.text)}</span>
+    </li>
+  `).join('');
+
+  return `
+    <div class="play-arena" id="play-arena-shell">
+      <div class="play-topbar panel">
+        <div class="play-top-left">
+          <span class="play-turn-badge ${s.cur === 0 ? 'is-me' : 'is-ai'}">回合 ${s.turn} · ${phaseTag}</span>
+          <span class="play-score-pill">玩家 <b>${s.points[0]}</b>/3 — AI <b>${s.points[1]}</b>/3</span>
+          ${s.stadiumName ? `<span class="play-stadium-pill">競技場：${esc(s.stadiumName)}</span>` : ''}
+        </div>
+        <div class="play-top-actions">
+          <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示：關'}</button>
+          <button class="btn btn-outline" type="button" data-action="play-rematch">重新開局</button>
+          <button class="btn btn-outline" type="button" data-action="play-exit">返回選牌</button>
+        </div>
+      </div>
+
+      ${promptStripHtml}
+
+      <div class="play-layout">
+        <section class="panel play-board">
+          <div class="play-zone-meta">
+            <strong>AI：${esc(s.aiDeckName)}</strong>
+            <span class="play-zone-counts">手牌 ${s.hands[1].length} · 牌庫 ${s.libs[1].length} · 棄牌 ${s.discards[1].length}</span>
+          </div>
+          <div class="play-bench-row is-ai">
+            ${[1, 2, 3].map((idx) => renderArenaSlot(s, 1, idx, pending)).join('')}
+          </div>
+          <div class="play-active-row">
+            ${renderArenaSlot(s, 1, 0, pending)}
+          </div>
+
+          <div class="play-center-divider">
+            <span>${s.stadiumName ? `競技場：${esc(s.stadiumName)}` : '戰鬥前線'}</span>
+          </div>
+
+          <div class="play-active-row">
+            ${renderArenaSlot(s, 0, 0, pending)}
+          </div>
+          <div class="play-bench-row is-player">
+            ${[1, 2, 3].map((idx) => renderArenaSlot(s, 0, idx, pending)).join('')}
+          </div>
+          <div class="play-zone-meta">
+            <strong>玩家：${esc(s.playerDeckName)}</strong>
+            <span class="play-zone-counts">手牌 ${s.hands[0].length} · 牌庫 ${s.libs[0].length} · 棄牌 ${s.discards[0].length}</span>
+          </div>
+
+          <div class="play-controls-box">
+            <div class="play-energy-zone">
+              <div class="play-ez-cur">
+                <span class="play-ez-label">本回合能量</span>
+                ${curEnergyKey
+                  ? `<button class="play-ez-orb ${isPlayerTurn && legalEnergies.length ? 'is-ready' : ''}" type="button" data-action="play-start-attach" ${isPlayerTurn && legalEnergies.length ? '' : 'disabled'}>${renderEnergyToken(curEnergyKey, 'md')}</button>`
+                  : '<span class="play-ez-empty">—</span>'}
+                <span class="play-ez-status">${curEnergyStatus}</span>
+              </div>
+              <div class="play-ez-next">
+                <span class="play-ez-label">下回合</span>
+                ${renderEnergyToken(nxtEnergyKey, 'sm')}
+                <span>${esc(ENERGY_ZH[s.nextEnergyType?.[0] ?? 1] || '')}</span>
+              </div>
+            </div>
+
+            ${recommended ? `
+              <div class="play-hint-bar">
+                <span>建議步驟：<b>${esc(recommended.label)}</b></span>
+                <button class="mini-pill is-on" type="button" data-action="play-run-recommended">執行建議</button>
+              </div>
+            ` : ''}
+
+            <div class="play-cmd-section">
+              <div class="play-atk-row">${atkButtonsHtml}</div>
+              ${(energyButtonsHtml || legalAbilities.length || legalRetreats.length || isPlayerTurn) ? `
+                <div class="play-misc-actions">
+                  ${energyButtonsHtml}
+                  ${legalAbilities.map((ab) => `
+                    <button class="play-action-chip is-ability" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">${esc(ab.label)}</button>
+                  `).join('')}
+                  ${legalRetreats.map((ret) => `
+                    <button class="play-action-chip is-retreat" type="button" data-action="play-run-action" data-key="${esc(ret.key)}">${esc(ret.label)}</button>
+                  `).join('')}
+                  ${isPlayerTurn ? `
+                    <button class="btn btn-primary play-end-btn" type="button" data-action="play-run-action" data-key="end_turn">結束回合</button>
+                  ` : ''}
+                </div>
+              ` : ''}
+            </div>
+
+            <div class="play-hand-wrap">
+              <div class="play-hand-head">
+                <strong>我的手牌（${s.hands[0].length}）</strong>
+                <span>${s.supporterUsed ? '支援者已使用' : ''}</span>
+              </div>
+              <div class="play-hand">${handHtml || '<span class="muted">無手牌</span>'}</div>
+            </div>
+          </div>
+        </section>
+
+        <aside class="panel play-log-panel">
+          <div class="play-log-head">
+            <strong>對戰紀錄</strong>
+            ${s.logs.length > 12 ? `<button class="text-link" type="button" data-action="play-toggle-log">${uiState.battle.playShowFullLog ? '僅看最近' : `全部 (${s.logs.length})`}</button>` : ''}
+          </div>
+          <ol class="play-log-list">${logsHtml}</ol>
+        </aside>
+      </div>
+    </div>
+  `;
+}
+
 // 5. 對戰測試 #battle
 export function renderBattle() {
   const m = state.meta;
@@ -1328,7 +1812,9 @@ export function renderBattle() {
     ? '繼續勝率模擬'
     : '開始勝率模擬';
 
-  const battleTab = uiState.battle.tab === 'my-duel' ? 'my-duel' : 'meta';
+  const battleTab = uiState.battle.tab === 'play'
+    ? 'play'
+    : (uiState.battle.tab === 'my-duel' ? 'my-duel' : 'meta');
   const duelDeckA = decks.find((d) => d.id === uiState.battle.duelDeckAId) || selectedDeck || decks[0] || null;
   if (duelDeckA && uiState.battle.duelDeckAId !== duelDeckA.id) uiState.battle.duelDeckAId = duelDeckA.id;
   const fallbackDeckB = decks.find((d) => d.id !== duelDeckA?.id) || duelDeckA || null;
@@ -1407,8 +1893,178 @@ export function renderBattle() {
     <div class="battle-mode-tabs" role="tablist" aria-label="對戰測試模式">
       <button class="battle-mode-tab ${battleTab === 'meta' ? 'is-active' : ''}" type="button" role="tab" aria-selected="${battleTab === 'meta'}" data-action="battle-tab" data-tab="meta">對陣前十熱門</button>
       <button class="battle-mode-tab ${battleTab === 'my-duel' ? 'is-active' : ''}" type="button" role="tab" aria-selected="${battleTab === 'my-duel'}" data-action="battle-tab" data-tab="my-duel">我的牌組互打 (GTG)</button>
+      <button class="battle-mode-tab ${battleTab === 'play' ? 'is-active' : ''}" type="button" role="tab" aria-selected="${battleTab === 'play'}" data-action="battle-tab" data-tab="play">實戰試玩 (VS AI)</button>
     </div>
   `;
+
+  if (battleTab === 'play') {
+    if (uiState.battle.playSession) {
+      return `
+        <div class="page-head">
+          <h1>對戰測試與勝率模擬</h1>
+        </div>
+        ${modeTabsHtml}
+        ${renderPlayArenaSection()}
+      `;
+    }
+
+    const playPlayerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
+    if (playPlayerDeck && uiState.battle.playPlayerDeckId !== playPlayerDeck.id) {
+      uiState.battle.playPlayerDeckId = playPlayerDeck.id;
+    }
+    const playAiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
+    if (playAiDeck && uiState.battle.playAiDeckKey !== playAiDeck.id) {
+      uiState.battle.playAiDeckKey = playAiDeck.id;
+    }
+
+    const playPlayerOptions = [];
+    if (state.draft?.cards?.length) {
+      playPlayerOptions.push({
+        value: '__draft__',
+        label: `目前草稿：${state.draft.name || '未命名'} (${deckTotalCount(state.draft)}/20)`
+      });
+    }
+    for (const d of decks) {
+      playPlayerOptions.push({ value: d.id, label: `${d.name} (${deckTotalCount(d)}/20)` });
+    }
+    if (!playPlayerOptions.length) {
+      playPlayerOptions.push({ value: '', label: '尚無可用牌組' });
+    }
+
+    const playAiOptions = [];
+    if (decks.length) {
+      playAiOptions.push({ isGroup: true, label: '我的牌組' });
+      for (const d of decks) {
+        playAiOptions.push({ value: d.id, label: `${d.name} (${deckTotalCount(d)}/20)` });
+      }
+    }
+    if (lineup.selected.length) {
+      playAiOptions.push({ isGroup: true, label: '賽事前十熱門' });
+      for (const item of lineup.selected) {
+        playAiOptions.push({ value: `meta:${item.entry.id}`, label: `#${item.rank} ${item.entry.name}` });
+      }
+    }
+    if (!playAiOptions.length) {
+      playAiOptions.push({ value: '', label: '尚無可用對手牌組' });
+    }
+
+    const pLegal = playPlayerDeck && (state.cardsMissing || validateDeck(playPlayerDeck, state.cardsById).length === 0) && deckTotalCount(playPlayerDeck) === 20;
+    const aLegal = playAiDeck && (state.cardsMissing || validateDeck(playAiDeck, state.cardsById).length === 0) && deckTotalCount(playAiDeck) === 20;
+    const pUnsup = playPlayerDeck ? getUnsupportedCards(playPlayerDeck.cards) : [];
+    const aUnsup = playAiDeck ? getUnsupportedCards(playAiDeck.cards) : [];
+    const canTrainOrPlay = Boolean(
+      state.engineReady && playPlayerDeck && playAiDeck && pLegal && aLegal && !pUnsup.length && !aUnsup.length && !uiState.battle.playTrainRunning && !uiState.battle.running && !uiState.battle.duelRunning
+    );
+
+    const cacheKey = playPlayerDeck && playAiDeck
+      ? `${computeDeckFingerprint(playPlayerDeck)}::${computeDeckFingerprint(playAiDeck)}`
+      : '';
+    const trainedStrategy = cacheKey ? uiState.battle.playStrategies[cacheKey] || null : null;
+    const firstMode = uiState.battle.playFirstMode || 'random';
+
+    return `
+      <div class="page-head">
+        <h1>對戰測試與勝率模擬</h1>
+      </div>
+
+      ${modeTabsHtml}
+
+      <div class="battle-setup-grid">
+        <section class="panel">
+          <h2>1. 選擇雙方牌組與訓練 AI</h2>
+          <div class="field-stack">
+            <div class="field-label">
+              <span>玩家牌組</span>
+              ${renderSwissSelect({
+                id: 'play-player-deck',
+                title: '選擇玩家牌組',
+                value: playPlayerDeck?.id || '',
+                fullWidth: true,
+                disabled: uiState.battle.playTrainRunning,
+                options: playPlayerOptions
+              })}
+              ${renderBattleDeckEnergyBar(playPlayerDeck, '玩家能量區')}
+            </div>
+
+            <div class="field-label">
+              <span>AI 牌組</span>
+              ${renderSwissSelect({
+                id: 'play-ai-deck',
+                title: '選擇 AI 牌組',
+                value: playAiDeck?.id || '',
+                fullWidth: true,
+                disabled: uiState.battle.playTrainRunning,
+                options: playAiOptions
+              })}
+              ${renderBattleDeckEnergyBar(playAiDeck, 'AI 能量區')}
+            </div>
+
+            <div class="field-label">
+              <span>先攻順序</span>
+              <div class="seg-group" role="group" aria-label="先攻順序">
+                <button class="seg-btn ${firstMode === 'random' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="random">隨機決定</button>
+                <button class="seg-btn ${firstMode === '0' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="0">玩家先攻</button>
+                <button class="seg-btn ${firstMode === '1' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="1">AI 先攻</button>
+              </div>
+            </div>
+
+            ${playPlayerDeck && !pLegal ? `<div class="status-note is-warn">玩家牌組未符合 20 張合法規則，請先補齊或選用其他牌組。</div>` : ''}
+            ${playAiDeck && !aLegal ? `<div class="status-note is-warn">AI 牌組未符合 20 張合法規則。</div>` : ''}
+            ${renderDeckEnergyMismatchWarn(playPlayerDeck, '玩家能量區')}
+            ${renderDeckEnergyMismatchWarn(playAiDeck, 'AI 能量區')}
+            ${pUnsup.length ? `<div class="status-note is-warn">玩家牌組含暫不支援對戰的卡牌：${pUnsup.map((c) => esc(c.id)).join('、')}</div>` : ''}
+            ${aUnsup.length ? `<div class="status-note is-warn">AI 牌組含暫不支援對戰的卡牌：${aUnsup.map((c) => esc(c.id)).join('、')}</div>` : ''}
+            ${!state.engineReady ? `<div class="status-note">${esc(state.engineError || '對戰模擬功能載入中…')}</div>` : ''}
+          </div>
+
+          <div class="actions block-gap">
+            ${trainedStrategy
+              ? `
+                <button class="btn btn-primary" type="button" data-action="start-play-match" ${canTrainOrPlay ? '' : 'disabled'}>
+                  ${icon('play', 15)}<span>開始實戰對戰</span>
+                </button>
+                <button class="btn btn-outline" type="button" data-action="start-play-strategy-train" ${canTrainOrPlay ? '' : 'disabled'}>重新訓練 AI 策略</button>
+              `
+              : `
+                <button class="btn btn-primary" type="button" data-action="start-play-strategy-train" ${canTrainOrPlay ? '' : 'disabled'}>
+                  ${icon('play', 15)}<span>訓練 AI 策略並開始試玩</span>
+                </button>
+              `
+            }
+            ${uiState.battle.playTrainRunning ? `<button class="btn btn-outline" type="button" data-action="cancel-play-train">${icon('pause', 15)}取消</button>` : ''}
+          </div>
+        </section>
+
+        <section class="panel">
+          <h2>2. 雙方陣容與 AI 策略</h2>
+          <div class="duel-preview-stack">
+            ${renderDuelDeckPreviewCard(playPlayerDeck, '玩家', 'is-me')}
+            <div class="duel-vs-divider" aria-hidden="true"><span>VS</span></div>
+            ${renderDuelDeckPreviewCard(playAiDeck, 'AI 對手', 'is-opp')}
+          </div>
+          <div class="block-gap" id="play-train-progress-area">
+            ${uiState.battle.playTrainRunning
+              ? renderPlayTrainProgress(uiState.battle.playTrainProgress)
+              : trainedStrategy
+                ? `
+                  <div class="play-strategy-ready">
+                    <div class="play-strategy-head">
+                      <strong>GTG精英轻量模型 · AI 策略已就緒</strong>
+                      <span>迭代 ${trainedStrategy.rounds} 次</span>
+                    </div>
+                    <div class="play-strategy-kpis">
+                      <span>玩家勝率 <b>${(trainedStrategy.winRate * 100).toFixed(1)}%</b></span>
+                      <span>AI 勝率 <b>${(trainedStrategy.aiWinRate * 100).toFixed(1)}%</b></span>
+                    </div>
+                  </div>
+                `
+                : `<div class="empty-box is-compact"><strong>尚未訓練 AI 對戰策略</strong></div>`
+            }
+          </div>
+        </section>
+      </div>
+    `;
+  }
 
   if (battleTab === 'my-duel') {
     const gtgModels = modelList.filter((x) => x.simProfile?.mode === 'gtg' || String(x.id || '').includes('gtg'));

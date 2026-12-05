@@ -8,6 +8,7 @@ import {
   buildLegalReplacementCandidates,
   createEmptyExploreStats,
   encodeCardForFastSim,
+  encodeDeckEnergyMask,
   matchDeckStrategies,
   mergeExploreChunkStats,
   replaceDeckCardOnce,
@@ -782,5 +783,129 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
       gtgFullRes.rounds >= 2 && (Math.abs(lastH.delta) < 0.0001 || (lastH.playerGain === 0 && lastH.enemyGain === 0)),
       `GTG全量 converged flag must satisfy delta < 0.0001 or mutual settlement, got round=${gtgFullRes.rounds}, delta=${lastH.delta}`
     );
+  }
+});
+
+test("interactive play-engine enforces Pocket rules, GTG Lite training, and completes full human-vs-AI duels", async () => {
+  const {
+    applyPlayAction,
+    autoSetupPlayer,
+    confirmPlayerSetup,
+    createPlaySession,
+    decodeSlotEnergyList,
+    effRetreatCost,
+    getLegalActions,
+    getRecommendedAction,
+    playerSetupSetActive,
+    playerSetupToggleBench,
+    resolveGustChoice,
+    resolvePromoteChoice,
+    stepAiTurn
+  } = await import("../public/app/play-engine.mjs");
+  const { runGtgDuelConvergence } = await import("../public/app/battle.mjs");
+
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const metaTop = JSON.parse(await readFile(new URL("../public/data/meta.top.json", import.meta.url), "utf8"));
+  const gtgLiteModel = JSON.parse(await readFile(new URL("../public/battle/models/gtg-elite-lite.json", import.meta.url), "utf8"));
+  const top10Elite = JSON.parse(await readFile(new URL("../public/battle/models/top10-elite.json", import.meta.url), "utf8"));
+  const fastSim = await instantiateFastSim(await readFile(new URL("../public/battle/fastsim.wasm", import.meta.url)));
+
+  const top0 = metaTop.entries[0];
+  const top1 = metaTop.entries[1];
+  const expandDeck = (rep) => {
+    const out = [];
+    for (const c of rep.cards) {
+      const enc = encodeCardForFastSim(cardById.get(c.id), 0, cardById);
+      for (let i = 0; i < (c.count || 1); i++) out.push({ ...enc });
+    }
+    const deckEnergyMask = encodeDeckEnergyMask(rep.energy || [], out);
+    return out.slice(0, 20).map((c) => ({ ...c, deckEnergyMask }));
+  };
+
+  // Train AI policy with GTG Lite between player deck & AI deck
+  const gtgTrain = await runGtgDuelConvergence({
+    opp: top1,
+    myFastDeck: expandDeck(top0.representative),
+    oppFastDeck: expandDeck(top1.representative),
+    initPlayerWeights: gtgLiteModel.weights,
+    initEnemyWeights: top10Elite.teams?.[top1.id]?.weights || gtgLiteModel.weights,
+    roundGames: 300,
+    evalGames: 400,
+    candCount: 8,
+    tol: 0.001,
+    maxRounds: 2,
+    seedPrefix: "ut-play-gtg",
+    fastSim,
+    gpuSim: null
+  });
+  assert.equal(gtgTrain.finalPlayerWeights.length, 22);
+  assert.equal(gtgTrain.finalEnemyWeights.length, 22);
+
+  for (const firstPlayer of [0, 1]) {
+    const s = createPlaySession({
+      playerDeck: { id: "p-deck", name: top0.name, ...top0.representative },
+      aiDeck: { id: "ai-deck", name: top1.name, ...top1.representative },
+      firstPlayer,
+      playerWeights: gtgTrain.finalPlayerWeights,
+      aiWeights: gtgTrain.finalEnemyWeights,
+      cardById,
+      seed: 202607 + firstPlayer
+    });
+
+    assert.equal(s.phase, "setup");
+    assert.ok(s.board[1][0].occ, "AI must auto-place Active Pokemon on setup");
+    const setupBasics = s.hands[0].filter((c) => c.isPokemon === 1 && c.stage === 0 && (c.metaHi & 4) === 0);
+    assert.ok(setupBasics.length >= 1, "Opening 5 must guarantee >=1 Basic non-fossil Pokemon");
+
+    assert.ok(playerSetupSetActive(s, setupBasics[0].uid));
+    if (setupBasics.length >= 2) {
+      assert.ok(playerSetupToggleBench(s, setupBasics[1].uid));
+      assert.ok(playerSetupToggleBench(s, setupBasics[1].uid)); // toggle back off Bench
+    }
+    assert.ok(autoSetupPlayer(s));
+    assert.ok(confirmPlayerSetup(s));
+
+    if (firstPlayer === 0) {
+      assert.equal(s.turn, 1);
+      assert.equal(s.phase, "player_turn");
+      const t1Actions = getLegalActions(s, 0);
+      assert.equal(t1Actions.some((a) => a.kind === "attach_energy"), false, "Turn 1 first player cannot attach Energy Zone energy");
+      assert.equal(t1Actions.some((a) => a.kind === "attack"), false, "Turn 1 first player cannot attack");
+      assert.ok(t1Actions.some((a) => a.kind === "end_turn"));
+    } else {
+      assert.equal(s.phase, "ai_turn");
+    }
+
+    // Play full match interactively until finished
+    let guard = 0;
+    while (s.phase !== "finished" && guard++ < 500) {
+      if (s.phase === "player_turn") {
+        const rec = getRecommendedAction(s, 0, s.playerWeights) || { kind: "end_turn", key: "end_turn" };
+        if (rec.targetType === "rare_candy" && !rec.rareCandyPair) rec.rareCandyPair = rec.targets[0];
+        if (rec.targets && rec.targetSlot == null && rec.targetType !== "rare_candy") rec.targetSlot = rec.targets[0];
+        applyPlayAction(s, 0, rec);
+      } else if (s.phase === "ai_turn") {
+        stepAiTurn(s);
+      } else if (s.phase === "need_promote") {
+        const pick = [1, 2, 3].find((k) => s.board[0][k].occ);
+        assert.ok(pick > 0, "Need at least one Bench Pokemon when prompted to promote");
+        assert.ok(resolvePromoteChoice(s, pick));
+      } else if (s.phase === "need_gust_pick") {
+        const pick = s.pendingGust?.options?.[0] ?? [1, 2, 3].find((k) => s.board[0][k].occ);
+        assert.ok(pick > 0);
+        assert.ok(resolveGustChoice(s, pick));
+      } else {
+        assert.fail(`Unexpected session phase: ${s.phase}`);
+      }
+      assert.ok(Number.isFinite(effRetreatCost(s, 0)));
+      if (s.board[0][0].occ) assert.ok(Array.isArray(decodeSlotEnergyList(s.board[0][0])));
+    }
+
+    assert.equal(s.phase, "finished", `Match (firstPlayer=${firstPlayer}) must complete cleanly within step cap`);
+    assert.ok([0, 1, 2].includes(s.winner));
+    assert.ok(s.logs.length >= 3, "Play session must emit readable Chinese battle logs");
   }
 });
