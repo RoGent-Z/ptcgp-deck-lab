@@ -319,8 +319,21 @@ test('project UI rule: battle page & card detail never expose internal decision 
 test('typed energy UI & full replay modal render exact energy tokens, 0-cost badge, and missing-energy warnings cleanly', async () => {
   const { setCardMechanicsDb } = await import('../public/app/core.mjs');
   const { state } = await import('../public/app/data.mjs');
-  const { buildCardDetailModal, renderBattle, renderDecks, uiState } = await import('../public/app/views.mjs');
-  const { buildFullGameFlowModal } = await import('../public/app/battle.mjs');
+  const {
+    buildAccountModal,
+    buildCardDetailModal,
+    buildCollectionToolsModal,
+    buildQrExportModal,
+    buildQrImportModal,
+    renderBattle,
+    renderCatalog,
+    renderDecks,
+    renderHome,
+    renderMeta,
+    renderSources,
+    uiState
+  } = await import('../public/app/views.mjs');
+  const { buildFullGameFlowModal, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
   const { instantiateFastSim } = await import('../public/battle/fastsim-runtime.mjs');
 
   const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
@@ -413,6 +426,50 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(replayHtml, /flow-energy-list/, 'Board snapshot must render typed energy icon list');
     assert.match(replayHtml, /flow-atk-cost/, 'Attack step must render typed attack cost icons');
     assert.doesNotMatch(replayHtml, /WebGPU|WASM|CEM|Worker|先驗|信賴區間/, 'Replay modal must stay jargon-free');
+
+    // 4. Zero small-text explanatory blurbs across all 6 routes and modals
+    const pageHtmls = [
+      ['#home', renderHome()],
+      ['#catalog', renderCatalog()],
+      ['#decks', renderDecks()],
+      ['#meta', renderMeta()],
+      ['#battle(meta)', battleMetaHtml],
+      ['#battle(duel)', battleDuelHtml],
+      ['#sources', renderSources()],
+      ['collectionToolsModal', buildCollectionToolsModal()],
+      ['accountModal', buildAccountModal()],
+      ['qrImportModal', buildQrImportModal()],
+      ['qrExportModal', buildQrExportModal(dualDeck, { svg: '<svg/>', payload: 'x' })],
+      ['deckOptimizerModal', renderDeckOptimizerModal({ deck: dualDeck, selectedCardId: null, running: false, result: null })]
+    ];
+    const forbiddenExplanatory = [
+      /hero-sub/,
+      /<div class="page-head">(?:(?!<\/div>)[\s\S])*?<p\b/,
+      /<a class="entry-card[^"]*"(?:(?!<\/a>)[\s\S])*?<p\b/,
+      /opt-intro/,
+      /opt-footnote/,
+      /Pokémon TCG Pocket 繁中卡牌圖鑑、牌組陳列與賽事環境工具/,
+      /支援簡繁名稱檢索與即時草稿編輯/,
+      /支援 5×4 完整陳列預覽與對戰測試/,
+      /支援與目前賽事前十牌組進行批次對戰測試/,
+      /支援簡繁名稱、卡號與招式效果檢索/,
+      /讓你自己的兩副牌組直接互打/,
+      /測試牌組對陣當前環境前十熱門牌組的實戰勝率與對局詳情/,
+      /非官方玩家工具，站內收錄資料來源如下/,
+      /點擊左側卡牌上的/,
+      /請試著清空篩選條件/,
+      /掃描《寶可夢卡牌 Pocket》遊戲內/,
+      /先在圖鑑選好系列/,
+      /對準下方圖碼即可直接匯入/,
+      /AI 會自動替換並檢驗全卡庫/,
+      /點擊任一格檢視回放/,
+      /對戰時該招式將無法發動，請前往牌組區確認能量設定/
+    ];
+    for (const [label, html] of pageHtmls) {
+      for (const rx of forbiddenExplanatory) {
+        assert.doesNotMatch(html, rx, `Explanatory blurb ${rx} must not appear in ${label}`);
+      }
+    }
   } finally {
     state.cards = prevCards;
     state.cardsById = prevById;

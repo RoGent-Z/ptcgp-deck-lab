@@ -14,7 +14,7 @@
 ## 目录结构
 
 ```text
-Project_15_宝可梦卡牌对战模拟站/
+Project_03_ptcgp-deck-lab/
 ├─ docs/                    # 计划书、修订规划、前端艺术设计规范、接手指南与接手日志
 ├─ public/                  # GitHub Pages 静态站根目录
 │  ├─ index.html            # 页面入口（桌面顶栏 + 移动端底部导航）

@@ -715,7 +715,7 @@ struct CardEvaluationEntry {
 
 fn main() {
     let t_start = Instant::now();
-    let root = Path::new(r"D:\Baobhan-Sith_Work\Project_15_宝可梦卡牌对战模拟站");
+    let root = Path::new(r"D:\Baobhan-Sith_Work\Project_03_ptcgp-deck-lab");
     let out_dir = root.join("reports/battle-ml-c1-v3");
     fs::create_dir_all(&out_dir).unwrap();
 

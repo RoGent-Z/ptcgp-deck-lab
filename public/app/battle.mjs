@@ -1032,7 +1032,7 @@ export function renderBattleReport(run, lineup, options = {}) {
         <div class="comp-card is-accent">
           <span class="comp-label">環境加權勝率</span>
           <strong class="comp-val">${weightedRate}</strong>
-          <small class="comp-sub">依前十熱門佔比（${(summary.top10TotalShare * 100).toFixed(1)}%）計算</small>
+          <small class="comp-sub">前十佔比 ${(summary.top10TotalShare * 100).toFixed(1)}%</small>
         </div>
         <div class="comp-card">
           <span class="comp-label">先攻勝率</span>
@@ -2489,7 +2489,7 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
   }
 
   if (!duelResult?.agg) {
-    return `<div class="empty-box is-dashed"><strong>尚無互打測試紀錄</strong><p>在上方選擇我方與對手兩副牌組，點擊「開始 GTG 互打」即可查看雙方實戰勝率、先後攻表現、迭代次數與對局回放。</p></div>`;
+    return `<div class="empty-box is-dashed"><strong>尚無互打測試紀錄</strong></div>`;
   }
 
   const { deckA, deckB, opp, isMirror, diffCount, rounds, converged, history, agg, evalGames } = duelResult;
@@ -2954,7 +2954,7 @@ export function renderSingleOpponentDeepModal(deepResult, activeReplayIdx = 0) {
     <div class="flow-modal">
       <div class="flow-stage-card">
         <h3>對陣「${esc(opp.name)}」勝率：${testWr}（${agg.wins.toLocaleString('zh-TW')}勝 ${agg.draws.toLocaleString('zh-TW')}和 ${agg.losses.toLocaleString('zh-TW')}敗${gtgRoundsText}）</h3>
-        <p class="sub">先攻勝率 ${((agg.firstWins / Math.max(1, f1Total)) * 100).toFixed(2)}% · 後攻勝率 ${((agg.secondWins / Math.max(1, f2Total)) * 100).toFixed(2)}% — 點擊任一格檢視回放：</p>
+        <p class="sub">先攻勝率 ${((agg.firstWins / Math.max(1, f1Total)) * 100).toFixed(2)}% · 後攻勝率 ${((agg.secondWins / Math.max(1, f2Total)) * 100).toFixed(2)}%</p>
         <div class="deep-page-tabs">${pageTabs}</div>
         ${renderGameStrip(opp.id, pageEvents, true, pageSize, 'replay-single-deep', pageStart, pageSize, testTotal)}
       </div>
@@ -4012,7 +4012,6 @@ export function renderDeckOptimizerModal(optState) {
         <div class="opt-rank-section">
           <h3>高勝率替換推薦（前 ${result.topList.length} 名）</h3>
           <ul class="opt-rank-list">${topRows}</ul>
-          <p class="sub opt-footnote">已為您遍歷檢驗全部 ${result.totalLegalChecked.toLocaleString('zh-TW')} 張符合組牌規則的卡牌，並以完整規則實戰篩選出最佳替換建議。</p>
         </div>
       </div>
     `;
@@ -4041,10 +4040,9 @@ export function renderDeckOptimizerModal(optState) {
 
   return `
     <div class="opt-modal">
-      <p class="desc opt-intro">點選下方「<b>${esc(deck.name)}</b>」中的任一張卡牌，AI 會自動替換並檢驗全卡庫所有合法卡牌的實戰勝率，選出最適合填入的建議卡。</p>
       <div class="opt-pick-grid">${pickCardsHtml}</div>
       <div class="opt-start-bar">
-        <span class="sub">${chosenCard ? `已選擇欲優化卡牌：<b>${esc(chosenCard.name)}</b>` : '請先點選一張欲優化的卡牌'}</span>
+        <span class="sub">${chosenCard ? `已選：<b>${esc(chosenCard.name)}</b>` : '選擇欲替換卡牌'}</span>
         <button class="btn btn-primary" type="button" data-action="start-deck-optimize" ${chosenCard ? '' : 'disabled'}>開始 AI 優化</button>
       </div>
     </div>

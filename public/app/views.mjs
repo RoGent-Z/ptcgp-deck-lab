@@ -90,7 +90,7 @@ function renderDeckEnergyMismatchWarn(deck, prefix = '能量區', extraClass = '
     `<b>${esc(m.cardName)}</b>（${esc(m.attackName)} 需 ${(m.missingTypes || []).map((e) => renderEnergyToken(e, 'xs')).join('')}）`
   ).join('、');
   const more = mismatches.length > 4 ? ` 等 ${mismatches.length} 項` : '';
-  return `<div class="status-note is-warn ${extraClass}"><span>${esc(prefix)}未包含 ${itemsHtml}${more}，對戰時該招式將無法發動，請前往牌組區確認能量設定。</span></div>`;
+  return `<div class="status-note is-warn ${extraClass}"><span>${esc(prefix)}未包含 ${itemsHtml}${more}</span></div>`;
 }
 
 function renderBattleDeckEnergyBar(deck, label = '能量區') {
@@ -99,7 +99,7 @@ function renderBattleDeckEnergyBar(deck, label = '能量區') {
   return `
     <div class="battle-energy-bar">
       <span class="battle-energy-label">${esc(label)}</span>
-      <span class="tokens-inline">${tokens || '<small class="muted">未設定（依牌組自動推斷）</small>'}</span>
+      <span class="tokens-inline">${tokens || '<small class="muted">自動</small>'}</span>
     </div>
   `;
 }
@@ -302,7 +302,6 @@ export function renderHome() {
       <div class="hero-copy">
         <span class="hero-season">${esc(seasonLabel)}</span>
         <h1>Pocket Lab</h1>
-        <p class="hero-sub">Pokémon TCG Pocket 繁中卡牌圖鑑、牌組陳列與賽事環境工具。</p>
         <div class="actions">
           <a class="btn btn-hero-white" href="#catalog">開始組牌</a>
           <a class="btn btn-hero-ink" href="#meta">查看賽事環境</a>
@@ -335,7 +334,7 @@ export function renderHome() {
         </div>
         <a class="text-link" href="#meta">查看全部 ${m?.totalEntries || m?.entries?.length || ''} 個原型 →</a>
       </div>
-      ${top10Cards ? `<div class="top10-grid">${top10Cards}</div>` : '<div class="empty-box">暫無賽事快照，請點擊右上角「檢查更新」。</div>'}
+      ${top10Cards ? `<div class="top10-grid">${top10Cards}</div>` : '<div class="empty-box">暫無賽事快照</div>'}
     </section>
 
     ${renderHomeShowcaseSection()}
@@ -343,17 +342,14 @@ export function renderHome() {
     <section class="entry-bento" aria-label="快速入口">
       <a class="entry-card is-wide" href="#catalog">
         <div class="entry-top">${icon('catalog', 20)}<strong>繁中卡牌圖鑑與組牌</strong></div>
-        <p>${state.cardsMissing ? '卡庫尚未載入，可開啟 ?fixture=1 預覽介面。' : `已收錄 ${state.cards.length.toLocaleString('zh-TW')} 張繁中卡牌，支援簡繁名稱檢索與即時草稿編輯。`}</p>
         <span class="entry-go">進入圖鑑 →</span>
       </a>
       <a class="entry-card" href="#decks">
         <div class="entry-top">${icon('decks', 20)}<strong>我的牌組</strong></div>
-        <p>已儲存 <b>${state.decks.length}</b> 套牌組，支援 5×4 完整陳列預覽與對戰測試。</p>
         <span class="entry-go">管理牌組 →</span>
       </a>
       <a class="entry-card" href="#battle">
         <div class="entry-top">${icon('battle', 20)}<strong>對戰測試</strong></div>
-        <p>${state.engineReady ? '支援與目前賽事前十牌組進行批次對戰測試。' : '對戰模擬引擎籌備中，可先瀏覽前十賽事牌組清單。'}</p>
         <span class="entry-go">前往測試 →</span>
       </a>
     </section>
@@ -433,7 +429,7 @@ export function renderDraftPanel() {
       ${renderPokemonPicker(draft, 'draft')}
       ${draftCards.length
         ? `<ul class="draft-list">${rowsHtml}</ul>`
-        : '<div class="empty-box is-compact">點擊左側卡牌上的 <b>+</b> 加入草稿。</div>'}
+        : '<div class="empty-box is-compact">尚無卡牌</div>'}
       ${renderValidationIssues(valid, issues)}
       <div class="draft-actions">
         <button class="btn btn-primary" type="button" data-action="save-draft">儲存牌組</button>
@@ -558,7 +554,6 @@ export function renderPokeTagPopoverBody(f = uiState.catalog) {
       <span class="tag-pop-legend">
         <span class="legend-chip is-inc">✓ 包含</span>
         <span class="legend-chip is-exc">✕ 排除</span>
-        <span class="muted">再點取消</span>
       </span>
       <span class="tag-pop-actions">
         ${(f.pokeInclude.length || f.pokeExclude.length) ? '<button class="mini-reset" type="button" data-action="clear-poke-tags">清空</button>' : ''}
@@ -567,7 +562,7 @@ export function renderPokeTagPopoverBody(f = uiState.catalog) {
     </div>
     ${POKEMON_CATEGORY_GROUPS.map((g) => `
       <div class="tag-pop-group">
-        <div class="tag-pop-title">${esc(g.group)}${g.combine === 'any' ? ' <small>(複選並集)</small>' : ''}</div>
+        <div class="tag-pop-title">${esc(g.group)}</div>
         <div class="tag-pop-grid">
           ${g.options.map((o) => {
             const isInc = incSet.has(o.id);
@@ -587,7 +582,6 @@ export function renderCatalogGridHtml() {
     return `
       <div class="empty-box is-dashed">
         <strong>卡庫暫未載入</strong>
-        <p>未能讀取到卡牌資料檔案，請點擊右上角「檢查更新」重試。</p>
         <div class="actions">
           <a class="btn btn-primary" href="?fixture=1#catalog">開啟展示樣板</a>
           <a class="btn btn-outline" href="#meta">查看賽事環境</a>
@@ -607,7 +601,6 @@ export function renderCatalogGridHtml() {
   if (slice.length === 0) {
     return `<div class="empty-box is-dashed">
       <strong>沒有符合的卡牌</strong>
-      <p>請試著清空篩選條件，或輸入簡/繁體卡名、卡號（如 A1-001 / C1-005）。</p>
       <button class="btn btn-outline" type="button" data-action="reset-catalog-filters">重設篩選</button>
     </div>`;
   }
@@ -651,7 +644,6 @@ export function renderCatalog() {
   return `
     <div class="page-head">
       <h1>卡牌圖鑑</h1>
-      <p class="desc">支援簡繁名稱、卡號與招式效果檢索。</p>
     </div>
     <div class="catalog-layout">
       <div class="catalog-main panel">
@@ -790,7 +782,6 @@ export function renderDecks() {
   if (!selected) {
     detailHtml = `<div class="empty-box is-dashed">
       <strong>還沒有已儲存的牌組</strong>
-      <p>你可以掃描《寶可夢卡牌 Pocket》遊戲內的牌組二維碼直接匯入、前往「卡牌圖鑑」組牌，或從「賽事環境」複製代表構築。</p>
       <div class="actions">
         <button class="btn btn-primary" type="button" data-action="open-qr-import">${icon('scan', 16)}掃碼匯入牌組</button>
         <a class="btn btn-outline" href="#catalog">前往圖鑑組牌</a>
@@ -896,7 +887,7 @@ export function renderDecks() {
 export function renderMeta() {
   const m = state.meta;
   if (!m) {
-    return `<div class="page-head"><h1>賽事環境排行</h1></div><div class="empty-box is-dashed">尚未載入賽事快照（<code>public/data/meta.json</code>）。</div>`;
+    return `<div class="page-head"><h1>賽事環境排行</h1></div><div class="empty-box is-dashed">尚未載入賽事快照</div>`;
   }
   const f = uiState.meta;
   const qFold = foldText(f.q);
@@ -933,7 +924,6 @@ export function renderMeta() {
   return `
     <div class="page-head">
       <h1>賽事環境 · ${esc(m.seasonName || m.season)}</h1>
-      <p class="desc">${formatDate(m.windowStart)} – ${formatDate(m.latestEvent)} · 共 ${m.events} 場賽事、${m.players?.toLocaleString('zh-TW')} 人次、${m.matches?.toLocaleString('zh-TW')} 場對局。</p>
     </div>
 
     <div class="panel">
@@ -1136,7 +1126,7 @@ export function renderBattle() {
   const renderDuelDiffSummary = () => {
     if (!duelDeckA || !duelDeckB) return '';
     if (duelIsMirror) {
-      return `<div class="duel-diff-note">目前雙方為 <strong>完全相同的牌組（鏡像對局）</strong>，雙方將以完全對稱基準公平互打。</div>`;
+      return `<div class="duel-diff-note"><strong>完全相同的牌組（鏡像對局）</strong></div>`;
     }
     const mapA = getCardMapCount(duelDeckA);
     const mapB = getCardMapCount(duelDeckB);
@@ -1182,7 +1172,6 @@ export function renderBattle() {
     return `
       <div class="page-head">
         <h1>對戰測試與勝率模擬</h1>
-        <p class="desc">使用 GTG精英轻量模型，讓你自己的兩副牌組直接互打、同步學習迭代並檢驗實戰勝率。</p>
       </div>
 
       ${modeTabsHtml}
@@ -1254,7 +1243,6 @@ export function renderBattle() {
   return `
     <div class="page-head">
       <h1>對戰測試與勝率模擬</h1>
-      <p class="desc">測試牌組對陣當前環境前十熱門牌組的實戰勝率與對局詳情。</p>
     </div>
 
     ${modeTabsHtml}
@@ -1324,7 +1312,7 @@ export function renderBattle() {
     <section class="panel block-gap" id="battle-report-area">
       ${activeRun
         ? renderBattleReport(activeRun, lineup.selected, { canReplay: state.engineReady || state.fixture })
-        : `<div class="empty-box is-dashed"><strong>尚無測試紀錄</strong><p>點選「開始勝率模擬」，測試此牌組對陣當前熱門牌組的實戰勝率。</p></div>`}
+        : `<div class="empty-box is-dashed"><strong>尚無測試紀錄</strong></div>`}
     </section>
   `;
 }
@@ -1339,23 +1327,21 @@ export function renderSources() {
   return `
     <div class="page-head">
       <h1>資料來源與授權</h1>
-      <p class="desc">Pocket Lab 為 Pokémon TCG Pocket 非官方玩家工具，站內收錄資料來源如下。</p>
     </div>
     <div class="sources-grid">
       <section class="panel">
         <h2>卡牌與圖素來源</h2>
-        <p class="desc">繁中卡牌資料整理自 <strong>52Poké 神奇寶貝百科</strong> 與公開編號清單（CC BY-NC-SA 3.0）。</p>
-        <p class="desc">目前收錄卡牌：<b>${state.cardsMissing ? '0（尚未載入）' : state.cards.length}</b> 張。</p>
+        <p class="desc"><strong>52Poké 神奇寶貝百科</strong>（CC BY-NC-SA 3.0）</p>
+        <p class="desc">收錄卡牌：<b>${state.cardsMissing ? '0' : state.cards.length}</b> 張</p>
       </section>
       <section class="panel">
         <h2>開源授權</h2>
-        <p class="desc">對戰規則引擎採用開源專案（AGPL-3.0 授權）。</p>
+        <p class="desc">AGPL-3.0 授權</p>
       </section>
       <section class="panel is-span2">
         <div class="section-head">
           <div>
             <h2>本季納入標準賽事（${m?.events || 0} 場）</h2>
-            <p class="sub">資料快照雜湊：<code>${esc((m?.hash || '').slice(0, 16) || '—')}</code> · 統計口徑：${esc(m?.winRateDefinition || '—')}</p>
           </div>
           ${m?.truncated ? '<button class="btn btn-outline" type="button" data-action="load-full-meta">載入全部賽事列表</button>' : ''}
         </div>
@@ -1518,7 +1504,6 @@ export function buildCollectionToolsModal() {
       <div class="status-note">已標記持有 <b>${ownedKinds}</b> 種卡牌（共 <b>${ownedCopies}</b> 張），目前圖鑑篩選結果共 <b>${filtered.length}</b> 張。</div>
       <div class="detail-section">
         <strong>批次標記目前篩選範圍（共 ${filtered.length} 張）</strong>
-        <p class="desc">可先在圖鑑選好系列（例如某擴充包），再一鍵設為已持有，最後逐張扣掉還沒抽到的卡。</p>
         <div class="actions block-gap">
           <button class="btn btn-outline" type="button" data-action="batch-collection-add1" ${filtered.length ? '' : 'disabled'}>全部各 +1 張</button>
           <button class="btn btn-outline" type="button" data-action="batch-collection-fill2" ${filtered.length ? '' : 'disabled'}>全部補滿 ×2</button>
@@ -1581,7 +1566,7 @@ export function buildAccountModal() {
   return `
     <div class="modal-stack">
       ${!configured ? `
-        <div class="status-note is-warn">目前尚未連結雲端帳號伺服器（仍可先於本機儲存牌組、標記缺卡並匯出備份）。</div>
+        <div class="status-note is-warn">尚未連結雲端伺服器</div>
       ` : ''}
       <div class="seg-group auth-tabs" role="group" aria-label="帳號模式切換">
         <button class="seg-btn ${mode === 'login' ? 'is-active' : ''}" type="button" data-action="switch-auth-tab" data-mode="login">登入帳號</button>
@@ -1687,7 +1672,6 @@ export function buildQrImportModal() {
 
   return `
     <div class="modal-stack qr-modal">
-      <p class="desc">直接掃描《寶可夢卡牌 Pocket》遊戲內「分享牌組」產生的二維碼，或從相簿選擇完整遊戲截圖（無需裁切），系統會自動識別全部 20 張卡牌與能量。</p>
       ${qs.error ? `<div class="status-note is-warn">${esc(qs.error)}</div>` : ''}
       ${qs.statusText ? `<div class="status-note">${esc(qs.statusText)}</div>` : ''}
 
@@ -1702,19 +1686,17 @@ export function buildQrImportModal() {
       <div id="qr-camera-box" class="qr-camera-wrap" ${qs.scanning ? '' : 'hidden'}>
         <video id="qr-video" autoplay playsinline muted></video>
         <div class="qr-scan-frame" aria-hidden="true"></div>
-        <span class="qr-camera-tip">請將遊戲內的牌組二維碼對準紅框內</span>
       </div>
 
       <div class="qr-dropzone" id="qr-dropzone" data-action="qr-pick-image" role="button" tabindex="0">
         ${icon('qr', 28)}
-        <strong>${qs.decoding ? '正在辨識圖片中的卡組碼…' : '點擊選擇相簿截圖、拖曳圖片到此，或直接按 Ctrl+V 貼上截圖'}</strong>
-        <small class="muted">支援遊戲內藍色圓點帶圖示的原始完整截圖，也支援標準黑白卡組二維碼</small>
+        <strong>${qs.decoding ? '正在辨識卡組碼…' : '選擇截圖、拖曳或按 Ctrl+V 貼上'}</strong>
       </div>
 
       <div class="detail-section">
-        <strong>或貼上遊戲卡組代碼</strong>
+        <strong>卡組代碼</strong>
         <div class="qr-code-row">
-          <input id="qr-raw-code-input" type="text" value="${esc(qs.rawText || '')}" placeholder="貼上掃描工具讀出的卡組代碼…" autocomplete="off">
+          <input id="qr-raw-code-input" type="text" value="${esc(qs.rawText || '')}" placeholder="貼上卡組代碼…" autocomplete="off">
           <button class="btn btn-outline" type="button" data-action="qr-parse-text">解析代碼</button>
         </div>
       </div>
@@ -1725,7 +1707,10 @@ export function buildQrImportModal() {
 export function buildQrExportModal(deck, qrRes) {
   return `
     <div class="modal-stack qr-export-box">
-      <p class="desc">在《寶可夢卡牌 Pocket》遊戲內進入「牌組 → 新增牌組 → 掃描二維碼」，對準下方圖碼即可直接匯入「<b>${esc(deck.name)}</b>」（共 20 張 · ${(deck.energy || []).map((e) => renderEnergyToken(e, 'sm')).join(' ')}）。</p>
+      <div class="qr-export-head">
+        <strong>${esc(deck.name)}</strong>
+        <span class="tokens-inline">${(deck.energy || []).map((e) => renderEnergyToken(e, 'sm')).join(' ')}</span>
+      </div>
       <div class="qr-svg-frame">${qrRes.svg}</div>
       <div class="actions qr-export-actions">
         <button class="btn btn-primary" type="button" data-action="qr-download-png" data-id="${esc(deck.id)}">${icon('download', 16)}下載二維碼圖片</button>
