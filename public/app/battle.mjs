@@ -1992,7 +1992,7 @@ export function countDeckDifferences(deckA, deckB) {
 }
 
 // ============================================================================
-// GTG 精英輕量模型：對單一對手進行雙邊同步 1M 局對弈迭代，直到勝率變化 < 0.1% 收斂
+// GTG 雙邊博弈模型（支援 GTG精英轻量模型 1M/輪 <0.1% 與 GTG全量模型 10M/輪 <0.0001）
 // ============================================================================
 export async function runGtgDuelConvergence({
   opp,
@@ -2013,8 +2013,9 @@ export async function runGtgDuelConvergence({
   onRoundProgress = null
 }) {
   const useGpu = Boolean(gpuSim?.ready);
-  const halfRoundGames = Math.max(candCount * 2, Math.floor(roundGames / 2)); // 500,000 + 500,000 = 1,000,000 局/輪
+  const halfRoundGames = Math.max(candCount * 2, Math.floor(roundGames / 2));
   const evalSeedBase = fnv1a32(`${seedPrefix}:eval:${opp.id}`);
+  const fineMode = tol < 0.0005;
 
   // 輔助：在固定同隨機種子（CRN）下，以 (wPlayer, wEnemy) 實測 evalGames 局並回傳勝率與前 500 局樣本點陣
   async function evalHeadToHead(wPlayer, wEnemy) {
@@ -2104,7 +2105,9 @@ export async function runGtgDuelConvergence({
 
   // 輔助：快速同種子配對驗證單側候選策略對抗凍結對手的真實勝率（嚴格防止學歪或退步）
   async function scoreSideAgainstFrozen(sideDeck, foeDeck, candW, frozenFoeW, checkSeedBase) {
-    const checkGames = useGpu ? 2000 : Math.min(1000, evalGames);
+    const checkGames = useGpu
+      ? Math.min(20000, Math.max(2000, Math.floor(evalGames / 25)))
+      : Math.min(2000, evalGames);
     if (useGpu) {
       const res = await gpuSim.runTestOpponent({
         deck: sideDeck,
@@ -2132,8 +2135,8 @@ export async function runGtgDuelConvergence({
     return res.completed ? (res.wins + 0.5 * res.draws) / res.completed : 0;
   }
 
-  // 輔助：單側從 500,000 局對弈中學習己方獲勝局並提煉新策略（含單調最佳回應保護，確保對面與我方絕不退步）
-  async function learnOneSide(sideDeck, foeDeck, baseW, frozenFoeW, cands, seedLabel, sideId, alpha) {
+  // 輔助：單側從該輪對弈中學習己方獲勝局並提煉新策略（含單調最佳回應保護，確保對面與我方絕不退步）
+  async function learnOneSide(sideDeck, foeDeck, baseW, frozenFoeW, cands, seedLabel, sideId, alpha, onSliceFrac = null) {
     const stats = createEmptyExploreStats([sideId], cands.length);
     const seedBase = fnv1a32(seedLabel);
     if (useGpu) {
@@ -2143,11 +2146,12 @@ export async function runGtgDuelConvergence({
         enemyWeightsList: [frozenFoeW],
         candidates: cands
       });
-      const pairsPerOpp = Math.floor(halfRoundGames / cands.length);
-      let pairSlice = Math.min(25000, pairsPerOpp);
+      const pairsPerOpp = Math.max(1, Math.floor(halfRoundGames / cands.length));
+      let pairSlice = Math.min(12000, pairsPerOpp);
       for (let startPair = 0; startPair < pairsPerOpp; ) {
         if (signal?.aborted) return null;
         const countPairs = Math.min(pairSlice, pairsPerOpp - startPair);
+        const dt0 = performance.now();
         const res = await gpuSim.runExplorePairSlice({
           nOpps: 1,
           nCands: cands.length,
@@ -2157,8 +2161,11 @@ export async function runGtgDuelConvergence({
           seedBase,
           enemyIds: [sideId]
         });
+        const dtMs = Math.max(5, performance.now() - dt0);
         mergeExploreChunkStats(stats, res);
         startPair += countPairs;
+        pairSlice = Math.max(1000, Math.min(40000, Math.round(countPairs * (350 / dtMs))));
+        onSliceFrac?.(startPair / pairsPerOpp);
       }
     } else {
       const chunkSize = Math.min(100000, Math.max(20000, Math.floor(halfRoundGames / 12)));
@@ -2260,17 +2267,32 @@ export async function runGtgDuelConvergence({
     history: [...history]
   });
 
+  const estHorizon = Math.max(3, Math.min(maxRounds, fineMode ? 8 : 6));
   for (let round = 1; round <= maxRounds; round++) {
     if (signal?.aborted) return null;
-    const radiusScale = Math.max(0.18, Math.pow(0.78, round - 1));
-    const alpha = Math.max(0.32, 0.62 * Math.pow(0.88, round - 1));
+    const radiusScale = fineMode
+      ? Math.max(0.04, Math.pow(0.80, round - 1))
+      : Math.max(0.18, Math.pow(0.78, round - 1));
+    const alpha = fineMode
+      ? Math.max(0.08, 0.56 * Math.pow(0.85, round - 1))
+      : Math.max(0.32, 0.62 * Math.pow(0.88, round - 1));
 
     let resP;
     let resE;
     if (symmetricMirror) {
       // 完全相同牌組（鏡像對局）：雙方以同一套對稱候選集合同步學習，數學上嚴格保持 wP === wE，杜絕隨機種子偏斜
       const mCands = buildExplorationCandidates(wP, `${seedPrefix}:m:${opp.id}:r${round}`, candCount, radiusScale);
-      resP = await learnOneSide(myFastDeck, oppFastDeck, wP, wE, mCands, `${seedPrefix}:gm:${opp.id}:r${round}`, opp.id, alpha);
+      resP = await learnOneSide(myFastDeck, oppFastDeck, wP, wE, mCands, `${seedPrefix}:gm:${opp.id}:r${round}`, opp.id, alpha, (f) => {
+        onRoundProgress?.({
+          round,
+          maxRounds,
+          winRate: prevWr,
+          oppWinRate: history[history.length - 1].oppWinRate,
+          delta: history[history.length - 1].delta,
+          frac: Math.min(0.95, (round - 1 + f * 0.9) / Math.max(estHorizon, round)),
+          history: [...history]
+        });
+      });
       if (!resP || signal?.aborted) return null;
       resE = { weights: [...resP.weights], improved: resP.improved, gain: resP.gain };
       totalCoEvoGames += halfRoundGames * 2;
@@ -2279,28 +2301,48 @@ export async function runGtgDuelConvergence({
         maxRounds,
         winRate: prevWr,
         oppWinRate: history[history.length - 1].oppWinRate,
-        delta: null,
-        frac: Math.min(0.95, (round - 0.3) / Math.max(3, Math.min(maxRounds, 6))),
+        delta: history[history.length - 1].delta,
+        frac: Math.min(0.95, (round - 0.1) / Math.max(estHorizon, round)),
         history: [...history]
       });
     } else {
       const pCands = buildExplorationCandidates(wP, `${seedPrefix}:p:${opp.id}:r${round}`, candCount, radiusScale);
       const eCands = buildExplorationCandidates(wE, `${seedPrefix}:e:${opp.id}:r${round}`, candCount, radiusScale);
 
-      // 雙邊同步基於「本輪開始前的凍結策略」各自對弈 50 萬局（合計 100 萬局/輪），同時學習各自獲勝局並單調擇優
-      resP = await learnOneSide(myFastDeck, oppFastDeck, wP, wE, pCands, `${seedPrefix}:gp:${opp.id}:r${round}`, opp.id, alpha);
+      // 雙邊同步基於「本輪開始前的凍結策略」各自對弈、同時學習各自獲勝局並單調擇優
+      resP = await learnOneSide(myFastDeck, oppFastDeck, wP, wE, pCands, `${seedPrefix}:gp:${opp.id}:r${round}`, opp.id, alpha, (f) => {
+        onRoundProgress?.({
+          round,
+          maxRounds,
+          winRate: prevWr,
+          oppWinRate: history[history.length - 1].oppWinRate,
+          delta: history[history.length - 1].delta,
+          frac: Math.min(0.95, (round - 1 + f * 0.48) / Math.max(estHorizon, round)),
+          history: [...history]
+        });
+      });
       if (!resP || signal?.aborted) return null;
       onRoundProgress?.({
         round,
         maxRounds,
         winRate: prevWr,
         oppWinRate: history[history.length - 1].oppWinRate,
-        delta: null,
-        frac: Math.min(0.95, (round - 0.5) / Math.max(3, Math.min(maxRounds, 6))),
+        delta: history[history.length - 1].delta,
+        frac: Math.min(0.95, (round - 0.5) / Math.max(estHorizon, round)),
         history: [...history]
       });
 
-      resE = await learnOneSide(oppFastDeck, myFastDeck, wE, wP, eCands, `${seedPrefix}:ge:${opp.id}:r${round}`, `player:${opp.id}`, alpha);
+      resE = await learnOneSide(oppFastDeck, myFastDeck, wE, wP, eCands, `${seedPrefix}:ge:${opp.id}:r${round}`, `player:${opp.id}`, alpha, (f) => {
+        onRoundProgress?.({
+          round,
+          maxRounds,
+          winRate: prevWr,
+          oppWinRate: history[history.length - 1].oppWinRate,
+          delta: history[history.length - 1].delta,
+          frac: Math.min(0.95, (round - 0.5 + f * 0.45) / Math.max(estHorizon, round)),
+          history: [...history]
+        });
+      });
       if (!resE || signal?.aborted) return null;
       totalCoEvoGames += halfRoundGames * 2;
     }
@@ -2325,14 +2367,14 @@ export async function runGtgDuelConvergence({
       winRate: curWr,
       oppWinRate: entry.oppWinRate,
       delta,
-      frac: Math.min(0.98, round / Math.max(3, Math.min(maxRounds, 6))),
+      frac: Math.min(0.98, round / Math.max(estHorizon, round)),
       history: [...history]
     });
 
     // 至少完成 2 輪雙邊博弈迭代（避免第 1 輪雙方同步大幅加分互相抵銷造成偽收斂），
-    // 或當雙方均無法再找到任何更優策略時即判定達均衡收斂
+    // 當兩輪間勝率變化小於門檻 tol（如 0.001 或 0.0001）或雙方均無法再找到任何更優策略時即判定收斂
     const bothSettled = !resP.improved && !resE.improved;
-    if ((round >= 2 && delta < tol) || bothSettled) {
+    if (round >= 2 && (delta < tol || bothSettled)) {
       converged = true;
       break;
     }
@@ -2385,7 +2427,7 @@ export async function executeCustomDeckGtgDuel({
     : (profile.evalGamesPerOpponentCpu || 5000);
   const roundGames = useGpu
     ? (profile.roundGamesPerOpponent || 1000000)
-    : Math.min(profile.roundGamesPerOpponent || 1000000, 160000);
+    : (profile.roundGamesPerOpponentCpu || Math.min(profile.roundGamesPerOpponent || 1000000, 160000));
 
   const oppWrapper = {
     id: deckB.id,
@@ -2396,7 +2438,9 @@ export async function executeCustomDeckGtgDuel({
       featuredPokemon: deckB.featuredPokemon || []
     }
   };
-  const seedPrefix = `custom-gtg:${deckA.id}:${deckB.id}`;
+  const seedPrefix = profile.id === 'gtg-full'
+    ? `custom-gtg-full:${deckA.id}:${deckB.id}`
+    : `custom-gtg:${deckA.id}:${deckB.id}`;
 
   const gtg = await runGtgDuelConvergence({
     opp: oppWrapper,
@@ -2492,7 +2536,7 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
     return `<div class="empty-box is-dashed"><strong>尚無互打測試紀錄</strong></div>`;
   }
 
-  const { deckA, deckB, opp, isMirror, diffCount, rounds, converged, history, agg, evalGames } = duelResult;
+  const { deckA, deckB, opp, isMirror, diffCount, profile, rounds, converged, history, agg, evalGames } = duelResult;
   const total = Math.max(1, Number(agg.total || 0));
   const myWr = ((agg.wins / total) * 100).toFixed(2) + '%';
   const oppWr = ((agg.losses / total) * 100).toFixed(2) + '%';
@@ -2503,6 +2547,8 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
   const f2Pct = ((agg.secondWins / f2Tot) * 100).toFixed(2) + '%';
   const avgTurns = agg.turnsSum ? (agg.turnsSum / total).toFixed(1) + ' 回合' : '—';
   const convLabel = converged ? '已達收斂均衡' : '已達最大迭代';
+  const modelLabel = profile?.label || 'GTG精英轻量模型';
+  const fineTol = (profile?.convergenceTolerance ?? 0.001) < 0.001;
   const halfGames = Math.floor((evalGames || total) / 2);
   const stripEvents = buildSampleEventsFromCompact(opp.id, agg, evalGames || total);
 
@@ -2511,7 +2557,9 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
     const pPct = (h.winRate * 100).toFixed(2) + '%';
     const ePct = (Number(h.oppWinRate ?? (1 - h.winRate)) * 100).toFixed(2) + '%';
     const dPct = (Number(h.drawRate || 0) * 100).toFixed(2) + '%';
-    const deltaStr = h.delta == null ? '—' : `${(h.delta * 100).toFixed(2)}%`;
+    const deltaStr = h.delta == null
+      ? '—'
+      : (fineTol ? `${h.delta.toFixed(4)} (${(h.delta * 100).toFixed(3)}%)` : `${(h.delta * 100).toFixed(2)}%`);
     return `<tr><td>${label}</td><td class="num">${pPct}</td><td class="num">${ePct}</td><td class="num">${dPct}</td><td class="num">${deltaStr}</td></tr>`;
   }).join('');
 
@@ -2521,7 +2569,7 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
         <div class="report-kpi">
           <span class="report-kpi-label">我方實戰勝率 · ${esc(deckA.name)}</span>
           <strong class="report-kpi-num">${myWr}</strong>
-          <span class="report-kpi-ci">共 ${agg.total.toLocaleString('zh-TW')} 局 · 迭代 ${rounds} 次 · GTG精英轻量模型${isMirror ? ' · 相同牌組鏡像' : ` · 相異卡牌 ${diffCount} 張`}</span>
+          <span class="report-kpi-ci">共 ${agg.total.toLocaleString('zh-TW')} 局 · 迭代 ${rounds} 次 · ${esc(modelLabel)}${isMirror ? ' · 相同牌組鏡像' : ` · 相異卡牌 ${diffCount} 張`}</span>
         </div>
         <div class="report-totals">
           <div class="tot-box is-win"><b>${agg.wins.toLocaleString('zh-TW')}</b><span>我方勝</span></div>
@@ -2558,9 +2606,6 @@ export function renderCustomDuelReport(duelResult, progress = null, options = {}
           <div class="battle-opp-head">
             <span class="pill-sub">迭代 ${rounds} 次</span>
             <strong class="battle-opp-name">${esc(deckA.name)} vs ${esc(deckB.name)}</strong>
-          </div>
-          <div class="battle-opp-meta">
-            <span>點擊右側任一格可直接查看該局完整中文回放</span>
           </div>
           <div class="battle-opp-actions">
             ${options.canReplay ? `<button class="mini" type="button" data-action="replay-custom-duel" data-idx="0">檢視對局回放</button>` : ''}
@@ -2611,6 +2656,10 @@ export async function executeSingleOpponentDeep({ opp, deck, baseWeights, simPro
     const evalGames = useGpu
       ? (profile.evalGamesPerOpponent || 20000)
       : (profile.evalGamesPerOpponentCpu || 5000);
+    const roundGames = useGpu
+      ? (profile.roundGamesPerOpponent || 1000000)
+      : (profile.roundGamesPerOpponentCpu || Math.min(profile.roundGamesPerOpponent || 1000000, 400000));
+    const singlePrefix = profile.id === 'gtg-full' ? `single-gtg-full:${deck.id}` : `single-gtg:${deck.id}`;
     const gtg = await runGtgDuelConvergence({
       opp,
       myFastDeck,
@@ -2618,12 +2667,12 @@ export async function executeSingleOpponentDeep({ opp, deck, baseWeights, simPro
       initPlayerWeights: matched.lexiconSeedWeights,
       initEnemyWeights: oppMatched.lexiconSeedWeights,
       symmetricMirror: isMirror,
-      roundGames: profile.roundGamesPerOpponent || 1000000,
+      roundGames,
       evalGames,
       candCount: profile.candidateCount || 20,
       tol: profile.convergenceTolerance ?? 0.001,
       maxRounds: profile.maxRounds || 12,
-      seedPrefix: `single-gtg:${deck.id}`,
+      seedPrefix: singlePrefix,
       fastSim,
       gpuSim,
       signal,
@@ -2643,7 +2692,7 @@ export async function executeSingleOpponentDeep({ opp, deck, baseWeights, simPro
       matched,
       strategy: { weights: gtg.finalPlayerWeights, exploreWinRate: gtg.finalEval.winRate, rounds: gtg.rounds, converged: gtg.converged },
       agg: gtg.finalEval,
-      seedPrefix: `single-gtg:${deck.id}:eval`,
+      seedPrefix: `${singlePrefix}:eval`,
       testSeedBase: gtg.evalSeedBase,
       myFastDeck,
       oppFastDeck,
@@ -2985,6 +3034,9 @@ export async function executeBattleBatch({ run, deck, lineup, weights, simProfil
     const evalGames = useGpu
       ? (profile.evalGamesPerOpponent || 20000)
       : (profile.evalGamesPerOpponentCpu || 5000);
+    const roundGames = useGpu
+      ? (profile.roundGamesPerOpponent || 1000000)
+      : (profile.roundGamesPerOpponentCpu || Math.min(profile.roundGamesPerOpponent || 1000000, 400000));
     run.gamesPerOppActual = evalGames;
     if (!run.compactResults) run.compactResults = {};
     if (!run.convergedEnemyWeights) run.convergedEnemyWeights = {};
@@ -3032,6 +3084,7 @@ export async function executeBattleBatch({ run, deck, lineup, weights, simProfil
       const myFastDeck = expandDeckForFastSim(deck, myMatchupMatched.cardBonusById);
       const oppFastDeck = expandDeckForFastSim(opp.representative, oppMatched.cardBonusById);
 
+      const gtgSeedPrefix = profile.id === 'gtg-full' ? `${run.runId}:gtg-full` : `${run.runId}:gtg`;
       const gtgRes = await runGtgDuelConvergence({
         opp,
         myFastDeck,
@@ -3039,12 +3092,12 @@ export async function executeBattleBatch({ run, deck, lineup, weights, simProfil
         initPlayerWeights: myMatchupMatched.lexiconSeedWeights,
         initEnemyWeights: oppMatched.lexiconSeedWeights,
         symmetricMirror: isMirror,
-        roundGames: profile.roundGamesPerOpponent || 1000000,
+        roundGames,
         evalGames,
         candCount: profile.candidateCount || 20,
         tol: profile.convergenceTolerance ?? 0.001,
         maxRounds: profile.maxRounds || 12,
-        seedPrefix: `${run.runId}:gtg`,
+        seedPrefix: gtgSeedPrefix,
         fastSim,
         gpuSim,
         signal,

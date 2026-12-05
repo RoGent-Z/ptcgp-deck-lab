@@ -44,6 +44,8 @@ test('computeCompositeWinRate and two-stage 1B-explore + 5M-test strategy synthe
   assert.equal(DEEP_GAMES_PER_OPPONENT,5000000);
   const pFull = resolveModelSimProfile({ id: 'v3' });
   const pLite = resolveModelSimProfile({ id: 'lite-1m5q' });
+  const pGtgLite = resolveModelSimProfile({ id: 'gtg-elite-lite' });
+  const pGtgFull = resolveModelSimProfile({ id: 'gtg-full' });
   assert.equal(pFull.exploreTotalGames, 1000000000);
   assert.equal(pFull.totalBatchGames, 5000000);
   assert.equal(pLite.exploreTotalGames, 1000000);
@@ -51,6 +53,19 @@ test('computeCompositeWinRate and two-stage 1B-explore + 5M-test strategy synthe
   assert.equal(pLite.gamesPerOpponent, 500);
   assert.equal(pLite.firstSeatGames, 250);
   assert.equal(pLite.totalBatchGames, 5000);
+  assert.equal(pGtgLite.mode, 'gtg');
+  assert.equal(pGtgLite.roundGamesPerOpponent, 1000000);
+  assert.equal(pGtgLite.evalGamesPerOpponent, 20000);
+  assert.equal(pGtgLite.convergenceTolerance, 0.001);
+  assert.equal(pGtgFull.mode, 'gtg');
+  assert.equal(pGtgFull.label, 'GTG全量模型');
+  assert.equal(pGtgFull.roundGamesPerOpponent, 10000000);
+  assert.equal(pGtgFull.roundGamesPerOpponentCpu, 400000);
+  assert.equal(pGtgFull.evalGamesPerOpponent, 500000);
+  assert.equal(pGtgFull.evalGamesPerOpponentCpu, 25000);
+  assert.equal(pGtgFull.convergenceTolerance, 0.0001);
+  assert.equal(pGtgFull.maxRounds, 24);
+  assert.equal(pGtgFull.candidateCount, 40);
   assert.equal(isEngineImplementedStatus('Fully implemented'),true);
   assert.equal(isEngineImplementedStatus('Unknown card'),false);
   const lineup=[{rank:1,entry:{id:'a',name:'A',share:0.3}},{rank:2,entry:{id:'b',name:'B',share:0.1}}];

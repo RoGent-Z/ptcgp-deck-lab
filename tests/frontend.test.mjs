@@ -333,12 +333,13 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     renderSources,
     uiState
   } = await import('../public/app/views.mjs');
-  const { buildFullGameFlowModal, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
+  const { buildFullGameFlowModal, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
   const { instantiateFastSim } = await import('../public/battle/fastsim-runtime.mjs');
 
   const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
   const mech = JSON.parse(readFileSync(new URL('../public/data/card-mechanics.json', import.meta.url), 'utf8'));
   const metaTop = JSON.parse(readFileSync(new URL('../public/data/meta.top.json', import.meta.url), 'utf8'));
+  const manifest = JSON.parse(readFileSync(new URL('../public/battle/models/manifest.json', import.meta.url), 'utf8'));
   const v3 = JSON.parse(readFileSync(new URL('../public/battle/models/v3.json', import.meta.url), 'utf8'));
   setCardMechanicsDb(mech);
 
@@ -348,14 +349,18 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevDecks = state.decks;
   const prevSelectedDeckId = state.selectedDeckId;
   const prevMeta = state.meta;
+  const prevModelManifest = state.modelManifest;
   const prevFastSim = state.fastSimFn;
   const prevEngineReady = state.engineReady;
+  const prevDuelModelId = uiState.battle.duelModelId;
+  const prevDuelResult = uiState.battle.duelResult;
 
   try {
     state.cards = cards;
     state.cardsById = new Map(cards.map((c) => [c.id, c]));
     state.cardsMissing = false;
     state.meta = metaTop;
+    state.modelManifest = manifest;
     state.fastSimFn = await instantiateFastSim(readFileSync(new URL('../public/battle/fastsim.wasm', import.meta.url)));
     state.engineReady = true;
 
@@ -400,11 +405,51 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(battleMetaHtml, /battle-energy-bar/, '#battle must display Energy Zone bar');
     assert.match(battleMetaHtml, /目前能量區/);
     assert.match(battleMetaHtml, /is-warn/, '#battle must display missing-energy warning');
+    assert.match(battleMetaHtml, /GTG全量模型/, '#battle meta tab must list GTG全量模型');
+    assert.match(battleMetaHtml, /GTG精英轻量模型/, '#battle meta tab must list GTG精英轻量模型');
 
     uiState.battle.tab = 'my-duel';
     uiState.battle.duelDeckAId = mismatchDeck.id;
     uiState.battle.duelDeckBId = dualDeck.id;
+    uiState.battle.duelModelId = 'gtg-full';
+    const sampleCustomDuelReport = renderCustomDuelReport({
+      duelKey: `${mismatchDeck.id}::${dualDeck.id}::gtg-full`,
+      modelId: 'gtg-full',
+      deckA: mismatchDeck,
+      deckB: dualDeck,
+      opp: { id: `custom-${dualDeck.id}`, name: dualDeck.name },
+      isMirror: false,
+      diffCount: 2,
+      profile: { id: 'gtg-full', label: 'GTG全量模型', convergenceTolerance: 0.0001 },
+      rounds: 2,
+      converged: true,
+      evalGames: 50000,
+      agg: {
+        wins: 25617,
+        losses: 23383,
+        draws: 1000,
+        total: 50000,
+        firstWins: 13200,
+        firstDraws: 500,
+        firstLosses: 11300,
+        secondWins: 12417,
+        secondDraws: 500,
+        secondLosses: 12083,
+        turnsSum: 570000,
+        sampleOutcomesStr: 'WLWLWLDWLL'
+      },
+      history: [
+        { round: 0, winRate: 0.50, oppWinRate: 0.48, drawRate: 0.02, delta: null },
+        { round: 1, winRate: 0.5123, oppWinRate: 0.4677, drawRate: 0.02, delta: 0.0123, playerGain: 0.02, enemyGain: 0.01 },
+        { round: 2, winRate: 0.51234, oppWinRate: 0.46766, drawRate: 0.02, delta: 0.00004, playerGain: 0, enemyGain: 0 }
+      ]
+    }, null, { canReplay: true });
+    assert.match(sampleCustomDuelReport, /GTG全量模型/);
+    assert.match(sampleCustomDuelReport, /0\.0000.*0\.004%/, 'Fine tol=0.0001 report must format 4-decimal delta');
     const battleDuelHtml = renderBattle();
+    assert.match(battleDuelHtml, /battle-duel-model/, '#battle my-duel tab must render model selector');
+    assert.match(battleDuelHtml, /GTG全量模型/, '#battle my-duel tab must include GTG全量模型 option');
+    assert.match(battleDuelHtml, /GTG精英轻量模型/, '#battle my-duel tab must include GTG精英轻量模型 option');
     assert.match(battleDuelHtml, /我方能量區/);
     assert.match(battleDuelHtml, /對手能量區/);
     assert.match(battleDuelHtml, /我方牌組能量區未包含/);
@@ -435,6 +480,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#meta', renderMeta()],
       ['#battle(meta)', battleMetaHtml],
       ['#battle(duel)', battleDuelHtml],
+      ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
       ['accountModal', buildAccountModal()],
@@ -463,6 +509,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       /對準下方圖碼即可直接匯入/,
       /AI 會自動替換並檢驗全卡庫/,
       /點擊任一格檢視回放/,
+      /點擊右側任一格可直接查看該局完整中文回放/,
       /對戰時該招式將無法發動，請前往牌組區確認能量設定/
     ];
     for (const [label, html] of pageHtmls) {
@@ -477,8 +524,11 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     state.decks = prevDecks;
     state.selectedDeckId = prevSelectedDeckId;
     state.meta = prevMeta;
+    state.modelManifest = prevModelManifest;
     state.fastSimFn = prevFastSim;
     state.engineReady = prevEngineReady;
     uiState.battle.tab = 'meta';
+    uiState.battle.duelModelId = prevDuelModelId;
+    uiState.battle.duelResult = prevDuelResult;
   }
 });

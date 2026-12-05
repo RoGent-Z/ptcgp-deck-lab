@@ -154,6 +154,8 @@ function applySwissSelectValue(selectId, value) {
   } else if (selectId === 'battle-model-select') {
     uiState.battle.modelId = value;
     uiState.battle.activeRunId = null;
+  } else if (selectId === 'battle-duel-model') {
+    uiState.battle.duelModelId = value;
   } else if (selectId === 'battle-duel-deck-a') {
     uiState.battle.duelDeckAId = value;
   } else if (selectId === 'battle-duel-deck-b') {
@@ -1311,9 +1313,10 @@ async function handleAction(el) {
       const coverIds = [...(deckA.cards || []).map((c) => c.id), ...(deckB.cards || []).map((c) => c.id)];
       ensureCardCoverage(coverIds);
     }
-    const gtgModel = state.modelsById.get('gtg-elite-lite') || getSelectedBattleModel();
+    const duelModelId = uiState.battle.duelModelId || 'gtg-elite-lite';
+    const gtgModel = state.modelsById.get(duelModelId) || state.modelsById.get('gtg-elite-lite') || getSelectedBattleModel();
     const baseWeights = gtgModel?.weights || state.modelInfo?.weights || Array(22).fill(0);
-    const gtgProfile = resolveModelSimProfile(gtgModel || { id: 'gtg-elite-lite' });
+    const gtgProfile = resolveModelSimProfile(gtgModel || { id: duelModelId });
 
     uiState.battle.duelAbortCtrl?.abort();
     const ctrl = new AbortController();
@@ -1391,7 +1394,7 @@ async function handleAction(el) {
       opp: duelRes.opp,
       oppId: duelRes.opp.id,
       idx,
-      run: { modelVersion: 'gtg-elite-lite', simProfile: duelRes.profile },
+      run: { modelVersion: duelRes.profile?.id || 'gtg-elite-lite', simProfile: duelRes.profile },
       deck: duelRes.deckA,
       weights: duelRes.baseWeights,
       customSimProfile: duelRes.profile,
@@ -1449,6 +1452,11 @@ async function handleAction(el) {
 
     const isIncomplete = (r) => {
       const rp = resolveModelSimProfile(r);
+      if (rp.mode === 'gtg') {
+        const doneOpps = Number(r.gtgMeta?.opponentsDone || 0);
+        const targetOpps = Math.max(1, Number(r.gtgMeta?.totalOpponents || 10));
+        return doneOpps < targetOpps;
+      }
       const testDone = r.compactResults
         ? Object.values(r.compactResults).reduce((s, rec) => s + (rec?.total || 0), 0)
         : (r.events?.length || 0);

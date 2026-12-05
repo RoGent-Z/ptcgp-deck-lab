@@ -140,6 +140,7 @@ export const uiState = {
     running: false,
     activeRunId: null,
     abortCtrl: null,
+    duelModelId: null,
     duelDeckAId: null,
     duelDeckBId: null,
     duelRunning: false,
@@ -1159,6 +1160,17 @@ export function renderBattle() {
   `;
 
   if (battleTab === 'my-duel') {
+    const gtgModels = modelList.filter((x) => x.simProfile?.mode === 'gtg' || String(x.id || '').includes('gtg'));
+    const duelModelOptions = gtgModels.length
+      ? gtgModels.map((entry) => ({ value: entry.id, label: entry.label || entry.version }))
+      : [
+          { value: 'gtg-elite-lite', label: 'GTG精英轻量模型' },
+          { value: 'gtg-full', label: 'GTG全量模型' }
+        ];
+    if (!uiState.battle.duelModelId || !duelModelOptions.some((o) => o.value === uiState.battle.duelModelId)) {
+      uiState.battle.duelModelId = duelModelOptions[0]?.value || 'gtg-elite-lite';
+    }
+    const activeDuelModelId = uiState.battle.duelModelId;
     const deckOptions = decks.length
       ? decks.map((d) => ({ value: d.id, label: `${d.name} (${deckTotalCount(d)}/20)` }))
       : [{ value: '', label: '尚無已儲存牌組（可下方匯入熱門牌組）' }];
@@ -1166,6 +1178,7 @@ export function renderBattle() {
     const matchedDuelResult = uiState.battle.duelResult
       && uiState.battle.duelResult.deckA?.id === duelDeckA?.id
       && uiState.battle.duelResult.deckB?.id === duelDeckB?.id
+      && (uiState.battle.duelResult.profile?.id || 'gtg-elite-lite') === activeDuelModelId
       ? uiState.battle.duelResult
       : null;
 
@@ -1178,8 +1191,19 @@ export function renderBattle() {
 
       <div class="battle-setup-grid">
         <section class="panel">
-          <h2>1. 選擇互打牌組（GTG精英轻量模型）</h2>
+          <h2>1. 選擇互打牌組與模式</h2>
           <div class="field-stack">
+            <div class="field-label">
+              <span>模擬模式</span>
+              ${renderSwissSelect({
+                id: 'battle-duel-model',
+                title: '選擇模擬模式',
+                value: activeDuelModelId,
+                fullWidth: true,
+                disabled: uiState.battle.duelRunning,
+                options: duelModelOptions
+              })}
+            </div>
             <div class="field-label">
               <span>我方牌組（A）</span>
               ${renderSwissSelect({

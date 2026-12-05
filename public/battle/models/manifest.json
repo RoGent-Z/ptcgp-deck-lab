@@ -140,6 +140,53 @@
         "deepExploreGames": 1000000,
         "deepGamesPerOpponent": 20000
       }
+    },
+    {
+      "id": "gtg-full",
+      "file": "battle/models/gtg-full.json",
+      "version": "gtg-full",
+      "label": "GTG全量模型",
+      "badge": "GTG全量模型",
+      "derivedFrom": "v3",
+      "trainedGames": 11645480,
+      "cumulativeTrainingGames": 11737640,
+      "cardPoolEvaluated": {
+        "minDecisionsPerCard": 2400,
+        "minGamesPerCard": 1200,
+        "totalCardDecisionEvaluations": 10984800,
+        "totalCardEvaluationGames": 5492400,
+        "totalDistinctCards": 4577
+      },
+      "vsBaseline": {
+        "draws": 32,
+        "games": 2160,
+        "losses": 814,
+        "opponent": "baseline-v0",
+        "score": 0.6157407407407407,
+        "winRate": 0.6083333333333333,
+        "wins": 1314
+      },
+      "simProfile": {
+        "id": "gtg-full",
+        "mode": "gtg",
+        "label": "GTG全量模型",
+        "exploreLabel": "1,000 萬局/輪",
+        "testLabel": "50 萬局實測",
+        "roundGamesPerOpponent": 10000000,
+        "roundGamesPerOpponentCpu": 400000,
+        "evalGamesPerOpponent": 500000,
+        "evalGamesPerOpponentCpu": 25000,
+        "convergenceTolerance": 0.0001,
+        "maxRounds": 24,
+        "candidateCount": 40,
+        "exploreTotalGames": 1000000000,
+        "exploreGamesPerOpponent": 100000000,
+        "gamesPerOpponent": 500000,
+        "firstSeatGames": 250000,
+        "totalBatchGames": 5000000,
+        "deepExploreGames": 100000000,
+        "deepGamesPerOpponent": 500000
+      }
     }
   ],
   "benchmark": {

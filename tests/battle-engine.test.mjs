@@ -43,11 +43,11 @@ test("seeded first and second seat games resolve by the rules and replay exactly
   }
 });
 
-test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型), top10 100M-league elite strategies, 10.48M strategy lexicon, and WASM engines execute deterministically", async () => {
+test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型, GTG全量模型), top10 100M-league elite strategies, 10.48M strategy lexicon, and WASM engines execute deterministically", async () => {
   const manifest = JSON.parse(await readFile(new URL("../public/battle/models/manifest.json", import.meta.url), "utf8"));
   assert.equal(manifest.defaultModelId, "v3");
   assert.equal(manifest.mobileDefaultModelId, "lite-1m5q");
-  assert.equal(manifest.models.length, 3, "1B5M全量模型, 1M5Q轻量模型, and GTG精英轻量模型 should exist");
+  assert.equal(manifest.models.length, 4, "1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型, and GTG全量模型 should exist");
   assert.equal(manifest.models[0].id, "v3");
   assert.equal(manifest.models[0].label, "1B5M全量模型");
   assert.equal(manifest.models[0].simProfile.exploreTotalGames, 1000000000);
@@ -62,6 +62,14 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.equal(manifest.models[2].simProfile.mode, "gtg");
   assert.equal(manifest.models[2].simProfile.roundGamesPerOpponent, 1000000);
   assert.equal(manifest.models[2].simProfile.convergenceTolerance, 0.001);
+  assert.equal(manifest.models[3].id, "gtg-full");
+  assert.equal(manifest.models[3].label, "GTG全量模型");
+  assert.equal(manifest.models[3].simProfile.mode, "gtg");
+  assert.equal(manifest.models[3].simProfile.roundGamesPerOpponent, 10000000);
+  assert.equal(manifest.models[3].simProfile.evalGamesPerOpponent, 500000);
+  assert.equal(manifest.models[3].simProfile.convergenceTolerance, 0.0001);
+  assert.equal(manifest.models[3].simProfile.maxRounds, 24);
+  assert.equal(manifest.models[3].simProfile.candidateCount, 40);
   assert.ok(manifest.strategyLexiconEntries >= 10000);
   assert.equal(manifest.top10GamesPerTeam, 10000000);
   assert.equal(manifest.top10TotalLeagueGames, 100000000);
@@ -562,12 +570,25 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.ok(mergedMatched.pairMatchedCount >= 40, `Expected >= 40 pairwise strategies activated, got ${mergedMatched.pairMatchedCount}`);
   assert.ok(mergedMatched.activePairStrategies.length > 0);
 
-  // Verify GTG精英轻量模型 JSON config & real dual-side simultaneous co-evolution convergence loop
+  // Verify GTG精英轻量模型 & GTG全量模型 JSON configs & real dual-side simultaneous co-evolution convergence loop
   const gtgModel = JSON.parse(await readFile(new URL("../public/battle/models/gtg-elite-lite.json", import.meta.url), "utf8"));
   assert.equal(gtgModel.name, "GTG精英轻量模型");
   assert.equal(gtgModel.simProfile.mode, "gtg");
   assert.equal(gtgModel.simProfile.roundGamesPerOpponent, 1000000);
   assert.equal(gtgModel.simProfile.convergenceTolerance, 0.001);
+
+  const gtgFullModel = JSON.parse(await readFile(new URL("../public/battle/models/gtg-full.json", import.meta.url), "utf8"));
+  assert.equal(gtgFullModel.name, "GTG全量模型");
+  assert.equal(gtgFullModel.derivedFrom, "v3");
+  assert.deepEqual(gtgFullModel.weights, v3.weights);
+  assert.equal(gtgFullModel.simProfile.mode, "gtg");
+  assert.equal(gtgFullModel.simProfile.roundGamesPerOpponent, 10000000);
+  assert.equal(gtgFullModel.simProfile.roundGamesPerOpponentCpu, 400000);
+  assert.equal(gtgFullModel.simProfile.evalGamesPerOpponent, 500000);
+  assert.equal(gtgFullModel.simProfile.evalGamesPerOpponentCpu, 25000);
+  assert.equal(gtgFullModel.simProfile.convergenceTolerance, 0.0001);
+  assert.equal(gtgFullModel.simProfile.maxRounds, 24);
+  assert.equal(gtgFullModel.simProfile.candidateCount, 40);
 
   // Verify scaling/debuff/mechanics Meta cards & evolution-family isolation in FastSim encoding
   const { resolveEvolutionGroup } = await import("../public/app/core.mjs");
@@ -729,4 +750,37 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.deepEqual(gtgMirrorRes.finalPlayerWeights, gtgMirrorRes.finalEnemyWeights, "Symmetric mirror GTG must preserve wP === wE");
   const mirrorScore = (gtgMirrorRes.finalEval.wins + 0.5 * gtgMirrorRes.finalEval.draws) / gtgMirrorRes.finalEval.total;
   assert.ok(Math.abs(mirrorScore - 0.5) < 0.06, `Symmetric mirror score rate must stay near 50%, got ${(mirrorScore * 100).toFixed(2)}%`);
+
+  // Verify GTG全量模型 fine convergence mode (tol = 0.0001 < 0.0005)
+  const gtgFullRes = await runGtgDuelConvergence({
+    opp: top10[1],
+    myFastDeck: expandWithEvo(top10[0].representative),
+    oppFastDeck: expandWithEvo(top10[1].representative),
+    initPlayerWeights: gtgFullModel.weights,
+    initEnemyWeights: top10Elite.teams[top10[1].id]?.weights || v3.weights,
+    roundGames: 400,
+    evalGames: 500,
+    candCount: 10,
+    tol: gtgFullModel.simProfile.convergenceTolerance,
+    maxRounds: 4,
+    seedPrefix: "ut-gtg-full",
+    fastSim,
+    gpuSim: null
+  });
+  assert.ok(gtgFullRes.rounds >= 1 && gtgFullRes.rounds <= 4);
+  assert.equal(gtgFullRes.finalPlayerWeights.length, 22);
+  assert.equal(gtgFullRes.finalEnemyWeights.length, 22);
+  assert.equal(gtgFullRes.finalEval.total, 500);
+  assert.equal(gtgFullRes.history.length, gtgFullRes.rounds + 1);
+  for (const h of gtgFullRes.history.slice(1)) {
+    assert.ok(h.playerGain >= 0, `GTG全量 player learning must stay monotonic, got ${h.playerGain}`);
+    assert.ok(h.enemyGain >= 0, `GTG全量 enemy learning must stay monotonic, got ${h.enemyGain}`);
+  }
+  if (gtgFullRes.converged) {
+    const lastH = gtgFullRes.history[gtgFullRes.history.length - 1];
+    assert.ok(
+      gtgFullRes.rounds >= 2 && (Math.abs(lastH.delta) < 0.0001 || (lastH.playerGain === 0 && lastH.enemyGain === 0)),
+      `GTG全量 converged flag must satisfy delta < 0.0001 or mutual settlement, got round=${gtgFullRes.rounds}, delta=${lastH.delta}`
+    );
+  }
 });

@@ -206,6 +206,7 @@ export const GTG_MODEL_PROFILE = Object.freeze({
   exploreLabel: '100 萬局/輪',
   testLabel: '收斂實測',
   roundGamesPerOpponent: 1000000,
+  roundGamesPerOpponentCpu: 160000,
   evalGamesPerOpponent: 20000,
   evalGamesPerOpponentCpu: 5000,
   convergenceTolerance: 0.001,
@@ -220,15 +221,39 @@ export const GTG_MODEL_PROFILE = Object.freeze({
   deepGamesPerOpponent: 20000
 });
 
+export const GTG_FULL_MODEL_PROFILE = Object.freeze({
+  id: 'gtg-full',
+  mode: 'gtg',
+  label: 'GTG全量模型',
+  exploreLabel: '1,000 萬局/輪',
+  testLabel: '50 萬局實測',
+  roundGamesPerOpponent: 10000000,
+  roundGamesPerOpponentCpu: 400000,
+  evalGamesPerOpponent: 500000,
+  evalGamesPerOpponentCpu: 25000,
+  convergenceTolerance: 0.0001,
+  maxRounds: 24,
+  candidateCount: 40,
+  exploreTotalGames: 1000000000,
+  exploreGamesPerOpponent: 100000000,
+  gamesPerOpponent: 500000,
+  firstSeatGames: 250000,
+  totalBatchGames: 5000000,
+  deepExploreGames: 100000000,
+  deepGamesPerOpponent: 500000
+});
+
 export function resolveModelSimProfile(modelOrRun) {
   const sp = modelOrRun?.simProfile || modelOrRun?.metaEntry?.simProfile;
   const tag = String(sp?.id || modelOrRun?.id || modelOrRun?.modelId || modelOrRun?.version || modelOrRun?.modelVersion || '').toLowerCase();
+  const isGtgFull = tag.includes('gtg-full') || sp?.label === 'GTG全量模型' || modelOrRun?.name === 'GTG全量模型';
   if (sp && (sp.mode === 'gtg' || tag.includes('gtg'))) {
+    const base = isGtgFull ? GTG_FULL_MODEL_PROFILE : GTG_MODEL_PROFILE;
     return {
-      ...GTG_MODEL_PROFILE,
+      ...base,
       ...sp,
       mode: 'gtg',
-      firstSeatGames: sp.firstSeatGames ?? Math.floor((sp.gamesPerOpponent || GTG_MODEL_PROFILE.gamesPerOpponent) / 2)
+      firstSeatGames: sp.firstSeatGames ?? Math.floor((sp.gamesPerOpponent || base.gamesPerOpponent) / 2)
     };
   }
   if (sp && Number(sp.exploreTotalGames) > 0 && Number(sp.totalBatchGames) > 0) {
@@ -238,6 +263,7 @@ export function resolveModelSimProfile(modelOrRun) {
       firstSeatGames: sp.firstSeatGames ?? Math.floor(sp.gamesPerOpponent / 2)
     };
   }
+  if (isGtgFull) return { ...GTG_FULL_MODEL_PROFILE };
   if (tag.includes('gtg')) return { ...GTG_MODEL_PROFILE };
   if (tag.includes('1m5q') || tag.includes('lite')) return { ...LITE_MODEL_PROFILE };
   return { ...FULL_MODEL_PROFILE };
