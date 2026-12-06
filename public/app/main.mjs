@@ -634,7 +634,10 @@ function clearPlayDragVisuals() {
     delete el.dataset.dropTone;
   });
   const beamSvg = document.getElementById('ptcgp-drag-beam-svg');
-  if (beamSvg) beamSvg.innerHTML = '';
+  if (beamSvg) {
+    beamSvg.innerHTML = '';
+    delete beamSvg.dataset.energyType;
+  }
 }
 
 function cancelPlayDrag() {
@@ -689,6 +692,19 @@ function findDropAtPoint(drag, x, y) {
   return null;
 }
 
+const ENERGY_BEAM_PALETTE = {
+  grass: { accent: '#4ade80', glow: '#22c55e' },
+  fire: { accent: '#f97316', glow: '#ea580c' },
+  water: { accent: '#38bdf8', glow: '#0284c7' },
+  lightning: { accent: '#facc15', glow: '#eab308' },
+  psychic: { accent: '#c084fc', glow: '#9333ea' },
+  fighting: { accent: '#fb923c', glow: '#ea580c' },
+  darkness: { accent: '#2dd4bf', glow: '#0d9488' },
+  metal: { accent: '#cbd5e1', glow: '#94a3b8' },
+  dragon: { accent: '#fbbf24', glow: '#d97706' },
+  colorless: { accent: '#e2e8f0', glow: '#94a3b8' }
+};
+
 function renderEnergyDragBeam(drag, clientX, clientY) {
   if (!drag || drag.spec.kind !== 'energy') return;
   const mat = document.querySelector('#play-arena-shell .ptcgp-mat');
@@ -708,17 +724,20 @@ function renderEnergyDragBeam(drag, clientX, clientY) {
   const cx = (ox + tx) / 2 + (len > 1 ? (-dy / len) * bend : 0);
   const cy = (oy + ty) / 2 + (len > 1 ? (dx / len) * bend : 0);
   const d = `M ${ox.toFixed(1)} ${oy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`;
+  const eKey = drag.energyKey || ENERGY_KEYS[uiState.battle.playSession?.turnEnergyType] || 'water';
+  const pal = ENERGY_BEAM_PALETTE[eKey] || ENERGY_BEAM_PALETTE.water;
+  svg.dataset.energyType = eKey;
   svg.setAttribute('viewBox', `0 0 ${mr.width.toFixed(1)} ${mr.height.toFixed(1)}`);
   svg.innerHTML = `
-    <path d="${d}" fill="none" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="14" stroke-linecap="round" />
-    <path d="${d}" fill="none" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="6" stroke-linecap="round" />
-    <path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.95" stroke-width="2.4" stroke-linecap="round" />
-    <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="8" fill="#38bdf8" fill-opacity="0.45" />
-    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="15" fill="none" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="2.5">
+    <path d="${d}" fill="none" stroke="${pal.glow}" stroke-opacity="0.34" stroke-width="16" stroke-linecap="round" />
+    <path d="${d}" fill="none" stroke="${pal.accent}" stroke-opacity="0.78" stroke-width="6.2" stroke-linecap="round" />
+    <path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.96" stroke-width="2.4" stroke-linecap="round" />
+    <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="8.5" fill="${pal.accent}" fill-opacity="0.52" />
+    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="15" fill="none" stroke="${pal.accent}" stroke-opacity="0.72" stroke-width="2.5">
       <animate attributeName="r" values="11;19;11" dur="0.9s" repeatCount="indefinite" />
-      <animate attributeName="stroke-opacity" values="0.85;0.2;0.85" dur="0.9s" repeatCount="indefinite" />
+      <animate attributeName="stroke-opacity" values="0.88;0.22;0.88" dur="0.9s" repeatCount="indefinite" />
     </circle>
-    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="6" fill="#ffffff" fill-opacity="0.9" stroke="#38bdf8" stroke-width="2" />
+    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="6" fill="#ffffff" fill-opacity="0.94" stroke="${pal.accent}" stroke-width="2.2" />
   `;
 }
 
@@ -2590,6 +2609,11 @@ document.addEventListener('pointermove', (e) => {
     ghost.className = 'ptcgp-drag-ghost';
     if (playDrag.spec.kind === 'energy') {
       const eKey = ENERGY_KEYS[s.turnEnergyType] || 'colorless';
+      const pal = ENERGY_BEAM_PALETTE[eKey] || ENERGY_BEAM_PALETTE.water;
+      playDrag.energyKey = eKey;
+      ghost.dataset.energyType = eKey;
+      ghost.style.setProperty('--ez-accent', pal.accent);
+      ghost.style.setProperty('--ez-glow', pal.glow);
       ghost.innerHTML = `<div class="ptcgp-ghost-orb">${renderEnergyToken(eKey, 'md')}</div><span class="ptcgp-ghost-label">${esc(ENERGY_ZH[s.turnEnergyType] || '')}能量</span>`;
     } else {
       const imgSrc = playDrag.srcEl.querySelector('img')?.currentSrc || playDrag.srcEl.querySelector('img')?.src || '';

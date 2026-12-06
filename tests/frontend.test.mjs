@@ -663,7 +663,10 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArenaTurnHtml, /id="play-inspector-body"/);
     assert.match(playArenaTurnHtml, /class="play-desktop-cmds"/);
     assert.match(playArenaTurnHtml, /class="play-rail-hud"/);
+    assert.match(playArenaTurnHtml, /class="play-rail-medallions"/);
     assert.match(playArenaTurnHtml, /data-card-id="/);
+    assert.match(playArenaTurnHtml, /class="ptcgp-opp-ez"[^>]*data-energy-type="[a-z]+"/);
+    assert.match(playArenaTurnHtml, /class="play-energy-zone ptcgp-ez"[^>]*data-energy-type="[a-z]+"/);
     assert.match(playArenaTurnHtml, /play-energy-zone/);
     assert.match(playArenaTurnHtml, /首回合先攻不可附能/);
     assert.match(playArenaTurnHtml, /結束回合/);
@@ -677,7 +680,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
 
     uiState.battle.playInspectCardId = 'A1-185';
     const inspectorHtml = renderPlayInspectorBody();
-    assert.match(inspectorHtml, /class="play-insp-img"/);
+    assert.match(inspectorHtml, /class="play-insp-head is-hero"/);
+    assert.match(inspectorHtml, /class="play-insp-img"[^>]*high\.webp/);
+    assert.match(inspectorHtml, /class="play-insp-move is-attack"/);
     assert.match(inspectorHtml, /快龍/);
     assert.doesNotMatch(inspectorHtml, /<p\b/);
     uiState.battle.playInspectCardId = null;
@@ -731,7 +736,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
 
     const abilityTurnHtml = renderBattle();
     assert.match(abilityTurnHtml, /has-ability/);
-    assert.match(abilityTurnHtml, /ptcgp-ability-pill/);
+    assert.match(abilityTurnHtml, /ptcgp-ability-pill"[^>]*>✦ 特性<\/button>/);
+    assert.match(abilityTurnHtml, /play-desktop-abilities">[\s\S]*?>✦ 騎拉帝納ex · 破空吶喊<\/button>/);
     assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:0"/);
     assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:1"/);
     assert.match(abilityTurnHtml, /data-action="play-open-slot-menu" data-slot="0"/);

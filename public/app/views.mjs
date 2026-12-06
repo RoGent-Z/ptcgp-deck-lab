@@ -1481,8 +1481,8 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   const hasUsableAbility = !isTarget && slotAbilities.length > 0;
   const abilityPillHtml = hasUsableAbility
     ? (slotAbilities.length === 1
-        ? `<button class="ptcgp-ability-pill" type="button" data-action="play-run-action" data-key="${esc(slotAbilities[0].key)}" title="${esc(slotAbilities[0].label)}">特性</button>`
-        : `<button class="ptcgp-ability-pill" type="button" data-action="play-open-slot-menu" data-slot="${slotIdx}" title="選擇特性">特性</button>`)
+        ? `<button class="ptcgp-ability-pill" type="button" data-action="play-run-action" data-key="${esc(slotAbilities[0].key)}" title="${esc(slotAbilities[0].label)}">✦ 特性</button>`
+        : `<button class="ptcgp-ability-pill" type="button" data-action="play-open-slot-menu" data-slot="${slotIdx}" title="選擇特性">✦ 特性</button>`)
     : '';
 
   let dragAttrs = '';
@@ -1600,7 +1600,7 @@ export function renderPlayInspectorBody() {
   `).join('');
 
   const atkHtml = (card.attacks || []).map((a) => `
-    <div class="play-insp-move">
+    <div class="play-insp-move is-attack">
       <div class="play-insp-move-head">
         <span class="play-insp-cost">${(a.cost || []).length ? (a.cost || []).map((c) => renderEnergyToken(c, 'xs')).join('') : '<span class="cost-zero-badge">0能</span>'}</span>
         <strong>${esc(a.name)}</strong>
@@ -1611,12 +1611,12 @@ export function renderPlayInspectorBody() {
   `).join('');
 
   const trnHtml = card.type === 'trainer' && card.effect
-    ? `<div class="play-insp-move"><div class="play-insp-text">${esc(card.effect)}</div></div>`
+    ? `<div class="play-insp-move is-trainer"><div class="play-insp-text">${esc(card.effect)}</div></div>`
     : '';
 
   return `
-    <div class="play-insp-head">
-      <div class="play-insp-thumb">${renderCardImgTag(card, 'play-insp-img', { eager: true })}</div>
+    <div class="play-insp-head is-hero">
+      <div class="play-insp-thumb">${renderCardImgTag(card, 'play-insp-img', { eager: true, hiRes: true })}</div>
       <div class="play-insp-meta">
         <div class="play-insp-title-row">
           <span class="tokens-inline">${typesHtml}</span>
@@ -1869,7 +1869,7 @@ export function renderPlayArenaSection() {
     const abTitle = ab.card?.card?.abilities?.[0]?.name || '特性';
     const pokeName = ab.card?.name || '';
     const slotTag = ab.boardSlot === 0 ? '戰鬥場' : `備戰 ${ab.boardSlot}`;
-    return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}" title="${esc(slotTag)}">${esc(pokeName)} · ${esc(abTitle)}</button>`;
+    return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}" title="${esc(slotTag)}">✦ ${esc(pokeName)} · ${esc(abTitle)}</button>`;
   }).join('');
 
   const desktopCmdsHtml = isPlayerTurn
@@ -1915,7 +1915,7 @@ export function renderPlayArenaSection() {
           <svg id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam" aria-hidden="true"></svg>
 
           <!-- AI 頂端邊角：左上能量盤 / 頂中扇形手牌背面 / 右上 HUD 記分標籤 -->
-          <div class="ptcgp-opp-ez" title="AI 能量區" aria-label="AI 能量區">
+          <div class="ptcgp-opp-ez" data-energy-type="${esc(aiCurEnergyKey || aiNextEnergyKey || 'colorless')}" title="AI 能量區" aria-label="AI 能量區">
             <span class="ptcgp-opp-ez-main">
               ${aiCurEnergyKey ? renderEnergyToken(aiCurEnergyKey, 'sm') : ''}
             </span>
@@ -2043,7 +2043,7 @@ export function renderPlayArenaSection() {
               ${handHtml || '<span class="muted">無手牌</span>'}
             </div>
 
-            <div class="play-energy-zone ptcgp-ez" title="${esc(curEnergyStatus)}" aria-label="${esc(curEnergyStatus)}">
+            <div class="play-energy-zone ptcgp-ez" data-energy-type="${esc(curEnergyKey || nxtEnergyKey || 'colorless')}" title="${esc(curEnergyStatus)}" aria-label="${esc(curEnergyStatus)}">
               <button
                 class="play-ez-orb ${isPlayerTurn && legalEnergies.length ? 'is-ready' : ''}"
                 type="button"
@@ -2069,7 +2069,12 @@ export function renderPlayArenaSection() {
               <span class="play-turn-badge ${s.cur === 0 ? 'is-me' : 'is-ai'}">回合 ${s.turn} · ${phaseTag}</span>
               <span class="play-rail-score">玩家 <b>${p0Pts}/3</b> — AI <b>${p1Pts}/3</b></span>
             </div>
-            <div class="play-rail-actions">
+            <div class="play-rail-medallions" aria-hidden="true">
+              <div class="ptcgp-prizes is-me">${prizePips(p0Pts, 'is-me')}</div>
+              <span class="play-rail-vs">VS</span>
+              <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
+            </div>
+            <div class="play-rail-actions" role="group" aria-label="對戰操作">
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">重開</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>

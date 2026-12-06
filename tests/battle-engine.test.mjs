@@ -1503,6 +1503,8 @@ test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote
   assert.match(mainSrc, /renderPlayInspectorBody/, "main.mjs must import & use renderPlayInspectorBody");
   assert.match(mainSrc, /play-inspector-body/, "main.mjs must live-update #play-inspector-body on desktop hover");
   assert.match(mainSrc, /addEventListener\('pointerover'/, "main.mjs must bind pointerover for 0-flicker desktop card inspection");
+  assert.match(mainSrc, /ENERGY_BEAM_PALETTE/, "main.mjs must map energy types to dynamic SVG drag beam colors");
+  assert.match(mainSrc, /ghost\.dataset\.energyType/, "main.mjs must stamp data-energy-type on dragged energy ghost orb");
 });
 
 test("deck-evolution trainers: Wallace (米可利) works on Turn 1 & newly placed Water<=50HP with gold targets; Quick-Grow Extract (早熟精華) requires prev turn", async () => {
