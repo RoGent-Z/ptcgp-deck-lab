@@ -912,7 +912,7 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
     assert.ok(s.logs.length >= 3, "Play session must emit readable Chinese battle logs");
   }
 
-  // Verify PTCGP physical drag-and-drop helpers: setup slot placement/swap/return, targeted Bench placement, Energy drag, Field Trainer drag
+  // Verify PTCGP physical drag-and-drop helpers: setup slot placement/swap/return, targeted Bench placement, Energy drag, Evolution/Rare Candy gold tone, Field/Targeted Trainer cyan tone, Active/Bench retreat & attack
   const dragSession = createPlaySession({
     playerDeck: { id: "p-drag", name: top0.name, ...top0.representative },
     aiDeck: { id: "ai-drag", name: top1.name, ...top1.representative },
@@ -926,10 +926,16 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
   assert.ok(sBasics.length >= 1);
   const setupDrops = computePlayDropZones(dragSession, { kind: "hand", uid: sBasics[0].uid });
   assert.equal(setupDrops.length, 4, "Setup Basic drag highlights Active + all 3 Bench sockets");
+  assert.ok(setupDrops.every((d) => d.tone === "green"), "Setup Basic drag zones must use green tone");
   assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 0), "Drag Basic directly into Active");
+  const setupBoardDrops0 = computePlayDropZones(dragSession, { kind: "setup-board", slot: 0, uid: sBasics[0].uid });
+  assert.ok(setupBoardDrops0.some((d) => d.zoneType === "setup-hand"), "Setup board drag must allow returning Active to hand");
+  assert.ok(setupBoardDrops0.every((d) => d.tone === "green"), "Setup board drag zones must use green tone");
   assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 3), "Drag Active Basic directly into Bench slot 3");
   assert.equal(dragSession.board[0][3].occ, true);
   assert.equal(dragSession.board[0][0].occ, false);
+  const setupBoardDrops3 = computePlayDropZones(dragSession, { kind: "setup-board", slot: 3, uid: sBasics[0].uid });
+  assert.ok(setupBoardDrops3.some((d) => d.zoneType === "setup-hand" && d.srcSlot === 3 && d.tone === "green"));
   assert.ok(playerSetupReturnToHand(dragSession, 3), "Drag Bench card back to hand tray");
   assert.equal(dragSession.board[0][3].occ, false);
   assert.ok(playerSetupPlaceAtSlot(dragSession, sBasics[0].uid, 0));
@@ -939,17 +945,128 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
     const t2Legal = getLegalActions(dragSession, 0);
     const eDrop = computePlayDropZones(dragSession, { kind: "energy" });
     if (dragSession.turnEnergyType < 8 && !dragSession.energyAttached) {
-      assert.ok(eDrop.length >= 1 && eDrop.every((d) => d.zoneType === "board" && d.side === 0), "Energy orb drag targets player board slots");
+      assert.ok(eDrop.length >= 1 && eDrop.every((d) => d.zoneType === "board" && d.side === 0 && d.tone === "cyan"), "Energy orb drag targets player board slots with cyan tone");
       applyPlayAction(dragSession, 0, eDrop[0].action);
       assert.equal(dragSession.energyAttached, true);
     }
     const benchBasicAct = t2Legal.find((a) => a.kind === "place_basic");
     if (benchBasicAct && !dragSession.board[0][3].occ) {
       const bDrops = computePlayDropZones(dragSession, { kind: "hand", uid: benchBasicAct.uid });
+      assert.ok(bDrops.length >= 1 && bDrops.every((d) => d.tone === "green"), "place_basic drops must use green tone");
       const slot3Drop = bDrops.find((d) => d.zoneType === "board" && d.side === 0 && d.slot === 3);
       assert.ok(slot3Drop, "Basic Pokemon drag must allow choosing empty Bench slot 3 directly");
       applyPlayAction(dragSession, 0, slot3Drop.action);
       assert.ok(dragSession.board[0][3].occ, "Dropped Basic must land in exact chosen Bench slot 3");
     }
   }
+
+  // Deterministic drop-tone verification across evolve/rare_candy (gold), place_basic (green), field/targeted trainers/retreat/attack (cyan)
+  const toneDeck = {
+    id: "tone-deck",
+    name: "Tone Test",
+    cards: [
+      { id: "A2b-008", count: 2 }, // Charmander (Basic)
+      { id: "A2b-009", count: 2 }, // Charmeleon (Stage 1)
+      { id: "A2b-010", count: 2 }, // Charizard ex (Stage 2)
+      { id: "A3-144", count: 2 },  // Rare Candy
+      { id: "P-A-007", count: 2 }, // Professor's Research (field supporter)
+      { id: "A2-147", count: 2 },  // Giant Cape (ally tool)
+      { id: "A2-150", count: 2 },  // Cyrus (enemy_bench supporter)
+      { id: "A1-225", count: 2 },  // Sabrina
+      { id: "P-A-005", count: 2 }, // Poké Ball
+      { id: "P-A-001", count: 2 }  // Potion
+    ],
+    energy: ["Fire"]
+  };
+  const toneSession = createPlaySession({
+    playerDeck: toneDeck,
+    aiDeck: { id: "tone-ai", name: top1.name, ...top1.representative },
+    firstPlayer: 1,
+    playerWeights: gtgTrain.finalPlayerWeights,
+    aiWeights: gtgTrain.finalEnemyWeights,
+    cardById,
+    seed: 12345
+  });
+  const toneBasic = toneSession.hands[0].find((c) => c.isPokemon === 1 && c.stage === 0);
+  assert.ok(toneBasic);
+  assert.ok(playerSetupPlaceAtSlot(toneSession, toneBasic.uid, 0));
+  assert.ok(confirmPlayerSetup(toneSession));
+  while (toneSession.phase === "ai_turn") stepAiTurn(toneSession);
+  // Ensure turn state has valid targets to exercise every computePlayDropZones branch
+  toneSession.phase = "player_turn";
+  toneSession.cur = 0;
+  toneSession.sideTurns[0] = 2;
+  toneSession.turn = 4;
+  toneSession.supporterUsed = false;
+  toneSession.retreated = false;
+  toneSession.energyAttached = false;
+  toneSession.turnEnergyType = 1; // Fire
+  toneSession.board[0][0].turnPlaced = 1;
+  toneSession.board[0][0].energy = 2;
+  toneSession.board[0][0].ePack = 2 << (1 * 4);
+  if (!toneSession.board[0][1].occ) {
+    toneSession.board[0][1] = { ...toneSession.board[0][0], turnPlaced: 1, energy: 0, ePack: 0 };
+  }
+  if (!toneSession.board[1][1].occ) {
+    toneSession.board[1][1] = { ...toneSession.board[1][0], hp: Math.max(10, toneSession.board[1][0].hp - 10), turnPlaced: 1 };
+  } else {
+    toneSession.board[1][1].hp = Math.max(10, toneSession.board[1][1].maxHp - 10);
+  }
+  const makeTestCard = (id, uid) => {
+    const enc = encodeCardForFastSim(cardById.get(id), 0, cardById);
+    const raw = cardById.get(id);
+    return {
+      ...toneSession.board[0][0].card,
+      uid,
+      cardId: id,
+      name: raw.name,
+      card: raw,
+      isPokemon: enc.isPokemon,
+      stage: enc.stage,
+      evoGroup: enc.evoGroup,
+      metaHi: (enc.isSupporter ? 1 : 0) | (enc.isItem ? 2 : 0) | (enc.isFossil ? 4 : 0) | (enc.trainerKind === 5 ? 8 : 0) | (enc.trainerKind === 7 ? 16 : 0),
+      trnKind: enc.trainerKind || 0,
+      trnSub: enc.trainerSub || 0,
+      trnVal: enc.effectVal || 0,
+      trnCond: enc.trainerCond || 0,
+      trnH1: enc.v3Tpl ? (enc.v3Tpl[21] | 0) : 0,
+      trnH2: enc.v3Tpl ? (enc.v3Tpl[22] | 0) : 0
+    };
+  };
+  // Align board[0][0] with Charmander so Charmeleon & Charizard ex + Rare Candy match
+  const charmanderCard = makeTestCard("A2b-008", 901);
+  toneSession.board[0][0].card = charmanderCard;
+  toneSession.board[0][0].hp = charmanderCard.hp;
+  toneSession.board[0][0].maxHp = charmanderCard.hp;
+  const charmeleonCard = makeTestCard("A2b-009", 902);
+  const charizardCard = makeTestCard("A2b-010", 903);
+  const rareCandyCard = makeTestCard("A3-144", 904);
+  const profCard = makeTestCard("P-A-007", 905);
+  const capeCard = makeTestCard("A2-147", 906);
+  const cyrusCard = makeTestCard("A2-150", 907);
+  const basicHandCard = makeTestCard("A2b-008", 908);
+  toneSession.hands[0] = [charmeleonCard, charizardCard, rareCandyCard, profCard, capeCard, cyrusCard, basicHandCard];
+
+  const evolveDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 902 });
+  assert.ok(evolveDrops.length >= 1 && evolveDrops.every((d) => d.tone === "gold" && d.zoneType === "board"), "evolve must return gold tone");
+  const candyDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 904 });
+  assert.ok(candyDrops.length >= 1 && candyDrops.every((d) => d.tone === "gold" && d.zoneType === "board"), "rare_candy must return gold tone");
+  const basicTurnDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 908 });
+  assert.ok(basicTurnDrops.length >= 1 && basicTurnDrops.every((d) => d.tone === "green" && d.zoneType === "board"), "place_basic must return green tone");
+  const fieldDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 905 });
+  assert.equal(fieldDrops.length, 1);
+  assert.equal(fieldDrops[0].zoneType, "field");
+  assert.equal(fieldDrops[0].tone, "cyan", "field trainer must return cyan tone");
+  const allyToolDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 906 });
+  assert.ok(allyToolDrops.length >= 1 && allyToolDrops.every((d) => d.tone === "cyan" && d.side === 0), "ally trainer/tool must return cyan tone");
+  const enemyBenchDrops = computePlayDropZones(toneSession, { kind: "hand", uid: 907 });
+  assert.ok(enemyBenchDrops.length >= 1 && enemyBenchDrops.every((d) => d.tone === "cyan" && d.side === 1), "enemy_bench trainer must return cyan tone");
+  const energyTurnDrops = computePlayDropZones(toneSession, { kind: "energy" });
+  assert.ok(energyTurnDrops.length >= 1 && energyTurnDrops.every((d) => d.tone === "cyan" && d.side === 0), "energy drag must return cyan tone");
+  const activeDrops = computePlayDropZones(toneSession, { kind: "board-active", slot: 0, uid: 901 });
+  assert.ok(activeDrops.some((d) => d.side === 0 && d.action?.kind === "retreat") && activeDrops.some((d) => d.side === 1), "board-active must include both retreat and attack targets");
+  assert.ok(activeDrops.every((d) => d.tone === "cyan"), "board-active retreat/attack drops must return cyan tone");
+  const benchDrops = computePlayDropZones(toneSession, { kind: "board-bench", slot: 1, uid: 901 });
+  assert.equal(benchDrops.length, 1);
+  assert.equal(benchDrops[0].tone, "cyan", "board-bench retreat drop must return cyan tone");
 });

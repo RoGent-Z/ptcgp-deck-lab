@@ -3540,6 +3540,7 @@ export function computePlayDropZones(session, dragSpec) {
         side: 0,
         slot: s,
         label: s === 0 ? '設為首發' : `放備戰 ${s}`,
+        tone: 'green',
         setupOp: 'place'
       }));
     }
@@ -3553,11 +3554,10 @@ export function computePlayDropZones(session, dragSpec) {
           side: 0,
           slot: s,
           label: s === 0 ? '換為首發' : `移至備戰 ${s}`,
+          tone: 'green',
           setupOp: 'place'
         }));
-      if (srcSlot > 0 || [1, 2, 3].some((k) => board[0][k].occ)) {
-        out.push({ zoneType: 'setup-hand', srcSlot, label: '收回合手牌', setupOp: 'return' });
-      }
+      out.push({ zoneType: 'setup-hand', srcSlot, label: '收回合手牌', tone: 'green', setupOp: 'return' });
       return out;
     }
     return [];
@@ -3580,6 +3580,7 @@ export function computePlayDropZones(session, dragSpec) {
               side: 0,
               slot: s,
               label: `放備戰 ${s}`,
+              tone: 'green',
               action: { ...act, benchSlot: s }
             });
           }
@@ -3590,6 +3591,7 @@ export function computePlayDropZones(session, dragSpec) {
           side: 0,
           slot: act.boardSlot,
           label: `進化為「${act.card.name}」`,
+          tone: 'gold',
           action: act
         });
       } else if (act.kind === 'trainer') {
@@ -3600,6 +3602,7 @@ export function computePlayDropZones(session, dragSpec) {
               side: 0,
               slot: s,
               label: act.trnKind === 5 ? '裝備道具' : '對其使用',
+              tone: 'cyan',
               action: { ...act, targetSlot: s }
             });
           }
@@ -3610,6 +3613,7 @@ export function computePlayDropZones(session, dragSpec) {
               side: 1,
               slot: s,
               label: '強制上場',
+              tone: 'cyan',
               action: { ...act, targetSlot: s }
             });
           }
@@ -3625,6 +3629,7 @@ export function computePlayDropZones(session, dragSpec) {
               side: 0,
               slot: s,
               label: '奇異糖果進化',
+              tone: 'gold',
               rareCandyAction: act,
               rareCandyPairs: pairs
             });
@@ -3633,6 +3638,7 @@ export function computePlayDropZones(session, dragSpec) {
           drops.push({
             zoneType: 'field',
             label: act.trnKind === 7 ? '發動競技場' : `使用「${act.card.name}」`,
+            tone: 'cyan',
             action: act
           });
         }
@@ -3649,6 +3655,7 @@ export function computePlayDropZones(session, dragSpec) {
         side: 0,
         slot: act.boardSlot,
         label: `附著 [${ENERGY_ZH[act.etype]}]`,
+        tone: 'cyan',
         action: act
       }));
   }
@@ -3661,6 +3668,7 @@ export function computePlayDropZones(session, dragSpec) {
         side: 0,
         slot: ret.benchSlot,
         label: '撤退換人',
+        tone: 'cyan',
         action: ret
       });
     }
@@ -3674,6 +3682,7 @@ export function computePlayDropZones(session, dragSpec) {
             side: 1,
             slot: ts,
             label: `攻擊「${a.name}」`,
+            tone: 'cyan',
             action: { ...a, targetSlot: ts }
           });
         }
@@ -3683,6 +3692,7 @@ export function computePlayDropZones(session, dragSpec) {
           side: 1,
           slot: 0,
           label: `攻擊「${a.name}」`,
+          tone: 'cyan',
           action: a
         });
       }
@@ -3692,6 +3702,7 @@ export function computePlayDropZones(session, dragSpec) {
         side: 1,
         slot: 0,
         label: '選擇招式攻擊',
+        tone: 'cyan',
         openActiveMenu: true
       });
     }
@@ -3707,6 +3718,7 @@ export function computePlayDropZones(session, dragSpec) {
       side: 0,
       slot: 0,
       label: '撤退上場',
+      tone: 'cyan',
       action: ret
     }];
   }

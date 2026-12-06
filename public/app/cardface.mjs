@@ -86,11 +86,24 @@ export function getCardImageUrls(card, hiRes = false) {
   return [...new Set(urls)];
 }
 
-export function renderCardImgTag(card, className = 'cf-img', hiRes = false) {
+export function renderCardImgTag(card, className = 'cf-img', hiResOrOpts = false) {
+  const opts = typeof hiResOrOpts === 'object' && hiResOrOpts !== null
+    ? hiResOrOpts
+    : { hiRes: Boolean(hiResOrOpts) };
+  let resolvedClass = className;
+  let mergedOpts = opts;
+  if (typeof className === 'object' && className !== null) {
+    resolvedClass = className.cls || className.className || 'cf-img';
+    mergedOpts = { ...className, ...opts };
+  }
+  const hiRes = Boolean(mergedOpts.hiRes);
+  const eager = Boolean(mergedOpts.eager);
+  const altText = mergedOpts.alt ?? card?.name ?? card?.id ?? '';
   const urls = getCardImageUrls(card, hiRes);
   if (!urls.length) return '';
   const [primary, ...rest] = urls;
-  return `<img class="${esc(className)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}" alt="${esc(card?.name || card?.id || '')}" loading="lazy" decoding="async" referrerpolicy="no-referrer">`;
+  const loadingAttr = eager ? '' : ' loading="lazy"';
+  return `<img class="${esc(resolvedClass)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}" alt="${esc(altText)}"${loadingAttr} decoding="async" referrerpolicy="no-referrer">`;
 }
 
 export function renderEnergyToken(raw, size = 'md') {

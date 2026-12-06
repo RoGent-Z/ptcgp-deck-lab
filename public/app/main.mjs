@@ -544,9 +544,17 @@ function refreshDraftPanels() {
   if (drawerFabCountEl) drawerFabCountEl.textContent = `${totalDraft}/20`;
 }
 
+function syncPtCgpFullscreenClass() {
+  const active = currentRoute() === 'battle'
+    && uiState.battle.tab === 'play'
+    && Boolean(uiState.battle.playSession);
+  document.body.classList.toggle('is-ptcgp-fullscreen', active);
+}
+
 function renderRoute(moveFocus = false) {
   const route = currentRoute();
   updateChrome(route);
+  syncPtCgpFullscreenClass();
 
   let html = '';
   if (route === 'home') html = renderHome();
@@ -619,6 +627,11 @@ function clearPlayDragVisuals() {
   document.querySelectorAll('.is-drag-source, .is-drop-valid, .is-drop-hover').forEach((el) => {
     el.classList.remove('is-drag-source', 'is-drop-valid', 'is-drop-hover');
   });
+  document.querySelectorAll('#play-arena-shell [data-drop-tone]').forEach((el) => {
+    delete el.dataset.dropTone;
+  });
+  const beamSvg = document.getElementById('ptcgp-drag-beam-svg');
+  if (beamSvg) beamSvg.innerHTML = '';
 }
 
 function cancelPlayDrag() {
@@ -643,10 +656,11 @@ function matchDropEntry(zoneEl, drops) {
   return null;
 }
 
-function findValidDropElements(drops) {
+function findValidDropTargets(drops) {
   const result = [];
   for (const el of document.querySelectorAll('#play-arena-shell [data-drop-zone]')) {
-    if (matchDropEntry(el, drops)) result.push(el);
+    const entry = matchDropEntry(el, drops);
+    if (entry) result.push({ el, entry });
   }
   return result;
 }
@@ -660,13 +674,49 @@ function findDropAtPoint(drag, x, y) {
       if (entry) return { el, entry };
     }
   }
-  for (const el of els) {
-    if (el.classList?.contains('is-drop-valid') && el.dataset.dropZone === 'field') {
-      const entry = matchDropEntry(el, drag.drops);
-      if (entry) return { el, entry };
+  const overTray = els.some((el) => el.classList?.contains('ptcgp-player-edge') || el.classList?.contains('ptcgp-hand') || el.classList?.contains('ptcgp-ez'));
+  if (!overTray) {
+    for (const el of els) {
+      if (el.classList?.contains('is-drop-valid') && el.dataset.dropZone === 'field') {
+        const entry = matchDropEntry(el, drag.drops);
+        if (entry) return { el, entry };
+      }
     }
   }
   return null;
+}
+
+function renderEnergyDragBeam(drag, clientX, clientY) {
+  if (!drag || drag.spec.kind !== 'energy') return;
+  const mat = document.querySelector('#play-arena-shell .ptcgp-mat');
+  const svg = mat?.querySelector('#ptcgp-drag-beam-svg') || document.getElementById('ptcgp-drag-beam-svg');
+  if (!mat || !svg) return;
+  const mr = mat.getBoundingClientRect();
+  if (!mr.width || !mr.height) return;
+  const orbRect = drag.srcEl.getBoundingClientRect();
+  const ox = orbRect.left + orbRect.width / 2 - mr.left;
+  const oy = orbRect.top + orbRect.height / 2 - mr.top;
+  const tx = clientX - mr.left;
+  const ty = clientY - mr.top;
+  const dx = tx - ox;
+  const dy = ty - oy;
+  const len = Math.hypot(dx, dy);
+  const bend = Math.min(28, len * 0.08);
+  const cx = (ox + tx) / 2 + (len > 1 ? (-dy / len) * bend : 0);
+  const cy = (oy + ty) / 2 + (len > 1 ? (dx / len) * bend : 0);
+  const d = `M ${ox.toFixed(1)} ${oy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`;
+  svg.setAttribute('viewBox', `0 0 ${mr.width.toFixed(1)} ${mr.height.toFixed(1)}`);
+  svg.innerHTML = `
+    <path d="${d}" fill="none" stroke="#38bdf8" stroke-opacity="0.32" stroke-width="14" stroke-linecap="round" />
+    <path d="${d}" fill="none" stroke="#38bdf8" stroke-opacity="0.72" stroke-width="6" stroke-linecap="round" />
+    <path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.95" stroke-width="2.4" stroke-linecap="round" />
+    <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="8" fill="#38bdf8" fill-opacity="0.45" />
+    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="15" fill="none" stroke="#38bdf8" stroke-opacity="0.65" stroke-width="2.5">
+      <animate attributeName="r" values="11;19;11" dur="0.9s" repeatCount="indefinite" />
+      <animate attributeName="stroke-opacity" values="0.85;0.2;0.85" dur="0.9s" repeatCount="indefinite" />
+    </circle>
+    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="6" fill="#ffffff" fill-opacity="0.9" stroke="#38bdf8" stroke-width="2" />
+  `;
 }
 
 function stopPlayAiLoop() {
@@ -680,6 +730,7 @@ function stopPlayAiLoop() {
 
 function refreshPlayView() {
   cancelPlayDrag();
+  syncPtCgpFullscreenClass();
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
   const shell = document.getElementById('play-arena-shell');
   if (shell) {
@@ -731,6 +782,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   }
   uiState.battle.playPendingAction = null;
   uiState.battle.playActiveMenu = false;
+  uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playSession = createPlaySession({
     playerDeck,
@@ -748,6 +800,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playSession.playerBonuses = strategy?.playerBonuses;
   uiState.battle.playSession.aiBonuses = strategy?.aiBonuses;
   uiState.battle.tab = 'play';
+  syncPtCgpFullscreenClass();
   renderRoute();
 }
 
@@ -760,6 +813,7 @@ function dispatchPlayerAction(action) {
         action = { ...action, rareCandyPair: action.targets[0] };
       } else if (action.targets?.length > 1) {
         uiState.battle.playPendingAction = action;
+        uiState.battle.playMenuOpen = false;
         refreshPlayView();
         return;
       }
@@ -769,12 +823,14 @@ function dispatchPlayerAction(action) {
       action = { ...action, targetSlot: action.targets[0] };
     } else if (action.targets.length > 1) {
       uiState.battle.playPendingAction = action;
+      uiState.battle.playMenuOpen = false;
       refreshPlayView();
       return;
     }
   }
   uiState.battle.playPendingAction = null;
   uiState.battle.playActiveMenu = false;
+  uiState.battle.playMenuOpen = false;
   applyPlayAction(s, 0, action);
   refreshPlayView();
   if (s.phase === 'ai_turn' && s.cur === 1) {
@@ -869,6 +925,8 @@ async function handleAction(el) {
   if (action === 'draft-to-play') {
     await saveDraft(state.draft);
     stopPlayAiLoop();
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = '__draft__';
@@ -1386,6 +1444,8 @@ async function handleAction(el) {
   if (action === 'deck-to-play') {
     if (dialogEl.open) dialogEl.close();
     stopPlayAiLoop();
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = id;
@@ -1645,8 +1705,13 @@ async function handleAction(el) {
     const nextTab = el.dataset.tab === 'play'
       ? 'play'
       : (el.dataset.tab === 'my-duel' ? 'my-duel' : 'meta');
-    if (nextTab !== 'play') stopPlayAiLoop();
+    if (nextTab !== 'play') {
+      stopPlayAiLoop();
+      uiState.battle.playMenuOpen = false;
+      uiState.battle.playActiveMenu = false;
+    }
     uiState.battle.tab = nextTab;
+    syncPtCgpFullscreenClass();
     renderRoute();
     if (nextTab === 'play' && uiState.battle.playSession?.phase === 'ai_turn' && uiState.battle.playSession?.cur === 1) {
       runPlayAiLoop();
@@ -1869,8 +1934,12 @@ async function handleAction(el) {
     const s = uiState.battle.playSession;
     const uid = Number(el.dataset.uid);
     if (!s || s.phase !== 'setup') return;
+    uiState.battle.playMenuOpen = false;
+    const onActive = s.board[0][0]?.occ && s.board[0][0].card.uid === uid;
     const onBench = s.board[0].some((x, idx) => idx > 0 && x.occ && x.card.uid === uid);
-    if (onBench) {
+    if (onActive) {
+      playerSetupReturnToHand(s, 0);
+    } else if (onBench) {
       playerSetupToggleBench(s, uid);
     } else if (!s.board[0][0].occ) {
       playerSetupSetActive(s, uid);
@@ -1886,6 +1955,7 @@ async function handleAction(el) {
   if (action === 'play-setup-auto') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'setup') return;
+    uiState.battle.playMenuOpen = false;
     autoSetupPlayer(s);
     refreshPlayView();
     return;
@@ -1894,6 +1964,7 @@ async function handleAction(el) {
   if (action === 'play-setup-confirm') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'setup') return;
+    uiState.battle.playMenuOpen = false;
     if (!confirmPlayerSetup(s)) {
       showNotice('請先選擇 1 隻基礎寶可夢作為首發');
       return;
@@ -1906,6 +1977,7 @@ async function handleAction(el) {
   if (action === 'play-hand-card') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    uiState.battle.playMenuOpen = false;
     const uid = Number(el.dataset.uid);
     const acts = getLegalActions(s, 0).filter((a) => a.uid === uid);
     if (!acts.length) return;
@@ -1927,6 +1999,7 @@ async function handleAction(el) {
   if (action === 'play-start-attach') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    uiState.battle.playMenuOpen = false;
     const acts = getLegalActions(s, 0).filter((a) => a.kind === 'attach_energy');
     if (!acts.length) return;
     if (acts.length === 1) {
@@ -1944,6 +2017,7 @@ async function handleAction(el) {
   if (action === 'play-run-action') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    uiState.battle.playMenuOpen = false;
     const key = el.dataset.key;
     const act = getLegalActions(s, 0).find((a) => a.key === key);
     if (act) dispatchPlayerAction(act);
@@ -1951,10 +2025,15 @@ async function handleAction(el) {
   }
 
   if (action === 'play-run-recommended') {
+    uiState.battle.playMenuOpen = false;
     const s = uiState.battle.playSession;
-    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) {
+      refreshPlayView();
+      return;
+    }
     const rec = getRecommendedAction(s, 0, s.playerWeights);
     if (rec) dispatchPlayerAction(rec);
+    else refreshPlayView();
     return;
   }
 
@@ -1962,6 +2041,7 @@ async function handleAction(el) {
     const s = uiState.battle.playSession;
     const pending = uiState.battle.playPendingAction;
     if (!s || !pending) return;
+    uiState.battle.playMenuOpen = false;
     const slotIdx = Number(el.dataset.slot);
     if (pending.kind === 'attach_energy_pick') {
       const act = getLegalActions(s, 0).find((a) => a.kind === 'attach_energy' && a.boardSlot === slotIdx);
@@ -1980,12 +2060,14 @@ async function handleAction(el) {
   if (action === 'play-pick-rare-candy') {
     const pending = uiState.battle.playPendingAction;
     if (!pending || pending.targetType !== 'rare_candy') return;
+    uiState.battle.playMenuOpen = false;
     const pair = pending.targets?.[Number(el.dataset.idx)];
     if (pair) dispatchPlayerAction({ ...pending, rareCandyPair: pair });
     return;
   }
 
   if (action === 'play-cancel-target') {
+    uiState.battle.playMenuOpen = false;
     uiState.battle.playPendingAction = null;
     refreshPlayView();
     return;
@@ -1994,6 +2076,7 @@ async function handleAction(el) {
   if (action === 'play-promote') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'need_promote') return;
+    uiState.battle.playMenuOpen = false;
     if (resolvePromoteChoice(s, Number(el.dataset.slot))) {
       refreshPlayView();
       if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
@@ -2004,6 +2087,7 @@ async function handleAction(el) {
   if (action === 'play-gust') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'need_gust_pick') return;
+    uiState.battle.playMenuOpen = false;
     if (resolveGustChoice(s, Number(el.dataset.slot))) {
       refreshPlayView();
       if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
@@ -2011,19 +2095,28 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-toggle-menu') {
+    uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
+    refreshPlayView();
+    return;
+  }
+
   if (action === 'play-toggle-hint') {
+    uiState.battle.playMenuOpen = false;
     uiState.battle.playShowHint = !uiState.battle.playShowHint;
     refreshPlayView();
     return;
   }
 
   if (action === 'play-toggle-drawer') {
+    uiState.battle.playMenuOpen = false;
     uiState.battle.playShowDrawer = !uiState.battle.playShowDrawer;
     refreshPlayView();
     return;
   }
 
   if (action === 'play-toggle-active-menu') {
+    uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = !uiState.battle.playActiveMenu;
     refreshPlayView();
     return;
@@ -2040,6 +2133,7 @@ async function handleAction(el) {
   if (action === 'play-start-retreat') {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     const retreats = getLegalActions(s, 0).filter((a) => a.kind === 'retreat');
     if (!retreats.length) return;
@@ -2073,13 +2167,17 @@ async function handleAction(el) {
 
   if (action === 'play-exit') {
     stopPlayAiLoop();
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
+    syncPtCgpFullscreenClass();
     renderRoute();
     return;
   }
 
   if (action === 'play-rematch' || action === 'play-rematch-swap') {
+    uiState.battle.playMenuOpen = false;
     const s = uiState.battle.playSession;
     const playerDeck = resolvePlayDeckByKey(s?.playerDeckKey || uiState.battle.playPlayerDeckId, 'player');
     const aiDeck = resolvePlayDeckByKey(s?.aiDeckKey || uiState.battle.playAiDeckKey, 'ai');
@@ -2388,8 +2486,11 @@ async function handleAction(el) {
 // 全局事件绑定
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
-  if (e.target.closest?.('[data-action="inspect-card"]')) return;
+  suppressPlayClickUntil = 0;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"]')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
+  const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
+  if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;
   const s = uiState.battle.playSession;
   if (!srcEl || !s || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
   const spec = {
@@ -2400,6 +2501,7 @@ document.addEventListener('pointerdown', (e) => {
   const drops = computePlayDropZones(s, spec);
   if (!drops.length) return;
   cancelPlayDrag();
+  srcEl.querySelectorAll('img').forEach((img) => { img.draggable = false; });
   playDrag = {
     pointerId: e.pointerId,
     startX: e.clientX,
@@ -2425,9 +2527,18 @@ document.addEventListener('pointermove', (e) => {
   if (!playDrag.active) {
     if (Math.hypot(dx, dy) < 8) return;
     playDrag.active = true;
+    if (uiState.battle.playMenuOpen) {
+      uiState.battle.playMenuOpen = false;
+      document.querySelectorAll('#play-arena-shell .ptcgp-menu-pop').forEach((n) => n.remove());
+      document.querySelectorAll('#play-arena-shell [data-action="play-toggle-menu"]').forEach((n) => {
+        n.classList.remove('is-open');
+        n.setAttribute('aria-expanded', 'false');
+      });
+    }
     playDrag.srcEl.classList.add('is-drag-source');
-    for (const el of findValidDropElements(playDrag.drops)) {
+    for (const { el, entry } of findValidDropTargets(playDrag.drops)) {
       el.classList.add('is-drop-valid');
+      el.dataset.dropTone = entry.tone || 'cyan';
     }
 
     const ghost = document.createElement('div');
@@ -2450,6 +2561,9 @@ document.addEventListener('pointermove', (e) => {
   if (playDrag.ghostEl) {
     playDrag.ghostEl.style.left = `${e.clientX}px`;
     playDrag.ghostEl.style.top = `${e.clientY}px`;
+  }
+  if (playDrag.spec.kind === 'energy') {
+    renderEnergyDragBeam(playDrag, e.clientX, e.clientY);
   }
 
   const hit = findDropAtPoint(playDrag, e.clientX, e.clientY);
@@ -2478,7 +2592,7 @@ document.addEventListener('pointerup', (e) => {
     clearPlayDragVisuals();
     return;
   }
-  suppressPlayClickUntil = performance.now() + 260;
+  suppressPlayClickUntil = performance.now() + 60;
   const hit = finished.hoveredDrop
     ? { entry: finished.hoveredDrop }
     : findDropAtPoint(finished, e.clientX, e.clientY);
@@ -2513,7 +2627,8 @@ document.addEventListener('pointercancel', (e) => {
 window.addEventListener('blur', cancelPlayDrag);
 
 document.addEventListener('click', (e) => {
-  if (performance.now() < suppressPlayClickUntil && e.target.closest?.('#play-arena-shell')) {
+  if (performance.now() < suppressPlayClickUntil && (e.target.closest?.('#play-arena-shell') || !e.target.isConnected)) {
+    suppressPlayClickUntil = 0;
     return;
   }
   const insidePicker = Boolean(e.target.closest?.('.tag-picker-wrap, .swiss-select-wrap'));
@@ -2523,11 +2638,33 @@ document.addEventListener('click', (e) => {
     syncAllPickerPopovers();
     if (window.innerWidth <= 640) return;
   }
+  const clickedOutsideMenu = Boolean(uiState.battle.playMenuOpen && !e.target.closest?.('.ptcgp-menu-wrap'));
+  if (clickedOutsideMenu) {
+    uiState.battle.playMenuOpen = false;
+  }
   const btn = e.target.closest?.('[data-action]');
-  if (btn) handleAction(btn);
+  if (!btn) {
+    if (clickedOutsideMenu) refreshPlayView();
+    return;
+  }
+  handleAction(btn);
+  if (clickedOutsideMenu && !uiState.battle.playMenuOpen && document.querySelector('#play-arena-shell .ptcgp-menu-pop')) {
+    refreshPlayView();
+  }
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (uiState.battle.playMenuOpen || uiState.battle.playActiveMenu)) {
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    refreshPlayView();
+    return;
+  }
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.matches?.('#play-arena-shell div[role="button"][data-action]')) {
+    e.preventDefault();
+    handleAction(e.target);
+    return;
+  }
   if (e.key === 'Escape' && (uiState.catalog.pokeTagOpen || uiState.openSelect)) {
     const returnFocusId = uiState.openSelect || 'poke-tag-trigger';
     uiState.catalog.pokeTagOpen = false;
@@ -2683,9 +2820,20 @@ document.addEventListener('submit', async (e) => {
   }
 });
 
+// Prevent native HTML5 image/selection drag from cancelling custom pointer drag in Play Arena
+document.addEventListener('mousedown', (e) => {
+  if (e.button === 0 && e.target.closest?.('#play-arena-shell [data-drag-kind]')) {
+    e.preventDefault();
+  }
+});
+
 // 草稿牌組拖曳排序（桌面側欄與抽屜共用）
 let draggedDraftId = null;
 document.addEventListener('dragstart', (e) => {
+  if (e.target.closest?.('#play-arena-shell [data-drag-kind]')) {
+    e.preventDefault();
+    return;
+  }
   const row = e.target.closest?.('.draft-list .draft-row');
   if (!row) return;
   draggedDraftId = row.dataset.id || null;
@@ -2832,7 +2980,10 @@ document.getElementById('refresh')?.addEventListener('click', async () => {
 window.addEventListener('hashchange', () => {
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
     stopPlayAiLoop();
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
   }
+  syncPtCgpFullscreenClass();
   renderRoute(true);
   if (currentRoute() === 'battle' && uiState.battle.tab === 'play' && uiState.battle.playSession?.phase === 'ai_turn' && uiState.battle.playSession?.cur === 1) {
     runPlayAiLoop();

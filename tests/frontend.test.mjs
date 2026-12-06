@@ -9,6 +9,7 @@ import {
   isFoilCard,
   normalizeSpeciesSlug,
   renderCardFace,
+  renderCardImgTag,
   renderDeckShowcase,
   renderEnergyToken,
   renderPokemonSprites,
@@ -53,6 +54,14 @@ test('cardface renders pokemon, dual-type foil, and official energy icon without
   const tokenHtml = renderEnergyToken('Fire', 'md');
   assert.match(tokenHtml, /src="assets\/energy\/fire\.png"/);
   assert.doesNotMatch(tokenHtml, />火</);
+
+  const eagerImg = renderCardImgTag(FIXTURE_CARDS[0], 'ptcgp-slot-art', { eager: true });
+  assert.match(eagerImg, /class="ptcgp-slot-art"/);
+  assert.doesNotMatch(eagerImg, /loading="lazy"/);
+  assert.doesNotMatch(eagerImg, /\[object Object\]/);
+  const lazyImg = renderCardImgTag(FIXTURE_CARDS[0], 'cf-img', false);
+  assert.match(lazyImg, /class="cf-img"/);
+  assert.match(lazyImg, /loading="lazy"/);
 });
 
 test('pokemon 2D sprite resolution, featured trio limit, and Swiss matte assets verify clean', () => {
@@ -412,6 +421,11 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlayAiDeckKey = uiState.battle.playAiDeckKey;
   const prevPlayStrategies = uiState.battle.playStrategies;
   const prevPlaySession = uiState.battle.playSession;
+  const prevPlayActiveMenu = uiState.battle.playActiveMenu;
+  const prevPlayMenuOpen = uiState.battle.playMenuOpen;
+  const prevPlayShowDrawer = uiState.battle.playShowDrawer;
+  const prevPlayShowHint = uiState.battle.playShowHint;
+  const prevPlayPendingAction = uiState.battle.playPendingAction;
   const prevDraft = state.draft;
 
   try {
@@ -618,26 +632,56 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       seed: 42
     });
     uiState.battle.playSession = liveSession;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playMenuOpen = false;
     const playArenaSetupHtml = renderBattle();
     assert.match(playArenaSetupHtml, /id="play-arena-shell"/);
     assert.match(playArenaSetupHtml, /ptcgp-mat/);
     assert.match(playArenaSetupHtml, /ptcgp-horizon/);
     assert.match(playArenaSetupHtml, /ptcgp-prizes/);
+    assert.match(playArenaSetupHtml, /ptcgp-hud-tab/);
+    assert.match(playArenaSetupHtml, /id="ptcgp-drag-beam-svg"/);
+    assert.match(playArenaSetupHtml, /is-facedown/);
     assert.match(playArenaSetupHtml, /data-drag-kind="hand"/);
     assert.match(playArenaSetupHtml, /data-drop-zone="board"/);
     assert.match(playArenaSetupHtml, /data-drop-zone="field"/);
     assert.match(playArenaSetupHtml, /自動佈陣/);
     assert.match(playArenaSetupHtml, /確定開局/);
+    assert.doesNotMatch(playArenaSetupHtml, /class="page-head"/);
+    assert.doesNotMatch(playArenaSetupHtml, /battle-mode-tabs/);
+    assert.doesNotMatch(playArenaSetupHtml, /play-topbar/);
+    assert.doesNotMatch(playArenaSetupHtml, /play-prompt-strip/);
+    assert.doesNotMatch(playArenaSetupHtml, /\[object Object\]/);
 
     autoSetupPlayer(liveSession);
     confirmPlayerSetup(liveSession);
     const playArenaTurnHtml = renderBattle();
     assert.match(playArenaTurnHtml, /play-energy-zone/);
     assert.match(playArenaTurnHtml, /首回合先攻不可附能/);
-    assert.match(playArenaTurnHtml, /play-atk-btn/);
     assert.match(playArenaTurnHtml, /結束回合/);
     assert.match(playArenaTurnHtml, /play-log-list/);
+    assert.match(playArenaTurnHtml, /ptcgp-hud-tab/);
+    assert.doesNotMatch(playArenaTurnHtml, /ptcgp-cmd-dock/);
+    assert.doesNotMatch(playArenaTurnHtml, /ptcgp-stadium-empty/);
+    assert.doesNotMatch(playArenaTurnHtml, /play-mini-info/);
+    assert.doesNotMatch(playArenaTurnHtml, /\[object Object\]/);
+    assert.doesNotMatch(playArenaTurnHtml, /<select\b/);
+
+    uiState.battle.playActiveMenu = true;
+    const playArenaActiveMenuHtml = renderBattle();
+    assert.match(playArenaActiveMenuHtml, /ptcgp-active-sheet/);
+    assert.match(playArenaActiveMenuHtml, /play-atk-btn/);
+    assert.doesNotMatch(playArenaActiveMenuHtml, /\[object Object\]/);
+    uiState.battle.playActiveMenu = false;
+
+    uiState.battle.playMenuOpen = true;
+    const playArenaMenuHtml = renderBattle();
+    assert.match(playArenaMenuHtml, /ptcgp-menu-pop/);
+    assert.match(playArenaMenuHtml, /AI 提示/);
+    uiState.battle.playMenuOpen = false;
+
     assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);
+    assert.doesNotMatch(buildPlayDiscardModal(0, liveSession), /\[object Object\]/);
 
     assert.match(renderDecks(), /data-action="deck-to-play"/);
 
@@ -650,6 +694,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(duel)', battleDuelHtml],
       ['#battle(play-setup)', playSetupTrainedHtml],
       ['#battle(play-arena)', playArenaTurnHtml],
+      ['#battle(play-active-sheet)', playArenaActiveMenuHtml],
+      ['#battle(play-menu)', playArenaMenuHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
@@ -686,6 +732,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       for (const rx of forbiddenExplanatory) {
         assert.doesNotMatch(html, rx, `Explanatory blurb ${rx} must not appear in ${label}`);
       }
+      assert.doesNotMatch(html, /WebGPU|WASM|CEM|Worker|先驗|信賴區間|DeckGym|FastSim|blackwell|22\s*維/, `Technical jargon must not appear in ${label}`);
     }
   } finally {
     state.cards = prevCards;
@@ -704,6 +751,11 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playAiDeckKey = prevPlayAiDeckKey;
     uiState.battle.playStrategies = prevPlayStrategies;
     uiState.battle.playSession = prevPlaySession;
+    uiState.battle.playActiveMenu = prevPlayActiveMenu;
+    uiState.battle.playMenuOpen = prevPlayMenuOpen;
+    uiState.battle.playShowDrawer = prevPlayShowDrawer;
+    uiState.battle.playShowHint = prevPlayShowHint;
+    uiState.battle.playPendingAction = prevPlayPendingAction;
     state.draft = prevDraft;
   }
 });
