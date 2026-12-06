@@ -37,7 +37,9 @@ import {
   renderPokemonSprites,
   resolveFeaturedPokemon,
   resolveType,
-  sortDeckEntriesPtcgpDefault
+  sortDeckEntriesPtcgpDefault,
+  STAGE_LABELS,
+  TRAINER_LABELS
 } from './cardface.mjs';
 import { findVariantsForCard, foldText, state } from './data.mjs';
 import { icon } from './icons.mjs';
@@ -188,6 +190,7 @@ export const uiState = {
     playMenuOpen: false,
     playActiveMenu: false,
     playSelectedSlot: null,
+    playInspectCardId: null,
     playAbortCtrl: null,
     playAiBusy: false
   },
@@ -1496,6 +1499,7 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   return `
     <div
       class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${hasUsableAbility ? 'has-ability' : ''} ${dragAttrs ? 'is-draggable' : ''}"
+      data-card-id="${esc(slot.card.cardId)}"
       ${dropZoneAttrs}
       ${actionAttr}
       ${dragAttrs}
@@ -1534,6 +1538,105 @@ export function buildPlayDiscardModal(side, session) {
   return `<ul class="rep-list qr-preview-list">${rows}</ul>`;
 }
 
+export function renderPlayInspectorBody() {
+  const s = uiState.battle.playSession;
+  let card = uiState.battle.playInspectCardId
+    ? (state.cardsById.get(uiState.battle.playInspectCardId) || null)
+    : null;
+  if (!card && uiState.battle.playInspectCardId && s) {
+    const targetId = uiState.battle.playInspectCardId;
+    for (const side of [0, 1]) {
+      for (const sl of s.board[side] || []) {
+        if (sl?.occ && sl.card?.cardId === targetId) { card = sl.card.card || null; break; }
+      }
+      if (card) break;
+      for (const hc of s.hands[side] || []) {
+        if (hc?.cardId === targetId) { card = hc.card || null; break; }
+      }
+      if (card) break;
+      for (const dc of s.discards[side] || []) {
+        if (dc?.cardId === targetId) { card = dc.card || null; break; }
+      }
+      if (card) break;
+    }
+  }
+  if (!card && s) {
+    if (s.board[0][0]?.occ) {
+      card = state.cardsById.get(s.board[0][0].card.cardId) || s.board[0][0].card.card || null;
+    } else if (s.hands[0]?.length) {
+      const firstHand = s.hands[0][0];
+      card = state.cardsById.get(firstHand.cardId) || firstHand.card || null;
+    }
+  }
+  if (!card) {
+    return '<div class="play-insp-empty">暫無檢視卡牌</div>';
+  }
+
+  const typesHtml = card.type === 'trainer'
+    ? renderEnergyToken('trainer', 'sm')
+    : cardPrimaryTypes(card).map((t) => renderEnergyToken(t.key, 'sm')).join('');
+  const stageOrSub = card.type === 'pokemon'
+    ? (STAGE_LABELS[String(card.stage || '').toLowerCase()] || '寶可夢')
+    : (TRAINER_LABELS[String(card.subtype || '').toLowerCase()] || '訓練家');
+
+  const metaStatsHtml = card.type === 'pokemon'
+    ? `
+      <div class="play-insp-stats">
+        <span>HP <b>${esc(card.hp ?? '—')}</b></span>
+        <span>弱點 ${card.weakness ? renderEnergyToken(card.weakness, 'xs') : '無'}</span>
+        <span>撤退 <b>${esc(card.retreat ?? '—')}</b></span>
+      </div>
+    `
+    : '';
+
+  const abHtml = (card.abilities || []).map((a) => `
+    <div class="play-insp-move is-ability">
+      <div class="play-insp-move-head">
+        <span class="tag-opp">特性</span>
+        <strong>${esc(a.name)}</strong>
+      </div>
+      ${a.effect ? `<div class="play-insp-text">${esc(a.effect)}</div>` : ''}
+    </div>
+  `).join('');
+
+  const atkHtml = (card.attacks || []).map((a) => `
+    <div class="play-insp-move">
+      <div class="play-insp-move-head">
+        <span class="play-insp-cost">${(a.cost || []).length ? (a.cost || []).map((c) => renderEnergyToken(c, 'xs')).join('') : '<span class="cost-zero-badge">0能</span>'}</span>
+        <strong>${esc(a.name)}</strong>
+        ${a.damage ? `<b class="play-insp-dmg">${esc(a.damage)}</b>` : ''}
+      </div>
+      ${a.effect ? `<div class="play-insp-text">${esc(a.effect)}</div>` : ''}
+    </div>
+  `).join('');
+
+  const trnHtml = card.type === 'trainer' && card.effect
+    ? `<div class="play-insp-move"><div class="play-insp-text">${esc(card.effect)}</div></div>`
+    : '';
+
+  return `
+    <div class="play-insp-head">
+      <div class="play-insp-thumb">${renderCardImgTag(card, 'play-insp-img', { eager: true })}</div>
+      <div class="play-insp-meta">
+        <div class="play-insp-title-row">
+          <span class="tokens-inline">${typesHtml}</span>
+          <strong class="play-insp-name">${esc(card.name)}</strong>
+        </div>
+        <div class="play-insp-sub">
+          <span class="play-insp-stage">${esc(stageOrSub)}</span>
+          <span class="play-insp-id">${esc(card.id || '')}</span>
+        </div>
+        ${metaStatsHtml}
+      </div>
+    </div>
+    <div class="play-insp-body">
+      ${abHtml}
+      ${atkHtml}
+      ${trnHtml}
+    </div>
+  `;
+}
+
 export function renderPlayArenaSection() {
   const s = uiState.battle.playSession;
   if (!s) return '';
@@ -1543,6 +1646,9 @@ export function renderPlayArenaSection() {
   const recommended = isPlayerTurn && uiState.battle.playShowHint
     ? getRecommendedAction(s, 0, s.playerWeights)
     : null;
+
+  const p0Pts = Math.min(3, Math.max(0, Number(s.points?.[0] || 0)));
+  const p1Pts = Math.min(3, Math.max(0, Number(s.points?.[1] || 0)));
 
   const activePlayerCard = s.board[0][0]?.occ ? (state.cardsById.get(s.board[0][0].card.cardId) || s.board[0][0].card.card) : null;
   const legalAttacks = new Map(legal.filter((a) => a.kind === 'attack').map((a) => [a.atkIdx, a]));
@@ -1571,30 +1677,36 @@ export function renderPlayArenaSection() {
   else if (s.cur === 1 || s.phase === 'ai_turn') phaseTag = 'AI 回合';
   else phaseTag = '你的回合';
 
-  let promptStripHtml = '';
+  let matOverlayHtml = '';
   if (s.phase === 'need_promote') {
-    promptStripHtml = `
-      <div class="play-prompt-strip is-warn">
-        <strong>戰鬥寶可夢已氣絕 — 請選擇接替寶可夢</strong>
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-warn">
+          <strong>戰鬥寶可夢已氣絕 — 請選擇接替寶可夢</strong>
+        </div>
       </div>
     `;
   } else if (s.phase === 'need_gust_pick') {
-    promptStripHtml = `
-      <div class="play-prompt-strip is-warn">
-        <strong>${esc(s.pendingGust?.cardName || '對手效果')} — 請選擇上場寶可夢</strong>
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-warn">
+          <strong>${esc(s.pendingGust?.cardName || '對手效果')} — 請選擇上場寶可夢</strong>
+        </div>
       </div>
     `;
   } else if (s.phase === 'finished') {
     const winnerText = s.winner === 0 ? '你獲勝了！' : (s.winner === 1 ? 'AI 獲勝' : '雙方平手');
-    promptStripHtml = `
-      <div class="play-prompt-strip ${s.winner === 0 ? 'is-win' : 'is-warn'}">
-        <div>
-          <strong>${winnerText}（${s.points[0]} : ${s.points[1]} · 共 ${s.turn} 回合）</strong>
-        </div>
-        <div class="actions">
-          <button class="btn btn-primary" type="button" data-action="play-rematch">再戰一局</button>
-          <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
-          <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-result" role="dialog" aria-label="${esc(winnerText)}">
+        <div class="play-prompt-strip ptcgp-result-card ${s.winner === 0 ? 'is-win' : 'is-warn'}">
+          <div class="ptcgp-result-head">
+            <strong>${winnerText}（${p0Pts} : ${p1Pts} · 共 ${s.turn} 回合）</strong>
+          </div>
+          <div class="actions">
+            <button class="btn btn-primary" type="button" data-action="play-rematch">再戰一局</button>
+            <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
+            <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
+          </div>
         </div>
       </div>
     `;
@@ -1604,12 +1716,14 @@ export function renderPlayArenaSection() {
           <button class="btn btn-primary" type="button" data-action="play-pick-rare-candy" data-idx="${idx}">${esc(pair.label)}</button>
         `).join('')
       : '';
-    promptStripHtml = `
-      <div class="play-prompt-strip is-pick">
-        <strong>${esc(pending.label || '請於場上選擇目標')}</strong>
-        <div class="actions">
-          ${rareCandyBtns}
-          <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-pick">
+          <strong>${esc(pending.label || '請於場上選擇目標')}</strong>
+          <div class="actions">
+            ${rareCandyBtns}
+            <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
+          </div>
         </div>
       </div>
     `;
@@ -1667,8 +1781,9 @@ export function renderPlayArenaSection() {
       <div
         class="play-hand-card ptcgp-hand-card ${playable ? 'is-playable' : ''}"
         style="--fan-deg:${deg}deg"
+        data-card-id="${esc(hc.cardId)}"
         ${kindAction}
-        ${playable ? `data-drag-kind="hand" data-uid="${esc(hc.uid)}" data-card-id="${esc(hc.cardId)}"` : ''}
+        ${playable ? `data-drag-kind="hand" data-uid="${esc(hc.uid)}"` : ''}
         title="${esc(raw?.name || hc.name || hc.cardId)}"
         aria-label="${esc(raw?.name || hc.name || hc.cardId)}"
         role="button"
@@ -1750,6 +1865,31 @@ export function renderPlayArenaSection() {
     `
     : '';
 
+  const desktopAbilitiesHtml = legalAbilities.map((ab) => {
+    const abTitle = ab.card?.card?.abilities?.[0]?.name || '特性';
+    const pokeName = ab.card?.name || '';
+    const slotTag = ab.boardSlot === 0 ? '戰鬥場' : `備戰 ${ab.boardSlot}`;
+    return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}" title="${esc(slotTag)}">${esc(pokeName)} · ${esc(abTitle)}</button>`;
+  }).join('');
+
+  const desktopCmdsHtml = isPlayerTurn
+    ? `
+      ${uiState.battle.playShowHint && recommended ? `
+        <div class="play-desktop-hint">
+          <span class="play-desktop-hint-label">建議：<b>${esc(recommended.label)}</b></span>
+          <button class="play-action-chip is-hint" type="button" data-action="play-run-recommended">執行建議</button>
+        </div>
+      ` : ''}
+      ${atkButtonsHtml ? `<div class="play-atk-row">${atkButtonsHtml}</div>` : ''}
+      ${desktopAbilitiesHtml ? `<div class="play-desktop-abilities">${desktopAbilitiesHtml}</div>` : ''}
+      ${legalRetreats.length ? `
+        <div class="play-desktop-misc">
+          <button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退（需 ${effRetreatCost(s, 0)} 能）</button>
+        </div>
+      ` : ''}
+    `
+    : `<div class="play-desktop-status">${esc(phaseTag)}</div>`;
+
   const logsSlice = uiState.battle.playShowFullLog ? [...s.logs].reverse() : [...s.logs].slice(-14).reverse();
   const logsHtml = logsSlice.map((entry) => `
     <li class="play-log-item is-${esc(entry.actor === 0 ? 'me' : entry.actor === 1 ? 'ai' : 'sys')}">
@@ -1765,9 +1905,12 @@ export function renderPlayArenaSection() {
 
   return `
     <div class="play-arena ptcgp-stage" id="play-arena-shell">
-      ${promptStripHtml}
-
       <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
+        <aside class="panel play-left-rail">
+          <div class="play-inspector" id="play-inspector-body">${renderPlayInspectorBody()}</div>
+          <div class="play-desktop-cmds">${desktopCmdsHtml}</div>
+        </aside>
+
         <section class="ptcgp-mat play-board" data-drop-zone="field">
           <svg id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam" aria-hidden="true"></svg>
 
@@ -1785,14 +1928,14 @@ export function renderPlayArenaSection() {
             <div class="ptcgp-opp-backs">${aiHandBacksHtml || '<span class="ptcgp-hand-zero" aria-hidden="true"></span>'}</div>
           </div>
 
-          <div class="ptcgp-hud-tab is-ai" aria-label="AI 分數 ${s.points[1]}/3">
-            <div class="ptcgp-prizes is-ai">${prizePips(s.points[1], 'is-ai')}</div>
+          <div class="ptcgp-hud-tab is-ai" aria-label="AI 分數 ${p1Pts}/3">
+            <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
             <strong class="ptcgp-hud-name">${esc(s.aiDeckName || 'AI')}</strong>
           </div>
 
           <!-- 左側翼：AI 棄牌堆（上）與牌庫（下） -->
           <div class="ptcgp-flank-left is-ai">
-            <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="1" title="AI 棄牌區">
+            <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="1" ${aiTopDisc?.cardId ? `data-card-id="${esc(aiTopDisc.cardId)}"` : ''} title="AI 棄牌區">
               ${aiDiscThumb ? renderCardImgTag(aiDiscThumb, 'ptcgp-pile-img', { eager: true }) : '<span class="ptcgp-pile-empty">棄牌</span>'}
               <b>${s.discards[1].length}</b>
             </button>
@@ -1816,7 +1959,7 @@ export function renderPlayArenaSection() {
           <div class="ptcgp-horizon">
             <div class="ptcgp-stadium-left">
               ${s.stadiumName
-                ? `<button class="ptcgp-stadium-card" type="button" data-action="inspect-card" data-id="${esc(s.stadiumCardId || '')}" title="${esc(s.stadiumName)}">
+                ? `<button class="ptcgp-stadium-card" type="button" data-action="inspect-card" data-id="${esc(s.stadiumCardId || '')}" data-card-id="${esc(s.stadiumCardId || '')}" title="${esc(s.stadiumName)}">
                      ${stadiumCard ? renderCardImgTag(stadiumCard, 'ptcgp-stadium-thumb', { eager: true }) : ''}
                      <span>${esc(s.stadiumName)}</span>
                    </button>`
@@ -1854,7 +1997,7 @@ export function renderPlayArenaSection() {
               <span class="ptcgp-cardback is-mini"></span>
               <b>${s.libs[0].length}</b>
             </div>
-            <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="0" title="我方棄牌區">
+            <button class="ptcgp-pile is-discard" type="button" data-action="play-open-discard" data-side="0" ${playerTopDisc?.cardId ? `data-card-id="${esc(playerTopDisc.cardId)}"` : ''} title="我方棄牌區">
               ${playerDiscThumb ? renderCardImgTag(playerDiscThumb, 'ptcgp-pile-img', { eager: true }) : '<span class="ptcgp-pile-empty">棄牌</span>'}
               <b>${s.discards[0].length}</b>
             </button>
@@ -1888,9 +2031,9 @@ export function renderPlayArenaSection() {
                 </div>
               ` : ''}
             </div>
-            <div class="ptcgp-hud-tab is-me" aria-label="我方分數 ${s.points[0]}/3">
+            <div class="ptcgp-hud-tab is-me" aria-label="我方分數 ${p0Pts}/3">
               <strong class="ptcgp-hud-name">${esc(s.playerDeckName || '玩家')}</strong>
-              <div class="ptcgp-prizes is-me">${prizePips(s.points[0], 'is-me')}</div>
+              <div class="ptcgp-prizes is-me">${prizePips(p0Pts, 'is-me')}</div>
             </div>
           </div>
 
@@ -1917,9 +2060,21 @@ export function renderPlayArenaSection() {
           </div>
 
           ${activeSheetHtml}
+          ${matOverlayHtml}
         </section>
 
         <aside class="panel play-log-panel">
+          <div class="play-rail-hud">
+            <div class="play-rail-status">
+              <span class="play-turn-badge ${s.cur === 0 ? 'is-me' : 'is-ai'}">回合 ${s.turn} · ${phaseTag}</span>
+              <span class="play-rail-score">玩家 <b>${p0Pts}/3</b> — AI <b>${p1Pts}/3</b></span>
+            </div>
+            <div class="play-rail-actions">
+              <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
+              <button class="mini-pill" type="button" data-action="play-rematch">重開</button>
+              <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
+            </div>
+          </div>
           <div class="play-log-head">
             <strong>對戰紀錄</strong>
             <div class="actions">

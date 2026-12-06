@@ -1137,7 +1137,10 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
       if (mode === 3) recDmg = amt;
       else if (mode === 4) {
         for (let s = 0; s < 4; s++) {
-          if (board[winner][s].occ && !benchDmgBlocked(board, winner, s, false, stadium, turn)) board[winner][s].hp -= 10;
+          if (board[winner][s].occ && !benchDmgBlocked(board, winner, s, false, stadium, turn)) {
+            board[winner][s].hp -= 10;
+            if (s > 0 && board[winner][s].hp <= 0) handleBenchKo(session, winner, victim, s, false);
+          }
         }
       } else if (mode === 5) {
         const prom = bestBenchPromote(board[victim]);
@@ -1158,7 +1161,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   if (vSlot.energy > 0) energyDiscarded[victim] = 1;
 
   const gained = zeroPts ? 0 : (vCard.prize + extraPt);
-  points[winner] += gained;
+  points[winner] = Math.min(3, points[winner] + gained);
   ptsLastTurn[winner] += gained;
   koCount[victim]++;
   if (byAttack) koLastTurn[victim] = 1;
@@ -1205,7 +1208,7 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
   }
   if (vSlot.energy > 0) energyDiscarded[victim] = 1;
   const gained = zeroPts ? 0 : vCard.prize;
-  points[winner] += gained;
+  points[winner] = Math.min(3, points[winner] + gained);
   ptsLastTurn[winner] += gained;
   koCount[victim]++;
   if (byAttack) koLastTurn[victim] = 1;
@@ -1225,24 +1228,52 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
 function checkGameOutcome(session) {
   if (session.phase === 'finished') return true;
   const { points, board } = session;
-  const p0CanContinue = board[0][0].occ || (session.pendingPromoteSide === 0 && countBench(board[0]) > 0);
-  const p1CanContinue = board[1][0].occ || (session.pendingPromoteSide === 1 && countBench(board[1]) > 0);
-  const p0Won = points[0] >= 3 || !p1CanContinue;
-  const p1Won = points[1] >= 3 || !p0CanContinue;
-  if (p0Won && p1Won) {
-    session.phase = 'finished'; session.winner = 2; session.pendingPromoteSide = null; session.pendingGust = null;
-    pushLog(session, -1, '雙方同時達成勝利條件，本局以平手結束！', 'result');
+  points[0] = Math.min(3, Math.max(0, points[0]));
+  points[1] = Math.min(3, Math.max(0, points[1]));
+  const p0HasPoke = board[0][0].occ || countBench(board[0]) > 0;
+  const p1HasPoke = board[1][0].occ || countBench(board[1]) > 0;
+  const conds0 = (points[0] >= 3 ? 1 : 0) + (!p1HasPoke ? 1 : 0);
+  const conds1 = (points[1] >= 3 ? 1 : 0) + (!p0HasPoke ? 1 : 0);
+  if (conds0 > 0 || conds1 > 0) {
+    session.phase = 'finished';
+    session.pendingPromoteSide = null;
+    session.pendingGust = null;
+    session.pendingNextTurnSide = null;
+    session.pendingEndTurnCheckup = false;
+    if (conds0 > conds1) {
+      session.winner = 0;
+      pushLog(session, 0, `恭喜獲勝！（分數 ${points[0]} : ${points[1]}）`, 'result');
+    } else if (conds1 > conds0) {
+      session.winner = 1;
+      pushLog(session, 1, `AI 獲勝！（分數 ${points[0]} : ${points[1]}）`, 'result');
+    } else {
+      session.winner = 2;
+      pushLog(session, -1, `雙方同時達成勝利條件，本局以平手結束！（分數 ${points[0]} : ${points[1]}）`, 'result');
+    }
     return true;
   }
-  if (p0Won) {
-    session.phase = 'finished'; session.winner = 0; session.pendingPromoteSide = null; session.pendingGust = null;
-    pushLog(session, 0, `恭喜獲勝！（分數 ${points[0]} : ${points[1]}）`, 'result');
-    return true;
+  if (!board[1][0].occ && countBench(board[1]) > 0) {
+    const prom = bestBenchPromote(board[1]);
+    if (prom > 0) {
+      board[1][0] = board[1][prom];
+      board[1][prom] = makeEmptySlot();
+      board[1][0].status &= ~ST_HAS_ATTACKED;
+      pushLog(session, 1, `AI 派出「${board[1][0].card.name}」接替出戰`, 'switch');
+    }
   }
-  if (p1Won) {
-    session.phase = 'finished'; session.winner = 1; session.pendingPromoteSide = null; session.pendingGust = null;
-    pushLog(session, 1, `AI 獲勝！（分數 ${points[0]} : ${points[1]}）`, 'result');
-    return true;
+  if (!board[0][0].occ && countBench(board[0]) > 0) {
+    if (session.autoPromotePlayer) {
+      const prom = bestBenchPromote(board[0]);
+      if (prom > 0) {
+        board[0][0] = board[0][prom];
+        board[0][prom] = makeEmptySlot();
+        board[0][0].status &= ~ST_HAS_ATTACKED;
+        session.pendingPromoteSide = null;
+        pushLog(session, 0, `你派出「${board[0][0].card.name}」接替出戰`, 'switch');
+      }
+    } else {
+      session.pendingPromoteSide = 0;
+    }
   }
   if (session.pendingPromoteSide === 0) {
     session.phase = 'need_promote';
@@ -1396,6 +1427,8 @@ export function createPlaySession({
     winner: null,
     pendingPromoteSide: null,
     pendingGust: null,
+    pendingNextTurnSide: null,
+    pendingEndTurnCheckup: false,
     autoPromotePlayer: false,
     energyAttached: false,
     turnEnergyType: 255,
@@ -2082,6 +2115,7 @@ export function getLegalActions(session, side = session.cur) {
             if (k > 0 && benchDmgBlocked(board, foe, k, true, stadium, turn)) return false;
             return true;
           });
+          if ((b0 === 3 || b0 === 4) && targetSlots.length === 0) continue;
         }
       }
 
@@ -2230,8 +2264,14 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard) {
   sl.card = evoCard;
   sl.maxHp = evoCard.hp + bhp + extraAbHp;
   sl.hp = Math.max(10, sl.maxHp - dmgTaken);
-  sl.status &= ~ST_SPECIAL_MASK;
+  sl.status &= ~(ST_SPECIAL_MASK | ST_CANT_RETREAT | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP | ST_CANT_USE_A1 | ST_CANT_USE_A2 | ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP | ST_NO_ABILITY | ST_NO_ENERGY_ATTACH | ST_ATTACH_SLEEP | ST_RETREAT_TRAP);
+  sl.weaken = 0;
+  sl.costTax = 0;
+  sl.retreatTax = 0;
+  sl.nextAtkMod = 0;
+  sl.stackBoost = 0;
   sl.turnPlaced = session.turn;
+  session.abilityUsedMask &= ~(1 << slotIdx);
   pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${prevName}」進化成「${evoCard.name}」！`, 'evolve');
 
   if (evoCard.abOp === 18 && evoCard.abVal === 20) {
@@ -2474,6 +2514,7 @@ export function applyPlayAction(session, side, action) {
           board[foe][0].tool = 0; board[foe][0].tool2 = 0;
           board[foe][0].toolName1 = ''; board[foe][0].toolName2 = '';
           if (hb > 0) { board[foe][0].maxHp = Math.max(10, board[foe][0].maxHp - hb); board[foe][0].hp = Math.min(board[foe][0].hp, board[foe][0].maxHp); }
+          recordDiscardCard(session, ac, side);
           board[side][action.boardSlot] = makeEmptySlot();
         } else if (val === 20) {
           if (ac.name.includes('變隱龍') && hands[foe].length > 0) {
@@ -2500,7 +2541,8 @@ export function applyPlayAction(session, side, action) {
       if (hi < 0) break;
       const [c] = hands[side].splice(hi, 1);
       if (isSupporter(c)) session.supporterUsed = true;
-      if (!isTool(c) && !isStadium(c)) recordDiscardCard(session, c, side);
+      const deferredDiscard = c.trnKind === 2 && c.trnSub === 8;
+      if (!isTool(c) && !isStadium(c) && !deferredDiscard) recordDiscardCard(session, c, side);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}使用了「${c.name}」`, 'trainer');
 
       let hasGholdengo = false;
@@ -2570,9 +2612,16 @@ export function applyPlayAction(session, side, action) {
           for (let s = 0; s < 4; s++) if (board[side][s].occ && eCnt(board[side][s].ePack, 2) > 0) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 40);
         } else if (sub === 6 && board[side][0].occ) board[side][0].status &= ~ST_SPECIAL_MASK;
         else if (sub === 7 && board[side][0].occ) { if (!healBlocked) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 10); board[side][0].status &= ~ST_SPECIAL_MASK; }
-        else if (sub === 8 && !healBlocked && board[side][0].occ) {
-          board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 20);
-          if (flipTrnCoin() && hands[side].length < 12) hands[side].push(c);
+        else if (sub === 8) {
+          if (!healBlocked && board[side][0].occ) {
+            board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 20);
+          }
+          if (flipTrnCoin() && hands[side].length < 12) {
+            hands[side].push(c);
+            pushLog(session, side, `「${c.name}」擲出正面，放回手牌！`, 'trainer');
+          } else {
+            recordDiscardCard(session, c, side);
+          }
         } else if (sub === 9 && !healBlocked && board[side][0].occ) {
           let h = 0;
           for (let k = 0; k < 6 && session.rng.flipCoin(session); k++) h += 20;
@@ -2880,7 +2929,11 @@ export function applyPlayAction(session, side, action) {
   }
 
   if (checkGameOutcome(session)) return { endedTurn: false };
-  if (session.pendingGust || session.pendingPromoteSide != null) return { endedTurn: false };
+  if (session.pendingGust || session.pendingPromoteSide != null) {
+    if (endTurnNow) session.pendingEndTurnCheckup = true;
+    if (session.pendingGust) session.phase = 'need_gust_pick';
+    return { endedTurn: false };
+  }
   if (endTurnNow) finishTurnCheckup(session);
   return { endedTurn: endTurnNow };
 }
@@ -3169,8 +3222,11 @@ function executeAttackAction(session, cur, foe, action) {
       if (b0 === 1) { totalDmg = board[foe][0].hp; board[foe][0].hp = 0; }
       else if (b0 === 2) {
         const ok = b1 >= 2 ? (session.rng.flipCoin(session) && session.rng.flipCoin(session)) : session.rng.flipCoin(session);
-        if (ok) {
+        if (ok && board[foe][0].occ) {
+          const bounced = board[foe][0].card;
+          if (board[foe][0].energy > 0) session.energyDiscarded[foe] = 1;
           board[foe][0] = makeEmptySlot();
+          if (bounced && session.libs[foe].length < 20) session.libs[foe].unshift(bounced);
           if (countBench(board[foe]) > 0) {
             if (foe === 0 && !session.autoPromotePlayer) session.pendingPromoteSide = 0;
             else { const prom = bestBenchPromote(board[foe]); if (prom > 0) { board[foe][0] = board[foe][prom]; board[foe][prom] = makeEmptySlot(); } }
@@ -3404,7 +3460,7 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p1 === 10) board[foe][0].status |= ST_NO_ENERGY_ATTACH;
       } else if (op === 16) {
         const prom = bestBenchPromote(board[cur]);
-        if (prom > 0) {
+        if (prom > 0 && atkSlot.hp > 0) {
           if (p0 === 1) {
             const shC = atkSlot.card;
             if (atkSlot.energy > 0) session.energyDiscarded[cur] = 1;
@@ -3413,10 +3469,14 @@ function executeAttackAction(session, cur, foe, action) {
           } else swapActiveWithBench(board, cur, prom);
         }
       } else if (op === 17) {
-        if (p0 === 1 && board[foe][0].occ && !hasStatusImmunity(board, foe, 0, stadium, turn)) board[foe][0].status |= ST_CANT_RETREAT;
-        else if ((p0 === 2 || (p0 === 3 && p1 === 1 && session.rng.flipCoin(session))) && countBench(board[foe]) > 0) {
-          const pick = bestBenchPromote(board[foe]);
-          if (pick > 0) swapActiveWithBench(board, foe, pick);
+        if (p0 === 1 && board[foe][0].occ && board[foe][0].hp > 0 && !hasStatusImmunity(board, foe, 0, stadium, turn)) board[foe][0].status |= ST_CANT_RETREAT;
+        else if ((p0 === 2 || (p0 === 3 && p1 === 1 && session.rng.flipCoin(session))) && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
+          if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) > 1) {
+            session.pendingGust = { by: 1, cardName: action.name || atkC.name, options: [1, 2, 3].filter((bs) => board[0][bs].occ) };
+          } else {
+            const pick = bestBenchPromote(board[foe]);
+            if (pick > 0) swapActiveWithBench(board, foe, pick);
+          }
         } else if (p0 === 4) session.itemLock[foe] = 1;
         else if (p0 === 5) session.suppLock[foe] = 1;
         else if (p0 === 6) { session.itemLock[foe] = 1; session.suppLock[foe] = 1; }
@@ -3431,7 +3491,7 @@ function executeAttackAction(session, cur, foe, action) {
             const ri = session.rng.nextU32() % session.hands[foe].length;
             session.libs[foe].unshift(session.hands[foe].splice(ri, 1)[0]);
           }
-        } else if (p0 === 12 && session.rng.flipCoin(session) && countBench(board[foe]) > 0) {
+        } else if (p0 === 12 && session.rng.flipCoin(session) && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
           const bounced = board[foe][0].card;
           board[foe][0] = makeEmptySlot();
           const prom = bestBenchPromote(board[foe]);
@@ -3440,12 +3500,12 @@ function executeAttackAction(session, cur, foe, action) {
         } else if (p0 === 13) {
           const cnt = p1 === 99 ? 1 : p1;
           for (let k = 0; k < cnt && session.libs[foe].length > 0; k++) recordDiscardCard(session, session.libs[foe].pop(), foe);
-        } else if (p0 === 16) session.stadium = 0;
-        else if (p0 === 17 && board[foe][0].occ && board[foe][0].card.stage > 0) {
+        } else if (p0 === 16) { session.stadium = 0; session.stadiumName = ''; session.stadiumCardId = ''; }
+        else if (p0 === 17 && board[foe][0].occ && board[foe][0].hp > 0 && board[foe][0].card.stage > 0) {
           const dmgOn = Math.max(0, board[foe][0].maxHp - board[foe][0].hp);
           board[foe][0].maxHp = Math.max(50, board[foe][0].maxHp - 50);
           board[foe][0].hp = board[foe][0].maxHp - dmgOn;
-          board[foe][0].card.stage -= 1;
+          board[foe][0].card = { ...board[foe][0].card, stage: board[foe][0].card.stage - 1 };
         }
       } else if (op === 18) {
         if (p0 === 1) for (let k = 0; k < Math.max(1, p1); k++) drawOne(session, cur);
@@ -3499,6 +3559,7 @@ function finishTurnCheckup(session) {
       if (dd >= 9000) board[cur][ds].hp = 0; else board[cur][ds].hp -= dd;
       if (ds === 0) handleActiveKo(session, cur, foe, false, 0);
       else handleBenchKo(session, cur, foe, ds, false);
+      if (checkGameOutcome(session)) return;
     }
   }
 
@@ -3512,6 +3573,7 @@ function finishTurnCheckup(session) {
     if (abActive(board, cur, 0, stadium, turn) && board[cur][0].card.abOp === 1) drawOne(session, cur);
     if (hasTool(board[cur][0], 19) && hasType(board[cur][0].card, 6) && board[foe][0].occ) {
       board[foe][0].hp -= 10; handleActiveKo(session, foe, cur, false, 0);
+      if (checkGameOutcome(session)) return;
     }
     if (!healBlocked && hasTool(board[cur][0], 20) && board[cur][0].hp < board[cur][0].maxHp) {
       board[cur][0].hp = Math.min(board[cur][0].maxHp, board[cur][0].hp + 10);
@@ -3642,11 +3704,18 @@ export function resolvePromoteChoice(session, benchSlot) {
   if (session.pendingNextTurnSide != null) {
     const nxt = session.pendingNextTurnSide;
     session.pendingNextTurnSide = null;
+    session.pendingEndTurnCheckup = false;
+    if (session.turn >= 50) {
+      session.phase = 'finished'; session.winner = 2;
+      pushLog(session, -1, '已達最大回合上限（50 回合），本局以平手結束', 'result');
+      return true;
+    }
     beginTurn(session, nxt);
-  } else if (session.cur === 0) {
-    session.phase = 'player_turn';
-  } else {
+  } else if (session.pendingEndTurnCheckup) {
+    session.pendingEndTurnCheckup = false;
     finishTurnCheckup(session);
+  } else {
+    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
   }
   return true;
 }
@@ -3656,7 +3725,12 @@ export function resolveGustChoice(session, benchSlot) {
   swapActiveWithBench(session.board, 0, benchSlot);
   pushLog(session, 0, `你選擇讓「${session.board[0][0].card.name}」換上戰鬥場`, 'switch');
   session.pendingGust = null;
-  session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
+  if (session.pendingEndTurnCheckup) {
+    session.pendingEndTurnCheckup = false;
+    finishTurnCheckup(session);
+  } else {
+    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
+  }
   return true;
 }
 
@@ -3672,7 +3746,13 @@ export function stepAiTurn(session) {
   if (session.pendingGust) {
     session.phase = 'need_gust_pick';
   }
-  const doneTurn = Boolean(res.endedTurn || session.phase === 'finished' || session.phase === 'player_turn' || session.phase === 'need_promote');
+  const doneTurn = Boolean(
+    res.endedTurn
+    || session.phase === 'finished'
+    || session.phase === 'player_turn'
+    || session.phase === 'need_promote'
+    || session.phase === 'need_gust_pick'
+  );
   return { doneTurn, action: best };
 }
 

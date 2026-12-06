@@ -112,6 +112,7 @@ import {
   renderHpFilterTriggerLabel,
   renderMeta,
   renderPlayArenaSection,
+  renderPlayInspectorBody,
   renderPlayTrainProgress,
   renderPokeTagPopoverBody,
   renderPokeTagTriggerLabel,
@@ -548,7 +549,9 @@ function syncPtCgpFullscreenClass() {
   const active = currentRoute() === 'battle'
     && uiState.battle.tab === 'play'
     && Boolean(uiState.battle.playSession);
+  const isMobilePlay = active && (isAndroidOrMobileEnv() || window.innerWidth <= 959);
   document.body.classList.toggle('is-ptcgp-fullscreen', active);
+  document.body.classList.toggle('is-ptcgp-mobile-play', isMobilePlay);
 }
 
 function renderRoute(moveFocus = false) {
@@ -783,6 +786,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playPendingAction = null;
   uiState.battle.playActiveMenu = false;
   uiState.battle.playSelectedSlot = null;
+  uiState.battle.playInspectCardId = null;
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playSession = createPlaySession({
@@ -934,6 +938,7 @@ async function handleAction(el) {
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
+    uiState.battle.playInspectCardId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = '__draft__';
@@ -1454,6 +1459,7 @@ async function handleAction(el) {
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
+    uiState.battle.playInspectCardId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = id;
@@ -2207,6 +2213,7 @@ async function handleAction(el) {
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
+    uiState.battle.playInspectCardId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     syncPtCgpFullscreenClass();
@@ -2664,6 +2671,23 @@ document.addEventListener('pointercancel', (e) => {
 });
 
 window.addEventListener('blur', cancelPlayDrag);
+window.addEventListener('resize', syncPtCgpFullscreenClass);
+
+document.addEventListener('pointerover', (e) => {
+  if (playDrag?.active) return;
+  if (document.body.classList.contains('is-ptcgp-mobile-play')) return;
+  if (!uiState.battle.playSession || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
+  const targetEl = e.target?.closest?.('#play-arena-shell [data-card-id], #play-arena-shell [data-id]');
+  if (!targetEl) return;
+  const cardId = targetEl.dataset.cardId || targetEl.dataset.id || '';
+  if (!cardId || uiState.battle.playInspectCardId === cardId) return;
+  uiState.battle.playInspectCardId = cardId;
+  const inspEl = document.getElementById('play-inspector-body');
+  if (inspEl) {
+    inspEl.innerHTML = renderPlayInspectorBody();
+    bindCardImageFallback(inspEl);
+  }
+});
 
 document.addEventListener('click', (e) => {
   if (performance.now() < suppressPlayClickUntil && (e.target.closest?.('#play-arena-shell') || !e.target.isConnected)) {

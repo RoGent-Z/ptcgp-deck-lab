@@ -391,6 +391,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     renderHome,
     renderHpFilterTriggerLabel,
     renderMeta,
+    renderPlayInspectorBody,
     renderRetreatFilterTriggerLabel,
     renderSources,
     uiState
@@ -423,6 +424,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlaySession = uiState.battle.playSession;
   const prevPlayActiveMenu = uiState.battle.playActiveMenu;
   const prevPlaySelectedSlot = uiState.battle.playSelectedSlot;
+  const prevPlayInspectCardId = uiState.battle.playInspectCardId;
   const prevPlayMenuOpen = uiState.battle.playMenuOpen;
   const prevPlayShowDrawer = uiState.battle.playShowDrawer;
   const prevPlayShowHint = uiState.battle.playShowHint;
@@ -657,6 +659,11 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     autoSetupPlayer(liveSession);
     confirmPlayerSetup(liveSession);
     const playArenaTurnHtml = renderBattle();
+    assert.match(playArenaTurnHtml, /class="panel play-left-rail"/);
+    assert.match(playArenaTurnHtml, /id="play-inspector-body"/);
+    assert.match(playArenaTurnHtml, /class="play-desktop-cmds"/);
+    assert.match(playArenaTurnHtml, /class="play-rail-hud"/);
+    assert.match(playArenaTurnHtml, /data-card-id="/);
     assert.match(playArenaTurnHtml, /play-energy-zone/);
     assert.match(playArenaTurnHtml, /首回合先攻不可附能/);
     assert.match(playArenaTurnHtml, /結束回合/);
@@ -667,6 +674,13 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.doesNotMatch(playArenaTurnHtml, /play-mini-info/);
     assert.doesNotMatch(playArenaTurnHtml, /\[object Object\]/);
     assert.doesNotMatch(playArenaTurnHtml, /<select\b/);
+
+    uiState.battle.playInspectCardId = 'A1-185';
+    const inspectorHtml = renderPlayInspectorBody();
+    assert.match(inspectorHtml, /class="play-insp-img"/);
+    assert.match(inspectorHtml, /快龍/);
+    assert.doesNotMatch(inspectorHtml, /<p\b/);
+    uiState.battle.playInspectCardId = null;
 
     uiState.battle.playActiveMenu = true;
     const playArenaActiveMenuHtml = renderBattle();
@@ -725,17 +739,40 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
 
     uiState.battle.playSelectedSlot = 1;
     const benchSheetHtml = renderBattle();
-    assert.match(benchSheetHtml, /ptcgp-active-sheet/);
-    assert.match(benchSheetHtml, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:1"[^>]*>特性：破空吶喊/);
-    assert.match(benchSheetHtml, /撤退上場/);
-    assert.match(benchSheetHtml, /查看詳情/);
-    assert.doesNotMatch(benchSheetHtml, /play-atk-btn/);
+    const benchSheetSlice = benchSheetHtml.match(/<div class="ptcgp-active-sheet"[\s\S]*?<\/section>/)?.[0] || '';
+    assert.match(benchSheetSlice, /ptcgp-active-sheet/);
+    assert.match(benchSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:1"[^>]*>特性：破空吶喊/);
+    assert.match(benchSheetSlice, /撤退上場/);
+    assert.match(benchSheetSlice, /查看詳情/);
+    assert.doesNotMatch(benchSheetSlice, /play-atk-btn/);
 
     uiState.battle.playSelectedSlot = 0;
     const activeAbilitySheetHtml = renderBattle();
-    assert.match(activeAbilitySheetHtml, /ptcgp-active-sheet/);
-    assert.match(activeAbilitySheetHtml, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:0"[^>]*>特性：破空吶喊/);
-    assert.match(activeAbilitySheetHtml, /play-atk-btn/);
+    const activeSheetSlice = activeAbilitySheetHtml.match(/<div class="ptcgp-active-sheet"[\s\S]*?<\/section>/)?.[0] || '';
+    assert.match(activeSheetSlice, /ptcgp-active-sheet/);
+    assert.match(activeSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:0"[^>]*>特性：破空吶喊/);
+    assert.match(activeSheetSlice, /play-atk-btn/);
+
+    // Finished result overlay & target banner must render INSIDE .ptcgp-mat and clamp points <= 3
+    uiState.battle.playSelectedSlot = null;
+    const prevPhase = abilitySession.phase;
+    const prevWinner = abilitySession.winner;
+    const prevPts = [...abilitySession.points];
+    abilitySession.phase = 'finished';
+    abilitySession.winner = 0;
+    abilitySession.points = [5, 4];
+    const finishedHtml = renderBattle();
+    const matOpenIdx = finishedHtml.indexOf('<section class="ptcgp-mat play-board"');
+    const overlayIdx = finishedHtml.indexOf('ptcgp-mat-overlay is-result');
+    assert.ok(matOpenIdx > 0 && overlayIdx > matOpenIdx, '.ptcgp-mat-overlay.is-result must render inside .ptcgp-mat');
+    assert.match(finishedHtml, /你獲勝了！（3 : 3/);
+    assert.doesNotMatch(finishedHtml, /5 : 4/);
+    abilitySession.phase = 'need_promote';
+    const promoteHtml = renderBattle();
+    assert.ok(promoteHtml.indexOf('ptcgp-mat-overlay is-banner') > promoteHtml.indexOf('<section class="ptcgp-mat play-board"'));
+    abilitySession.phase = prevPhase;
+    abilitySession.winner = prevWinner;
+    abilitySession.points = prevPts;
 
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playSession = liveSession;
@@ -759,6 +796,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(play-ability-turn)', abilityTurnHtml],
       ['#battle(play-bench-sheet)', benchSheetHtml],
       ['#battle(play-active-ability-sheet)', activeAbilitySheetHtml],
+      ['#battle(play-inspector)', inspectorHtml],
+      ['#battle(play-finished)', finishedHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
@@ -816,6 +855,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSession = prevPlaySession;
     uiState.battle.playActiveMenu = prevPlayActiveMenu;
     uiState.battle.playSelectedSlot = prevPlaySelectedSlot;
+    uiState.battle.playInspectCardId = prevPlayInspectCardId;
     uiState.battle.playMenuOpen = prevPlayMenuOpen;
     uiState.battle.playShowDrawer = prevPlayShowDrawer;
     uiState.battle.playShowHint = prevPlayShowHint;

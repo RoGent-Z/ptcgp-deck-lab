@@ -1265,3 +1265,242 @@ test("human playability parity: uid>=1 for deck slot 0, Gyarados/Milotic/Tools/t
   assert.match(mainSrc, /action === 'play-open-slot-menu'/, "main.mjs must handle play-open-slot-menu");
   assert.match(mainSrc, /\.ptcgp-ability-pill/, "main.mjs pointerdown must exclude .ptcgp-ability-pill");
 });
+
+test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote/gust recovery, popsicle non-duplication, and 10-seed Top-10 fuzz", async () => {
+  const {
+    applyPlayAction,
+    autoSetupPlayer,
+    confirmPlayerSetup,
+    createPlaySession,
+    getLegalActions,
+    getRecommendedAction,
+    resolveGustChoice,
+    resolvePromoteChoice,
+    stepAiTurn
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const metaTop = JSON.parse(await readFile(new URL("../public/data/meta.top.json", import.meta.url), "utf8"));
+
+  const mkDeck = (ids, energy = ["Fire", "Water"]) => ({
+    cards: ids.map((id) => ({ id, count: 1 })),
+    energy
+  });
+
+  const allCardsOf = (sess, side) => [
+    ...sess.hands[side],
+    ...sess.libs[side],
+    ...sess.board[side].filter((x) => x.occ).map((x) => x.card)
+  ];
+
+  // 1. Score cap <= 3: Mega Charizard Y ex (prize 3, 50 recoil) KOs Player ex (prize 2) & self-KOs when both at 2 points -> 3:3 Draw (NEVER 5:4!)
+  const charDeckIds = ["B1a-014", "A1-004", "B2-145", "P-A-007", "P-A-007", ...Array(15).fill("A1-001")];
+  const waterDeckIds = ["B2a-127", "B3b-015", "B2-145", "P-A-007", "P-A-007", ...Array(15).fill("A1-077")];
+  const sCap = createPlaySession({
+    playerDeck: mkDeck(waterDeckIds, ["Water"]),
+    aiDeck: mkDeck(charDeckIds, ["Fire"]),
+    firstPlayer: 1,
+    cardById,
+    seed: 101
+  });
+  autoSetupPlayer(sCap);
+  const pPool = allCardsOf(sCap, 0);
+  const aPool = allCardsOf(sCap, 1);
+  const megaZard = aPool.find((c) => c.cardId === "B1a-014");
+  const aiBench = aPool.find((c) => c.cardId === "A1-004");
+  const suicune = pPool.find((c) => c.cardId === "B2a-127");
+  const milotic = pPool.find((c) => c.cardId === "B3b-015");
+  sCap.phase = "ai_turn";
+  sCap.cur = 1;
+  sCap.turn = 12;
+  sCap.sideTurns = [6, 6];
+  sCap.points = [2, 2];
+  sCap.board[0][0] = { occ: true, card: suicune, hp: 50, maxHp: suicune.hp, energy: 2, ePack: 2 << (2 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sCap.board[0][1] = { occ: true, card: milotic, hp: milotic.hp, maxHp: milotic.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sCap.board[1][0] = { occ: true, card: megaZard, hp: 50, maxHp: megaZard.hp, energy: 4, ePack: 4 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sCap.board[1][1] = { occ: true, card: aiBench, hp: aiBench.hp, maxHp: aiBench.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sCap.board[1][2] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  sCap.board[1][3] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  const zardAtk = getLegalActions(sCap, 1).find((a) => a.kind === "attack");
+  assert.ok(zardAtk, "Mega Charizard Y ex must have its Crimson Dive attack ready");
+  applyPlayAction(sCap, 1, zardAtk);
+  assert.equal(sCap.phase, "finished");
+  assert.equal(sCap.points[0], 3, "player score must clamp strictly to 3 (never 5)");
+  assert.equal(sCap.points[1], 3, "AI score must clamp strictly to 3 (never 4)");
+  assert.equal(sCap.winner, 2, "1-vs-1 win conditions (both 3 pts + both have bench) must be a Draw");
+
+  // 2. PTCGP 2-vs-1 Win-Condition Tie-Break: Player hits 3 pts AND wipes AI's last Pokemon (2 conds), while AI hits 3 pts via recoil (1 cond, Player has Bench) -> Player WINS!
+  const sTie = createPlaySession({
+    playerDeck: mkDeck(charDeckIds, ["Fire"]),
+    aiDeck: mkDeck(waterDeckIds, ["Water"]),
+    firstPlayer: 0,
+    cardById,
+    seed: 102
+  });
+  autoSetupPlayer(sTie);
+  const tpPool = allCardsOf(sTie, 0);
+  const taPool = allCardsOf(sTie, 1);
+  const pZard = tpPool.find((c) => c.cardId === "B1a-014");
+  const pBench = tpPool.find((c) => c.cardId === "A1-004");
+  const aSuicune = taPool.find((c) => c.cardId === "B2a-127");
+  sTie.phase = "player_turn";
+  sTie.cur = 0;
+  sTie.turn = 6;
+  sTie.sideTurns = [3, 3];
+  sTie.points = [1, 2];
+  sTie.board[0][0] = { occ: true, card: pZard, hp: 50, maxHp: pZard.hp, energy: 4, ePack: 4 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sTie.board[0][1] = { occ: true, card: pBench, hp: pBench.hp, maxHp: pBench.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sTie.board[1][0] = { occ: true, card: aSuicune, hp: 50, maxHp: aSuicune.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  for (let b = 1; b < 4; b++) sTie.board[1][b] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  applyPlayAction(sTie, 0, getLegalActions(sTie, 0).find((a) => a.kind === "attack"));
+  assert.equal(sTie.phase, "finished");
+  assert.equal(sTie.points[0], 3);
+  assert.equal(sTie.points[1], 3);
+  assert.equal(sTie.winner, 0, "2 win conditions (3 pts + opponent empty board) MUST beat 1 win condition (3 pts)");
+
+  // 3. No Post-Win Poison Checkup Robbing Victory: Poisoned Player at 10 HP KOs AI Active to reach 3 points -> Player WINS cleanly!
+  const sNoCheckup = createPlaySession({
+    playerDeck: mkDeck(waterDeckIds, ["Water"]),
+    aiDeck: mkDeck(charDeckIds, ["Fire"]),
+    firstPlayer: 0,
+    cardById,
+    seed: 103
+  });
+  autoSetupPlayer(sNoCheckup);
+  const npPool = allCardsOf(sNoCheckup, 0);
+  const naPool = allCardsOf(sNoCheckup, 1);
+  const npSuicune = npPool.find((c) => c.cardId === "B2a-127");
+  const naBench = naPool.find((c) => c.cardId === "A1-004");
+  sNoCheckup.phase = "player_turn";
+  sNoCheckup.cur = 0;
+  sNoCheckup.turn = 4;
+  sNoCheckup.sideTurns = [2, 2];
+  sNoCheckup.points = [2, 2];
+  sNoCheckup.board[0][0] = { occ: true, card: npSuicune, hp: 10, maxHp: npSuicune.hp, energy: 2, ePack: 2 << (2 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 1, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sNoCheckup.board[0][1] = { occ: true, card: npPool.find((c) => c.cardId === "B3b-015"), hp: 140, maxHp: 140, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sNoCheckup.board[1][0] = { occ: true, card: naBench, hp: 10, maxHp: naBench.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sNoCheckup.board[1][1] = { occ: true, card: naPool.find((c) => c.cardId === "A1-001"), hp: 70, maxHp: 70, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  applyPlayAction(sNoCheckup, 0, getLegalActions(sNoCheckup, 0).find((a) => a.kind === "attack"));
+  assert.equal(sNoCheckup.phase, "finished");
+  assert.equal(sNoCheckup.winner, 0, "Poison checkup MUST NOT run after attack already achieved victory");
+  assert.equal(sNoCheckup.points[1], 2, "AI must NOT receive post-win poison KO points");
+
+  // 4. Self-KO Promote Recovery (pendingEndTurnCheckup): Player attacks & self-KOs via recoil -> promote MUST hand turn to AI (no free 2nd turn!)
+  const sSelfKo = createPlaySession({
+    playerDeck: mkDeck(charDeckIds, ["Fire"]),
+    aiDeck: mkDeck(waterDeckIds, ["Water"]),
+    firstPlayer: 0,
+    cardById,
+    seed: 104
+  });
+  autoSetupPlayer(sSelfKo);
+  const skp = allCardsOf(sSelfKo, 0);
+  const ska = allCardsOf(sSelfKo, 1);
+  sSelfKo.phase = "player_turn";
+  sSelfKo.cur = 0;
+  sSelfKo.turn = 4;
+  sSelfKo.sideTurns = [2, 2];
+  sSelfKo.points = [0, 0];
+  sSelfKo.board[0][0] = { occ: true, card: skp.find((c) => c.cardId === "B1a-014"), hp: 50, maxHp: 250, energy: 4, ePack: 4 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sSelfKo.board[0][1] = { occ: true, card: skp.find((c) => c.cardId === "A1-004"), hp: 60, maxHp: 60, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sSelfKo.board[1][0] = { occ: true, card: ska.find((c) => c.cardId === "B2a-127"), hp: 200, maxHp: 200, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sSelfKo.board[1][1] = { occ: true, card: ska.find((c) => c.cardId === "B3b-015"), hp: 140, maxHp: 140, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  // Give player card prize 1 so AI doesn't hit 3 pts on recoil self-KO
+  sSelfKo.board[0][0].card = { ...sSelfKo.board[0][0].card, prize: 1 };
+  applyPlayAction(sSelfKo, 0, getLegalActions(sSelfKo, 0).find((a) => a.kind === "attack"));
+  assert.equal(sSelfKo.phase, "need_promote", "Player self-KO with Bench must pause for manual promote");
+  assert.equal(resolvePromoteChoice(sSelfKo, 1), true);
+  assert.equal(sSelfKo.phase, "ai_turn", "Promoting after self-KO attack MUST transition to AI turn (never a free 2nd Player turn)");
+  assert.equal(sSelfKo.cur, 1);
+
+  // 5. Popsicle (B2-145) never duplicates into both discard and hand + Turn 1 Supporter works (1/turn)
+  for (let seed = 1; seed <= 8; seed++) {
+    const sPop = createPlaySession({
+      playerDeck: mkDeck(waterDeckIds, ["Water"]),
+      aiDeck: mkDeck(charDeckIds, ["Fire"]),
+      firstPlayer: 0,
+      cardById,
+      seed
+    });
+    autoSetupPlayer(sPop);
+    confirmPlayerSetup(sPop);
+    // Turn 1 first player: Supporter allowed, Energy & Attack blocked
+    const spAll = allCardsOf(sPop, 0);
+    const prof = spAll.find((c) => c.cardId === "P-A-007");
+    const pop = spAll.find((c) => c.cardId === "B2-145");
+    sPop.hands[0] = [prof, { ...prof, uid: 99 }, pop];
+    sPop.board[0][0].hp = Math.max(10, sPop.board[0][0].maxHp - 30);
+    const t1Acts = getLegalActions(sPop, 0);
+    assert.equal(t1Acts.some((a) => a.kind === "attach_energy"), false, "Turn 1 must block Energy Zone attach");
+    assert.equal(t1Acts.some((a) => a.kind === "attack"), false, "Turn 1 must block Attack");
+    const profAct = t1Acts.find((a) => a.kind === "trainer" && a.uid === prof.uid);
+    assert.ok(profAct, "Turn 1 first-player Supporter MUST be playable");
+    applyPlayAction(sPop, 0, profAct);
+    assert.equal(getLegalActions(sPop, 0).some((a) => a.kind === "trainer" && a.uid === 99), false, "2nd Supporter on same turn MUST be blocked");
+
+    const popAct = getLegalActions(sPop, 0).find((a) => a.kind === "trainer" && a.uid === pop.uid);
+    assert.ok(popAct, "Popsicle must be playable when Active is damaged");
+    const discBefore = sPop.discards[0].length;
+    applyPlayAction(sPop, 0, popAct);
+    const inHand = sPop.hands[0].some((c) => c.uid === pop.uid);
+    const inDiscard = sPop.discards[0].slice(discBefore).some((c) => c.uid === pop.uid);
+    assert.notEqual(inHand, inDiscard, "Popsicle MUST be in hand XOR discard (never duplicated into both!)");
+  }
+
+  // 6. 10-seed full Player-vs-AI fuzz across diverse Top-10 decks (0 empty-Active stalls, 0 points > 3, 0 zombie 0-HP Pokemon, 0 crashes)
+  for (let i = 0; i < 10; i++) {
+    const deckA = metaTop.entries[i % metaTop.entries.length];
+    const deckB = metaTop.entries[(i + 3) % metaTop.entries.length];
+    const fs = createPlaySession({
+      playerDeck: { id: deckA.id, name: deckA.name, ...deckA.representative },
+      aiDeck: { id: deckB.id, name: deckB.name, ...deckB.representative },
+      firstPlayer: i % 2,
+      cardById,
+      seed: 700 + i * 17
+    });
+    autoSetupPlayer(fs);
+    confirmPlayerSetup(fs);
+    let guard = 0;
+    while (fs.phase !== "finished" && guard < 1500) {
+      guard++;
+      assert.ok(fs.points[0] <= 3 && fs.points[1] <= 3, `seed ${i}: points exceeded 3 (${fs.points[0]}:${fs.points[1]})`);
+      if (fs.phase === "player_turn") {
+        assert.ok(fs.board[0][0].occ && fs.board[0][0].hp > 0, `seed ${i}: Player Active empty or 0 HP during player_turn`);
+        assert.ok(fs.board[1][0].occ && fs.board[1][0].hp > 0, `seed ${i}: AI Active empty or 0 HP during player_turn`);
+        for (let p = 0; p < 2; p++) for (let b = 1; b < 4; b++) {
+          if (fs.board[p][b].occ) assert.ok(fs.board[p][b].hp > 0, `seed ${i}: zombie 0-HP Pokemon on bench`);
+        }
+        const rec = getRecommendedAction(fs, 0, fs.playerWeights) || { kind: "end_turn" };
+        const act = rec.targetType === "rare_candy"
+          ? { ...rec, rareCandyPair: rec.targets?.[0] }
+          : (rec.targets?.length ? { ...rec, targetSlot: rec.targets[0] } : rec);
+        applyPlayAction(fs, 0, act);
+      } else if (fs.phase === "ai_turn") {
+        assert.ok(fs.board[1][0].occ && fs.board[1][0].hp > 0, `seed ${i}: AI Active empty or 0 HP during ai_turn`);
+        stepAiTurn(fs);
+      } else if (fs.phase === "need_promote") {
+        const slot = [1, 2, 3].find((b) => fs.board[0][b].occ);
+        assert.ok(slot, `seed ${i}: need_promote with no bench Pokemon`);
+        assert.equal(resolvePromoteChoice(fs, slot), true);
+      } else if (fs.phase === "need_gust_pick") {
+        const slot = [1, 2, 3].find((b) => fs.board[0][b].occ);
+        assert.ok(slot, `seed ${i}: need_gust_pick with no bench Pokemon`);
+        assert.equal(resolveGustChoice(fs, slot), true);
+      } else {
+        assert.fail(`seed ${i}: unexpected phase ${fs.phase}`);
+      }
+    }
+    assert.equal(fs.phase, "finished", `seed ${i}: match did not finish within 1500 steps (phase=${fs.phase}, turn=${fs.turn})`);
+    assert.ok(fs.points[0] <= 3 && fs.points[1] <= 3, `seed ${i}: final score must stay <= 3`);
+    assert.ok([0, 1, 2].includes(fs.winner), `seed ${i}: valid winner must be recorded`);
+  }
+
+  // 7. Verify main.mjs Desktop/Mobile split & Live Card Inspector hooks
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  assert.match(mainSrc, /is-ptcgp-mobile-play/, "main.mjs must toggle is-ptcgp-mobile-play");
+  assert.match(mainSrc, /renderPlayInspectorBody/, "main.mjs must import & use renderPlayInspectorBody");
+  assert.match(mainSrc, /play-inspector-body/, "main.mjs must live-update #play-inspector-body on desktop hover");
+  assert.match(mainSrc, /addEventListener\('pointerover'/, "main.mjs must bind pointerover for 0-flicker desktop card inspection");
+});
