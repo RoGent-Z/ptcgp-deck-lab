@@ -782,6 +782,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   }
   uiState.battle.playPendingAction = null;
   uiState.battle.playActiveMenu = false;
+  uiState.battle.playSelectedSlot = null;
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playSession = createPlaySession({
@@ -813,6 +814,8 @@ function dispatchPlayerAction(action) {
         action = { ...action, rareCandyPair: action.targets[0] };
       } else if (action.targets?.length > 1) {
         uiState.battle.playPendingAction = action;
+        uiState.battle.playActiveMenu = false;
+        uiState.battle.playSelectedSlot = null;
         uiState.battle.playMenuOpen = false;
         refreshPlayView();
         return;
@@ -823,6 +826,8 @@ function dispatchPlayerAction(action) {
       action = { ...action, targetSlot: action.targets[0] };
     } else if (action.targets.length > 1) {
       uiState.battle.playPendingAction = action;
+      uiState.battle.playActiveMenu = false;
+      uiState.battle.playSelectedSlot = null;
       uiState.battle.playMenuOpen = false;
       refreshPlayView();
       return;
@@ -830,6 +835,7 @@ function dispatchPlayerAction(action) {
   }
   uiState.battle.playPendingAction = null;
   uiState.battle.playActiveMenu = false;
+  uiState.battle.playSelectedSlot = null;
   uiState.battle.playMenuOpen = false;
   applyPlayAction(s, 0, action);
   refreshPlayView();
@@ -927,6 +933,7 @@ async function handleAction(el) {
     stopPlayAiLoop();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = '__draft__';
@@ -1446,6 +1453,7 @@ async function handleAction(el) {
     stopPlayAiLoop();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = id;
@@ -1709,6 +1717,7 @@ async function handleAction(el) {
       stopPlayAiLoop();
       uiState.battle.playMenuOpen = false;
       uiState.battle.playActiveMenu = false;
+      uiState.battle.playSelectedSlot = null;
     }
     uiState.battle.tab = nextTab;
     syncPtCgpFullscreenClass();
@@ -1978,6 +1987,8 @@ async function handleAction(el) {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
     uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     const uid = Number(el.dataset.uid);
     const acts = getLegalActions(s, 0).filter((a) => a.uid === uid);
     if (!acts.length) return;
@@ -2000,6 +2011,8 @@ async function handleAction(el) {
     const s = uiState.battle.playSession;
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
     uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     const acts = getLegalActions(s, 0).filter((a) => a.kind === 'attach_energy');
     if (!acts.length) return;
     if (acts.length === 1) {
@@ -2117,14 +2130,37 @@ async function handleAction(el) {
 
   if (action === 'play-toggle-active-menu') {
     uiState.battle.playMenuOpen = false;
-    uiState.battle.playActiveMenu = !uiState.battle.playActiveMenu;
+    const open = !(uiState.battle.playActiveMenu || uiState.battle.playSelectedSlot === 0);
+    uiState.battle.playActiveMenu = open;
+    uiState.battle.playSelectedSlot = open ? 0 : null;
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-open-slot-menu') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
+    const slotIdx = Number(el.dataset.slot);
+    if (!Number.isInteger(slotIdx) || slotIdx < 0 || slotIdx > 3 || !s.board[0][slotIdx]?.occ) return;
+    uiState.battle.playMenuOpen = false;
+    const curSelected = uiState.battle.playSelectedSlot != null
+      ? Number(uiState.battle.playSelectedSlot)
+      : (uiState.battle.playActiveMenu ? 0 : null);
+    if (curSelected === slotIdx) {
+      uiState.battle.playSelectedSlot = null;
+      uiState.battle.playActiveMenu = false;
+    } else {
+      uiState.battle.playSelectedSlot = slotIdx;
+      uiState.battle.playActiveMenu = slotIdx === 0;
+    }
     refreshPlayView();
     return;
   }
 
   if (action === 'play-close-active-menu') {
-    if (uiState.battle.playActiveMenu) {
+    if (uiState.battle.playActiveMenu || uiState.battle.playSelectedSlot != null) {
       uiState.battle.playActiveMenu = false;
+      uiState.battle.playSelectedSlot = null;
       refreshPlayView();
     }
     return;
@@ -2135,6 +2171,7 @@ async function handleAction(el) {
     if (!s || s.phase !== 'player_turn' || s.cur !== 0 || uiState.battle.playAiBusy) return;
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     const retreats = getLegalActions(s, 0).filter((a) => a.kind === 'retreat');
     if (!retreats.length) return;
     if (retreats.length === 1) {
@@ -2169,6 +2206,7 @@ async function handleAction(el) {
     stopPlayAiLoop();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     syncPtCgpFullscreenClass();
@@ -2487,7 +2525,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"]')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;
@@ -2607,6 +2645,7 @@ document.addEventListener('pointerup', (e) => {
     if (playerSetupReturnToHand(s, drop.srcSlot)) refreshPlayView();
   } else if (drop.openActiveMenu) {
     uiState.battle.playActiveMenu = true;
+    uiState.battle.playSelectedSlot = 0;
     refreshPlayView();
   } else if (drop.rareCandyPairs) {
     if (drop.rareCandyPairs.length === 1) {
@@ -2654,9 +2693,10 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (uiState.battle.playMenuOpen || uiState.battle.playActiveMenu)) {
+  if (e.key === 'Escape' && (uiState.battle.playMenuOpen || uiState.battle.playActiveMenu || uiState.battle.playSelectedSlot != null)) {
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
     refreshPlayView();
     return;
   }
@@ -2982,6 +3022,7 @@ window.addEventListener('hashchange', () => {
     stopPlayAiLoop();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
   }
   syncPtCgpFullscreenClass();
   renderRoute(true);

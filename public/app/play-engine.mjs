@@ -276,6 +276,28 @@ function matchesTrnHashes(c, h1, h2) {
   return (a !== 0 && nh === a) || (b !== 0 && nh === b) || (cc !== 0 && nh === cc) || (d !== 0 && nh === d);
 }
 
+function normEvoKey(s) {
+  return String(s || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]/g, '');
+}
+
+const MISSING_PRE_EVO = {
+  鱗甲龍: ['心鱗寶'],
+  hakamoo: ['jangmoo'],
+  杖尾鱗甲龍: ['鱗甲龍', '心鱗寶'],
+  kommoo: ['hakamoo', 'jangmoo']
+};
+
+function evoGroupMatches(evc, bc) {
+  if (!evc || !bc) return false;
+  if (evc.evoGroup === 0 || bc.evoGroup === 0 || bc.evoGroup === evc.evoGroup) return true;
+  const pre = normEvoKey(evc.card?.evolvesFrom);
+  const bcEn = normEvoKey(bc.card?.nameEn);
+  const bcZh = normEvoKey(bc.card?.name);
+  if (pre) return pre === bcEn || pre === bcZh;
+  const fallbacks = MISSING_PRE_EVO[normEvoKey(evc.card?.name)] || MISSING_PRE_EVO[normEvoKey(evc.card?.nameEn)];
+  return Boolean(fallbacks && (fallbacks.includes(bcZh) || fallbacks.includes(bcEn)));
+}
+
 function makeEmptySlot() {
   return {
     occ: false, card: null, hp: 0, maxHp: 0,
@@ -1283,8 +1305,8 @@ export function createPlaySession({
   autoSetup = false
 } = {}) {
   const rng = new Rng32(seed);
-  const pDeck = buildDeckPool(playerDeck, cardById, playerBonuses, 0);
-  const aDeck = buildDeckPool(aiDeck, cardById, aiBonuses, 20);
+  const pDeck = buildDeckPool(playerDeck, cardById, playerBonuses, 1);
+  const aDeck = buildDeckPool(aiDeck, cardById, aiBonuses, 21);
   const libs = [[...pDeck.cards], [...aDeck.cards]];
 
   // Shuffle & guarantee >=1 non-fossil Basic in opening 5 (at end of libs stack)
@@ -1635,7 +1657,7 @@ export function getLegalActions(session, side = session.cur) {
         const canT1 = s === 0 && abActive(board, side, 0, stadium, turn) && bc.abOp === 15 && bc.abVal === 1;
         if (!canT1 && (session.sideTurns[side] < 2 || board[side][s].turnPlaced >= turn)) continue;
         if (side === 1 && abActive(board, side, s, stadium, turn) && bc.abOp === 3 && bc.abVal === 1 && !(session.abilityUsedMask & (1 << s))) continue;
-        const evoOk = c.evoGroup === 0 || bc.evoGroup === 0 || bc.evoGroup === c.evoGroup;
+        const evoOk = evoGroupMatches(c, bc);
         if (bc.stage + 1 === c.stage && evoOk) {
           actions.push({
             kind: 'evolve',
@@ -1652,8 +1674,22 @@ export function getLegalActions(session, side = session.cur) {
     }
   }
 
-  // 3. Once-per-turn Active/Bench Abilities
+  // 3. Once-per-turn Active/Bench Abilities & Fossil Discard
   for (let s = 0; s < 4; s++) {
+    if (side === 0 && board[side][s].occ && isFossil(board[side][s].card) && (s > 0 || countBench(board[side]) > 0)) {
+      const fc = board[side][s].card;
+      const promTargets = s === 0 ? [1, 2, 3].filter((bs) => board[side][bs].occ) : null;
+      actions.push({
+        kind: 'ability',
+        key: `ab:fossil:${s}`,
+        boardSlot: s,
+        abOp: 99,
+        abVal: 0,
+        card: fc,
+        targets: promTargets && promTargets.length > 1 ? promTargets : null,
+        label: `捨棄化石（${fc.name}）`
+      });
+    }
     if (!abActive(board, side, s, stadium, turn) || (session.abilityUsedMask & (1 << s))) continue;
     const ac = board[side][s].card;
     const op = ac.abOp, val = ac.abVal;
@@ -1686,17 +1722,40 @@ export function getLegalActions(session, side = session.cur) {
       const mode = (val >>> 8) & 0xff;
       if (mode === 6) valid = board[side][0].occ && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
       else if (!healBlocked) {
-        if (mode <= 2) valid = board[side][0].occ && board[side][0].hp < board[side][0].maxHp;
-        else if (mode === 3) valid = board[side][0].occ && isEx(board[side][0].card) && board[side][0].energy > 0 && board[side][0].hp < board[side][0].maxHp;
-        else if (mode === 4 || mode === 5) valid = s > 0 && board[side][0].occ && board[side][0].hp < board[side][0].maxHp && board[side][s].hp > 10;
+        if (mode === 0) valid = board[side][0].occ && board[side][0].hp < board[side][0].maxHp;
+        else if (mode === 1) {
+          targets = [0, 1, 2, 3].filter((k) => board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
+          valid = targets.length > 0;
+        } else if (mode === 2) {
+          const tf = (val >>> 16) & 0xff;
+          valid = board[side].some((x) => x.occ && (tf === 255 || hasType(x.card, tf)) && x.hp < x.maxHp);
+        } else if (mode === 3) {
+          targets = [0, 1, 2, 3].filter((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
+          valid = targets.length > 0;
+        } else if (mode === 4) valid = s > 0 && board[side][0].occ && board[side][0].hp < board[side][0].maxHp && board[side][s].hp > 10;
+        else if (mode === 5) {
+          targets = [0, 1, 2, 3].filter((k) => k !== s && board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
+          valid = board[side][s].hp > 10 && targets.length > 0;
+        }
       }
     } else if (op === 16) {
-      if ([1, 5, 6, 7].includes(val)) {
+      if (val === 1) {
+        valid = s > 0 && board[side][0].occ;
+      } else if (val === 5) {
+        targets = [1, 2, 3].filter((bs) => board[side][bs].occ && isUb(board[side][bs].card));
+        valid = board[side][0].occ && isUb(board[side][0].card) && targets.length > 0;
+      } else if (val === 6) {
         targets = [1, 2, 3].filter((bs) => board[side][bs].occ);
-        valid = targets.length > 0;
+        valid = board[side][0].occ && hasType(board[side][0].card, 2) && targets.length > 0;
+      } else if (val === 7) {
+        targets = [1, 2, 3].filter((bs) => board[side][bs].occ);
+        valid = board[side][0].occ && hasType(board[side][0].card, 6) && targets.length > 0;
       } else if (val === 2) valid = board[side][0].occ && board[side].some((x, bs) => bs > 0 && x.occ && hasType(x.card, 4) && eCnt(x.ePack, 4) > 0);
-      else if (val === 3) valid = board[side][0].occ && hasType(board[side][0].card, 2) && board[side].some((x, bs) => bs > 0 && x.occ && hasType(x.card, 2) && eCnt(x.ePack, 2) > 0);
-      else if (val === 4) valid = board[side].some((x, k) => k !== s && x.occ && eCnt(x.ePack, 6) > 0);
+      else if (val === 3) {
+        const wBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
+        valid = board[side][0].occ && hasType(board[side][0].card, 2) && wBench.length > 0;
+        if (valid && side === 0) targets = wBench;
+      } else if (val === 4) valid = board[side].some((x, k) => k !== s && x.occ && eCnt(x.ePack, 6) > 0);
     } else if (op === 19) {
       if (val === 1 || val === 5) valid = countBench(board[foe]) > 0;
       else if (val === 2) valid = board[foe].some((x, bs) => bs > 0 && x.occ && x.hp < x.maxHp);
@@ -1708,6 +1767,7 @@ export function getLegalActions(session, side = session.cur) {
       else if (val === 17) valid = libs[foe].length > 0;
       else if (val === 18) valid = board[foe][0].occ && toolCount(board[foe][0]) > 0;
       else if (val === 19) valid = hands[foe].length > 0;
+      else if (val === 20) valid = ac.name.includes('變隱龍') ? hands[foe].length > 0 : (libs[side].length > 0 || libs[foe].length > 0);
     }
     if (valid) {
       const abTitle = ac.card?.abilities?.[0]?.name || '特性';
@@ -1727,7 +1787,7 @@ export function getLegalActions(session, side = session.cur) {
   // 4. Play Trainers
   for (let hi = 0; hi < hands[side].length; hi++) {
     const c = hands[side][hi];
-    if (c.isPokemon !== 0 || c.trnKind === 0 || c.trnKind === 8) continue;
+    if (c.isPokemon !== 0 || c.trnKind === 0) continue;
     if (isSupporter(c) && (supporterUsed || suppLock[side] === 1 || oppGengarLock)) continue;
     if (isItem(c) && itemLock[side] === 1) continue;
     if (isStadium(c) && oppStadLock) continue;
@@ -1735,19 +1795,20 @@ export function getLegalActions(session, side = session.cur) {
     let playable = true;
     let targetType = null; // 'ally', 'enemy_bench', 'rare_candy', 'bench_energy'
     let targets = null;
+    const canAtkPhase = side === 0 || turn >= 2;
 
     switch (c.trnKind) {
       case 1: {
         const sub = c.trnSub;
-        if (sub === 2) playable = libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
+        if (sub === 2) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
         else if (sub === 3) playable = hands[foe].length > 0;
-        else if (sub === 5) playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1) && libs[side].some((x) => x.isPokemon === 1);
-        else if (sub === 6) playable = libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x) && x.hp <= 50);
-        else if (sub === 7) playable = libs[side].some((x) => x.isPokemon === 1 && x.stage === 2);
-        else if (sub === 8) playable = libs[side].some((x) => x.isPokemon === 1 && isMega(x));
+        else if (sub === 5) playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1) && (side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1));
+        else if (sub === 6) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x) && x.hp <= 50);
+        else if (sub === 7) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 2);
+        else if (sub === 8) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && isMega(x));
         else if (sub === 12) playable = board.some((sd) => sd.some((x) => x.occ && isMega(x.card))) && libs[side].length > 0;
-        else if (sub === 13) playable = libs[side].some((x) => isStadium(x));
-        else if (sub === 18) playable = libs[side].some((x) => matchesTrnHashes(x, c.trnH1, c.trnH2));
+        else if (sub === 13) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => isStadium(x));
+        else if (sub === 18) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => matchesTrnHashes(x, c.trnH1, c.trnH2));
         else if (sub === 20) playable = (c.trnVal === 1 ? session.discBasicAny[side] : session.discBasicW[side]) > 0;
         else if (sub === 21) playable = session.discItem[foe] > 0;
         else if (sub === 22) playable = hands[side].length >= 3 && libs[side].length > 0;
@@ -1757,9 +1818,9 @@ export function getLegalActions(session, side = session.cur) {
       case 2: {
         const sub = c.trnSub;
         if (sub === 6) playable = board[side][0].occ && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
-        else if (sub === 15) playable = board[side].some((x) => x.occ && isEeveeEvo(x.card)) && (turn >= 2 || !healBlocked);
+        else if (sub === 15) playable = side === 0 ? board[side][0].occ : (board[side].some((x) => x.occ && isEeveeEvo(x.card)) && (turn >= 2 || !healBlocked));
         else if (sub === 16) playable = board[foe][0].occ && board[side].some((x) => x.occ && x.hp < x.maxHp && matchesTrnHashes(x.card, c.trnH1, c.trnH2));
-        else if (healBlocked || !board[side][0].occ) playable = false;
+        else if (!board[side][0].occ || (healBlocked && ![5, 7, 13].includes(sub))) playable = false;
         else {
           const validSlots = [];
           for (let s = 0; s < 4; s++) {
@@ -1774,7 +1835,7 @@ export function getLegalActions(session, side = session.cur) {
             else if (sub === 11) okT = hasType(sc, 4) && eCnt(board[side][s].ePack, 4) >= 2;
             else if (sub === 12 || sub === 13 || sub === 14) okT = matchesTrnHashes(sc, c.trnH1, c.trnH2);
             const hasSt = [5, 7, 13].includes(sub) && s === 0 && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
-            if (okT && (board[side][s].hp < board[side][s].maxHp || hasSt)) validSlots.push(s);
+            if (okT && ((!healBlocked && board[side][s].hp < board[side][s].maxHp) || hasSt)) validSlots.push(s);
           }
           playable = validSlots.length > 0;
           if (playable && ![3, 9].includes(sub)) {
@@ -1801,7 +1862,7 @@ export function getLegalActions(session, side = session.cur) {
         else if (sub === 7) playable = hands[foe].length > 4;
         else if (sub === 8 || sub === 9) playable = hands[foe].length > 0;
         else if (sub === 10) playable = board[foe].some((x) => x.occ && toolCount(x) > 0);
-        else if (sub === 11) playable = stadium !== 0 || board[foe].some((x) => x.occ && toolCount(x) > 0);
+        else if (sub === 11) playable = stadium !== 0 || board[foe].some((x) => x.occ && toolCount(x) > 0) || board[side].some((x) => x.occ && toolCount(x) > 0);
         else if (sub === 12) playable = c.trnVal === 1 && c.abTrnEtype < 8 ? (board[foe][0].occ && eCnt(board[foe][0].ePack, c.abTrnEtype) > 0) : (board[foe][0].occ && board[foe][0].energy > 0);
         else if (sub === 13) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2)) && board[foe][0].occ && board[foe][0].energy > 0;
         else if (sub === 14) playable = board[foe].some((x) => x.occ && x.card.abOp !== 0 && x.energy > 0);
@@ -1811,27 +1872,38 @@ export function getLegalActions(session, side = session.cur) {
         else if (sub === 18) playable = countBench(board[foe]) < 3 && hands[foe].length > 0;
         else if (sub === 19) playable = board[side][0].occ && hasPsychicTag(board[side][0].card) && board[foe].some((x, s) => s > 0 && x.occ && x.energy > 0);
         else if (sub === 20) {
-          if (countBench(board[side]) === 0 || !board[side][0].occ || (side === 1 && board[side][0].hp > 60)) playable = false;
-          else {
-            const ac = board[side][0].card;
-            playable = c.trnVal === 1 ? matchesTrnHashes(ac, c.trnH1, c.trnH2) : c.trnVal === 2 ? hasType(ac, 9) : c.trnVal === 3 ? (hasType(ac, 2) && !isEx(ac)) : isFuture(ac);
+          if (c.trnVal === 1) {
+            playable = countBench(board[side]) > 0 && board[side][0].occ
+              && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2)
+              && (side === 0 || board[side][0].hp <= 60);
+          } else {
+            const validBounce = [0, 1, 2, 3].filter((s) => {
+              if (!board[side][s].occ) return false;
+              if (s === 0 && countBench(board[side]) === 0) return false;
+              const sc = board[side][s].card;
+              if (c.trnVal === 2) return hasType(sc, 9) && board[side][s].hp < board[side][s].maxHp;
+              if (c.trnVal === 3) return hasType(sc, 2) && !isEx(sc) && (side === 0 || board[side][s].hp <= 60);
+              return isFuture(sc) && (side === 0 || board[side][s].hp <= 60);
+            });
+            playable = validBounce.length > 0;
+            if (playable) { targetType = 'ally'; targets = validBounce; }
           }
         } else playable = false;
         break;
       }
       case 4: {
         const sub = c.trnSub;
-        if (sub === 1) playable = turn >= 2 && board[foe][0].occ;
-        else if (sub === 2) playable = turn >= 2 && board[foe][0].occ && isEx(board[foe][0].card);
-        else if (sub === 3) playable = turn >= 2 && board[side][0].occ && hasType(board[side][0].card, 5) && board[foe][0].occ && isEx(board[foe][0].card);
-        else if (sub === 4) playable = turn >= 2 && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && board[foe][0].occ;
-        else if (sub === 5) playable = turn >= 2 && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && board[foe][0].occ && isEx(board[foe][0].card);
-        else if (sub === 6) playable = turn >= 2;
-        else if (sub === 7) playable = turn >= 2 && points[foe] === 0;
-        else if (sub === 8 || sub === 9 || sub === 12) playable = turn >= 2 && board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2));
-        else if (sub === 10) playable = !session.guaranteedHeads && turn >= 2;
-        else if (sub === 11) playable = turn >= 2 && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2);
-        else if (sub === 13) playable = turn >= 2 && board[side][0].occ && hasDraco(board[side][0].card);
+        if (sub === 1) playable = canAtkPhase && board[foe][0].occ;
+        else if (sub === 2) playable = canAtkPhase && board[foe][0].occ && isEx(board[foe][0].card);
+        else if (sub === 3) playable = canAtkPhase && board[side][0].occ && hasType(board[side][0].card, 5) && board[foe][0].occ && isEx(board[foe][0].card);
+        else if (sub === 4) playable = canAtkPhase && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && board[foe][0].occ;
+        else if (sub === 5) playable = canAtkPhase && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && board[foe][0].occ && isEx(board[foe][0].card);
+        else if (sub === 6) playable = true;
+        else if (sub === 7) playable = points[foe] === 0;
+        else if (sub === 8 || sub === 9 || sub === 12) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2));
+        else if (sub === 10) playable = !session.guaranteedHeads;
+        else if (sub === 11) playable = canAtkPhase && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2);
+        else if (sub === 13) playable = canAtkPhase && board[side][0].occ && hasDraco(board[side][0].card);
         else playable = false;
         break;
       }
@@ -1844,20 +1916,22 @@ export function getLegalActions(session, side = session.cur) {
           if (toolCount(board[side][s]) >= maxT) continue;
           const sc = board[side][s].card;
           let ok = true;
-          if (tv === 2) ok = hasType(sc, 0);
-          else if (tv === 3) ok = sc.stage === 1;
-          else if (tv === 4) ok = isAncient(sc);
-          else if (tv === 7 || tv === 10) ok = sc.stage === 0;
-          else if (tv === 8) ok = hasType(sc, 2);
-          else if (tv === 9) ok = sc.stage === 2;
-          else if (tv === 11) ok = sc.retreat >= 3;
-          else if (tv === 12 || tv === 13) ok = hasType(sc, 7);
-          else if (tv === 14) ok = s > 0;
-          else if (tv === 16) ok = isFuture(sc);
-          else if (tv === 17) ok = sc.nameHash === (c.trnH1 & 0xffff);
-          else if (tv === 18) ok = isUb(sc);
-          else if (tv === 19 || tv === 26) ok = hasType(sc, 6);
-          else if (tv === 25) ok = hasType(sc, 3);
+          if (side === 1) {
+            if (tv === 2) ok = hasType(sc, 0);
+            else if (tv === 3) ok = sc.stage === 1;
+            else if (tv === 4) ok = isAncient(sc);
+            else if (tv === 7 || tv === 10) ok = sc.stage === 0;
+            else if (tv === 8) ok = hasType(sc, 2);
+            else if (tv === 9) ok = sc.stage === 2;
+            else if (tv === 11) ok = sc.retreat >= 3;
+            else if (tv === 12 || tv === 13) ok = hasType(sc, 7);
+            else if (tv === 14) ok = s > 0;
+            else if (tv === 16) ok = isFuture(sc);
+            else if (tv === 17) ok = sc.nameHash === (c.trnH1 & 0xffff);
+            else if (tv === 18) ok = isUb(sc);
+            else if (tv === 19 || tv === 26) ok = hasType(sc, 6);
+            else if (tv === 25) ok = hasType(sc, 3);
+          }
           if (ok) targets.push(s);
         }
         playable = targets.length > 0;
@@ -1875,7 +1949,7 @@ export function getLegalActions(session, side = session.cur) {
               if (evc.isPokemon !== 1 || evc.stage !== 2) continue;
               for (let s = 0; s < 4; s++) {
                 if (!board[side][s].occ || (s === 0 && oppAeroLock)) continue;
-                const evoOk = evc.evoGroup === 0 || board[side][s].card.evoGroup === 0 || board[side][s].card.evoGroup === evc.evoGroup;
+                const evoOk = evoGroupMatches(evc, board[side][s].card);
                 if (board[side][s].card.stage === 0 && evoOk && board[side][s].turnPlaced < turn) {
                   pairs.push({ s, stage2Uid: evc.uid, label: `${board[side][s].card.name} → ${evc.name}` });
                 }
@@ -1885,9 +1959,12 @@ export function getLegalActions(session, side = session.cur) {
             if (playable) { targetType = 'rare_candy'; targets = pairs; }
           }
         } else if (sub === 2) playable = session.sideTurns[side] >= 2 && evoLock[side] === 0 && libs[side].length > 0;
-        else if (sub === 3) playable = !retreated && countBench(board[side]) > 0 && effRetreatCost(session, side) > 0;
-        else if (sub === 4) playable = countBench(board[side]) > 0 && board[side][0].occ;
-        else if (sub === 5 || sub === 6) {
+        else if (sub === 3) playable = side === 0 ? board[side][0].occ : (!retreated && countBench(board[side]) > 0 && effRetreatCost(session, side) > 0);
+        else if (sub === 4) {
+          const benchOpts = [1, 2, 3].filter((s) => board[side][s].occ);
+          playable = benchOpts.length > 0 && board[side][0].occ;
+          if (playable && side === 0) { targetType = 'ally'; targets = benchOpts; }
+        } else if (sub === 5 || sub === 6) {
           const tf = Math.max(0, c.trnCond - 1);
           const stS = sub === 6 ? 1 : 0;
           targets = [0, 1, 2, 3].filter((s) => s >= stS && board[side][s].occ && hasType(board[side][s].card, tf));
@@ -1914,11 +1991,12 @@ export function getLegalActions(session, side = session.cur) {
             playable = board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2)
               && board[side].some((x, s) => s > 0 && x.occ && !(et === 4 && !hasType(x.card, 4)) && (et < 8 ? eCnt(x.ePack, et) > 0 : x.energy > 0));
           }
-        } else if (sub === 16) playable = turn >= 2 && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2);
+        } else if (sub === 16) playable = canAtkPhase && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2);
         else playable = false;
         break;
       }
       case 7: playable = stadium !== c.trnVal; break;
+      case 8: playable = side === 0; break;
       default: playable = false; break;
     }
 
@@ -1956,7 +2034,7 @@ export function getLegalActions(session, side = session.cur) {
 
   // 6. Retreat
   const rCost = effRetreatCost(session, side);
-  const cantRet = board[side][0].occ && (board[side][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_RETREAT)) !== 0;
+  const cantRet = board[side][0].occ && (isFossil(board[side][0].card) || (board[side][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_RETREAT)) !== 0);
   if (!retreated && board[side][0].occ && !cantRet && board[side][0].energy >= rCost) {
     for (let s = 1; s < 4; s++) {
       if (!board[side][s].occ) continue;
@@ -2176,7 +2254,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard) {
     else if (v === 3) {
       const bs = [1, 2, 3].find((k) => !session.board[side][k].occ);
       if (bs !== undefined) {
-        const li = session.libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === 1 && x.evoGroup === evoCard.evoGroup);
+        const li = session.libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === 1 && evoGroupMatches(evoCard, x));
         if (li >= 0) {
           const [cloneC] = session.libs[side].splice(li, 1);
           session.board[side][bs] = { ...makeEmptySlot(), occ: true, card: cloneC, hp: cloneC.hp, maxHp: cloneC.hp, turnPlaced: session.turn };
@@ -2267,10 +2345,29 @@ export function applyPlayAction(session, side, action) {
       break;
     }
     case 'ability': {
-      session.abilityUsedMask |= (1 << action.boardSlot);
       const sl = board[side][action.boardSlot];
+      if (!sl?.occ) break;
       const ac = sl.card;
+      if (action.abOp === 99 && isFossil(ac)) {
+        recordDiscardCard(session, ac, side);
+        if (action.boardSlot === 0) {
+          const prom = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[side]);
+          if (prom > 0 && board[side][prom]?.occ) {
+            board[side][0] = board[side][prom];
+            board[side][prom] = makeEmptySlot();
+            board[side][0].status &= ~ST_HAS_ATTACKED;
+          } else {
+            board[side][0] = makeEmptySlot();
+          }
+        } else {
+          board[side][action.boardSlot] = makeEmptySlot();
+        }
+        pushLog(session, side, `捨棄了場上的化石「${ac.name}」`, 'effect');
+        break;
+      }
       const op = ac.abOp, val = ac.abVal, et = ac.abTrnEtype;
+      const unlimitedAbility = side === 0 && ((op === 16 && val === 3) || (op === 14 && ((val >>> 8) & 0xff) === 5));
+      if (!unlimitedAbility) session.abilityUsedMask |= (1 << action.boardSlot);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}發動「${ac.name}」特性`, 'ability');
       if (op === 3) {
         if (val === 1) slotAddE(sl, et, 1);
@@ -2308,23 +2405,37 @@ export function applyPlayAction(session, side, action) {
         session.energyDiscarded[side] = 1; session.dmgBoost += 50;
       } else if (op === 14) {
         const amt = val & 0xff, mode = (val >>> 8) & 0xff;
-        if ((mode === 0 || mode === 1) && !healBlocked && board[side][0].occ) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + amt);
-        else if (mode === 2 && !healBlocked) {
+        if (mode === 0 && !healBlocked && board[side][0].occ) {
+          board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + amt);
+        } else if (mode === 1 && !healBlocked) {
+          const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
+          if (ts != null && board[side][ts]?.occ) board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + amt);
+        } else if (mode === 2 && !healBlocked) {
           const tf = (val >>> 16) & 0xff;
           for (let s = 0; s < 4; s++) if (board[side][s].occ && (tf === 255 || hasType(board[side][s].card, tf))) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + amt);
-        } else if (mode === 3 && !healBlocked && board[side][0].occ && board[side][0].energy > 0) {
-          board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 60);
-          slotRemAnyE(board[side][0], 1, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
-          session.energyDiscarded[side] = 1;
-        } else if ((mode === 4 || mode === 5) && board[side][0].occ && action.boardSlot > 0) {
-          const cap = mode === 4 ? 30 : 999;
-          const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, cap, sl.hp - 10));
+        } else if (mode === 3 && !healBlocked) {
+          const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
+          if (ts != null && board[side][ts]?.occ && board[side][ts].energy > 0) {
+            board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + 60);
+            slotRemAnyE(board[side][ts], 1, board[side][ts].card.a1Ecost | board[side][ts].card.a2Ecost);
+            session.energyDiscarded[side] = 1;
+          }
+        } else if (mode === 4 && board[side][0].occ && action.boardSlot > 0) {
+          const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, 30, sl.hp - 10));
           board[side][0].hp += mv; sl.hp -= mv;
+        } else if (mode === 5) {
+          const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => k !== action.boardSlot && board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
+          if (ts != null && ts !== action.boardSlot && board[side][ts]?.occ) {
+            const mv = Math.max(0, Math.min(board[side][ts].maxHp - board[side][ts].hp, sl.hp - 10));
+            board[side][ts].hp += mv; sl.hp -= mv;
+          }
         } else if (mode === 6 && board[side][0].occ) board[side][0].status &= ~ST_SPECIAL_MASK;
       } else if (op === 16) {
-        if ([1, 5, 6, 7].includes(val)) {
-          const prom = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[side]);
-          if (prom > 0 && board[side][prom]?.occ) swapActiveWithBench(board, side, prom);
+        if (val === 1) {
+          if (action.boardSlot > 0 && board[side][action.boardSlot]?.occ) swapActiveWithBench(board, side, action.boardSlot);
+        } else if ([5, 6, 7].includes(val)) {
+          const prom = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && (val !== 5 || isUb(board[side][bs].card)));
+          if (prom && prom > 0 && board[side][prom]?.occ) swapActiveWithBench(board, side, prom);
         } else if (val === 2) {
           for (let bs = 1; bs < 4; bs++) {
             if (board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0) {
@@ -2332,11 +2443,8 @@ export function applyPlayAction(session, side, action) {
             }
           }
         } else if (val === 3 && board[side][0].occ && hasType(board[side][0].card, 2)) {
-          for (let bs = 1; bs < 4; bs++) {
-            if (board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0) {
-              slotMoveTypedE(board[side][bs], board[side][0], 2, 1); break;
-            }
-          }
+          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
+          if (srcBs && board[side][srcBs]?.occ && eCnt(board[side][srcBs].ePack, 2) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 2, 1);
         } else if (val === 4) {
           for (let k = 0; k < 4; k++) if (k !== action.boardSlot && board[side][k].occ && eCnt(board[side][k].ePack, 6) > 0) slotMoveTypedE(board[side][k], sl, 6, 99);
         }
@@ -2367,6 +2475,22 @@ export function applyPlayAction(session, side, action) {
           board[foe][0].toolName1 = ''; board[foe][0].toolName2 = '';
           if (hb > 0) { board[foe][0].maxHp = Math.max(10, board[foe][0].maxHp - hb); board[foe][0].hp = Math.min(board[foe][0].hp, board[foe][0].maxHp); }
           board[side][action.boardSlot] = makeEmptySlot();
+        } else if (val === 20) {
+          if (ac.name.includes('變隱龍') && hands[foe].length > 0) {
+            const seenCard = hands[foe][session.rng.nextU32() % hands[foe].length];
+            pushLog(session, side, `查看了對手手牌：「${seenCard.name}」`, 'ability');
+          } else {
+            const topOwn = libs[side][libs[side].length - 1];
+            const topFoe = libs[foe][libs[foe].length - 1];
+            if (topOwn && !ac.name.includes('未知圖騰')) {
+              pushLog(session, side, `查看了自己牌庫頂：「${topOwn.name}」`, 'ability');
+            } else {
+              const parts = [];
+              if (topOwn) parts.push(`我方牌庫頂「${topOwn.name}」`);
+              if (topFoe) parts.push(`對手牌庫頂「${topFoe.name}」`);
+              if (parts.length) pushLog(session, side, `查看了 ${parts.join('、')}`, 'ability');
+            }
+          }
         }
       }
       break;
@@ -2432,11 +2556,11 @@ export function applyPlayAction(session, side, action) {
           for (const rc of session.originDecks[side]) {
             if (got >= wantN || hands[side].length >= 12) break;
             const ok = c.trnVal === 1 ? (rc.isPokemon === 1 && rc.stage === 0 && !isFossil(rc)) : (rc.isPokemon === 1 && hasType(rc, 2) && (c.trnVal === 3 || rc.stage === 0));
-            if (ok) { hands[side].push({ ...rc, uid: 100 + session.logSeq + got }); got++; }
+            if (ok) { hands[side].push({ ...rc, uid: 1000 + session.logSeq * 10 + got }); got++; }
           }
         } else if (sub === 21) {
           const found = session.originDecks[foe].find((x) => isItem(x));
-          if (found && hands[side].length < 12) hands[side].push({ ...found, uid: 120 + session.logSeq });
+          if (found && hands[side].length < 12) hands[side].push({ ...found, uid: 1000 + session.logSeq * 10 + 9 });
         } else if (sub === 22) {
           for (let k = 0; k < 2 && hands[side].length > 0; k++) { if (libs[side].length < 20) libs[side].unshift(hands[side].pop()); }
           drawOne(session, side);
@@ -2527,7 +2651,7 @@ export function applyPlayAction(session, side, action) {
           const ri = session.rng.nextU32() % hands[foe].length;
           if (libs[foe].length < 20) libs[foe].unshift(hands[foe].splice(ri, 1)[0]);
         } else if (sub === 10 || sub === 11) {
-          const sides = (sub === 10 && c.trnVal === 2) ? [0, 1] : [foe];
+          const sides = (sub === 11 || c.trnVal === 2) ? [foe, side] : [foe];
           let removedAny = false;
           for (const pp of sides) {
             for (let s = 0; s < 4; s++) {
@@ -2539,6 +2663,7 @@ export function applyPlayAction(session, side, action) {
               removedAny = true;
               if (sub === 11) break;
             }
+            if (sub === 11 && removedAny) break;
           }
           if (sub === 11 && !removedAny) {
             if (session.stadium === 3) {
@@ -2565,14 +2690,19 @@ export function applyPlayAction(session, side, action) {
         else if (sub === 19 && board[side][0].occ) {
           const bs = [1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].energy > 0);
           if (bs) slotMoveTypedE(board[foe][bs], board[foe][0], 255, 1);
-        } else if (sub === 20 && board[side][0].occ) {
-          const bounced = board[side][0].card;
-          if (board[side][0].energy > 0) session.energyDiscarded[side] = 1;
-          board[side][0] = makeEmptySlot();
-          const prom = bestBenchPromote(board[side]);
-          if (prom > 0) { board[side][0] = board[side][prom]; board[side][prom] = makeEmptySlot(); board[side][0].status &= ~ST_HAS_ATTACKED; }
-          if (c.trnVal === 4) libs[side].unshift(bounced);
-          else if (hands[side].length < 12) hands[side].push(bounced);
+        } else if (sub === 20) {
+          const ts = c.trnVal === 1 ? 0 : (action.targetSlot != null ? action.targetSlot : (action.targets?.[0] ?? 0));
+          if (board[side][ts]?.occ) {
+            const bounced = board[side][ts].card;
+            if (board[side][ts].energy > 0) session.energyDiscarded[side] = 1;
+            board[side][ts] = makeEmptySlot();
+            if (ts === 0) {
+              const prom = bestBenchPromote(board[side]);
+              if (prom > 0) { board[side][0] = board[side][prom]; board[side][prom] = makeEmptySlot(); board[side][0].status &= ~ST_HAS_ATTACKED; }
+            }
+            if (c.trnVal === 4) libs[side].unshift(bounced);
+            else if (hands[side].length < 12) hands[side].push(bounced);
+          }
         }
       } else if (c.trnKind === 4) {
         if (sub === 1) session.dmgBoost += c.trnVal;
@@ -2614,11 +2744,11 @@ export function applyPlayAction(session, side, action) {
             if (!board[side][s].occ || board[side][s].turnPlaced >= session.turn) continue;
             const bc = board[side][s].card;
             if (!hasType(bc, tf) || bc.hp > maxHpLim) continue;
-            const li = libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === bc.stage + 1 && (x.evoGroup === 0 || bc.evoGroup === 0 || x.evoGroup === bc.evoGroup));
+            const li = libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === bc.stage + 1 && evoGroupMatches(x, bc));
             if (li >= 0) { const [evc] = libs[side].splice(li, 1); applyEvolutionToSlot(session, side, s, evc); break; }
           }
         } else if (sub === 3) session.retreatDiscount[side] += c.trnVal;
-        else if (sub === 4) { const p = bestBenchPromote(board[side]); if (p > 0) swapActiveWithBench(board, side, p); }
+        else if (sub === 4) { const p = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[side]); if (p > 0 && board[side][p]?.occ) swapActiveWithBench(board, side, p); }
         else if (sub === 5) {
           let h = 0; for (let k = 0; k < 8 && session.rng.flipCoin(session); k++) h++;
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((s) => board[side][s].occ && hasType(board[side][s].card, 2));
@@ -2664,6 +2794,26 @@ export function applyPlayAction(session, side, action) {
         session.stadium = newSt;
         session.stadiumName = c.name;
         session.stadiumCardId = c.cardId;
+      } else if (c.trnKind === 8) {
+        if (c.name.includes('窺手鏡')) {
+          const names = hands[foe].map((x) => x.name).join('、');
+          pushLog(session, side, hands[foe].length ? `查看對手手牌：${names}` : '對手手牌目前為空', 'trainer');
+        } else if (c.name.includes('帥哥')) {
+          const sups = libs[foe].filter((x) => isSupporter(x)).map((x) => x.name);
+          pushLog(session, side, sups.length ? `對手牌庫的支援者：${sups.join('、')}` : '對手牌庫內沒有支援者卡', 'trainer');
+        } else if (c.name.includes('松葉')) {
+          const n = Math.max(1, board[side].filter((x) => x.occ && hasType(x.card, 4)).length);
+          const top = libs[foe].slice(-n).reverse().map((x) => x.name);
+          pushLog(session, side, top.length ? `查看對手牌庫上方 ${top.length} 張：${top.join('、')}` : '對手牌庫已空', 'trainer');
+        } else if (c.name.includes('登山男')) {
+          const n = Math.max(1, board[side].filter((x) => x.occ && hasType(x.card, 5)).length);
+          const top = libs[side].slice(-n).reverse().map((x) => x.name);
+          pushLog(session, side, top.length ? `查看我方牌庫上方 ${top.length} 張：${top.join('、')}` : '我方牌庫已空', 'trainer');
+        } else {
+          const n = c.name.includes('洛託姆') ? 1 : 3;
+          const top = libs[side].slice(-n).reverse().map((x) => x.name);
+          pushLog(session, side, top.length ? `查看牌庫上方 ${top.length} 張：${top.join('、')}` : '我方牌庫已空', 'trainer');
+        }
       }
       break;
     }
@@ -2687,7 +2837,7 @@ export function applyPlayAction(session, side, action) {
           sl.hp = Math.min(sl.maxHp, sl.hp + (av - 100));
         } else if (av === 200 && action.boardSlot === 0) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
         else if (av === 201) {
-          const li = libs[side].findIndex((evc) => evc.isPokemon === 1 && evc.stage === sl.card.stage + 1 && evc.evoGroup === sl.card.evoGroup);
+          const li = libs[side].findIndex((evc) => evc.isPokemon === 1 && evc.stage === sl.card.stage + 1 && evoGroupMatches(evc, sl.card));
           if (li >= 0) applyEvolutionToSlot(session, side, action.boardSlot, libs[side].splice(li, 1)[0]);
         }
       }

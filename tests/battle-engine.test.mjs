@@ -1070,3 +1070,198 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
   assert.equal(benchDrops.length, 1);
   assert.equal(benchDrops[0].tone, "cyan", "board-bench retreat drop must return cyan tone");
 });
+
+test("human playability parity: uid>=1 for deck slot 0, Gyarados/Milotic/Tools/trnKind8, abilities, Fossils, and evo fallbacks", async () => {
+  const {
+    applyPlayAction,
+    autoSetupPlayer,
+    computePlayDropZones,
+    createPlaySession,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+
+  const screenshotDeck = {
+    cards: [
+      { id: "A1-077", count: 1 }, // Magikarp at deck index 0 -> must receive uid=1 (never falsy 0!)
+      { id: "B1-052", count: 1 }, // Mega Gyarados ex
+      { id: "B2a-127", count: 1 }, // Suicune ex
+      { id: "B3b-015", count: 2 }, // Milotic ex
+      { id: "A3-146", count: 1 }, // Poison Barb
+      { id: "B2a-087", count: 1 }, // Air Balloon (Stage 2 tool)
+      { id: "B2-147", count: 1 }, // Protective Poncho (Bench tool)
+      { id: "P-A-002", count: 1 }, // X Speed
+      { id: "P-A-004", count: 1 }, // Pokedex (trnKind === 8)
+      { id: "P-A-003", count: 1 }, // Hand Scope (trnKind === 8)
+      { id: "A4-156", count: 1 }, // Will (Turn 1 playable for human)
+      { id: "A3b-066", count: 1 }, // Eevee Bag
+      { id: "B3-147", count: 1 }, // Field Blower
+      { id: "A1a-019", count: 1 }, // Vaporeon (unlimited Wash Out)
+      { id: "A2-022", count: 1 }, // Shaymin (bench-damaged heal)
+      { id: "B3b-030", count: 1 }, // Sylveon (1-ally heal target)
+      { id: "A3-122", count: 1 }, // Solgaleo ex (self-swap Rising Road)
+      { id: "A1-209", count: 1 }, // Porygon (Data Scan)
+      { id: "A1-218", count: 1 } // Old Amber (Fossil)
+    ],
+    energy: ["Water"]
+  };
+  const aiDeck = {
+    cards: [{ id: "A1-004", count: 2 }, { id: "A3-146", count: 2 }, ...Array(16).fill({ id: "A1-001", count: 1 })],
+    energy: ["Fire"]
+  };
+
+  const s = createPlaySession({ playerDeck: screenshotDeck, aiDeck, firstPlayer: 0, cardById, seed: 11 });
+  const allP = [...s.hands[0], ...s.libs[0]];
+  assert.ok(allP.every((c) => Number.isInteger(c.uid) && c.uid >= 1), "every player card including deck slot 0 must have uid >= 1");
+  autoSetupPlayer(s);
+  s.phase = "player_turn";
+  s.cur = 0;
+  s.turn = 1;
+  s.sideTurns = [1, 0];
+  s.supporterUsed = false;
+
+  const findP = (id) => allP.find((c) => c.cardId === id);
+  const magikarp = findP("A1-077");
+  const megaGyarados = findP("B1-052");
+  const suicune = findP("B2a-127");
+  const milotic = findP("B3b-015");
+  const airBalloon = findP("B2a-087");
+  const poncho = findP("B2-147");
+  const pokedex = findP("P-A-004");
+  const handScope = findP("P-A-003");
+  const willCard = findP("A4-156");
+  const eeveeBag = findP("A3b-066");
+  const xSpeed = findP("P-A-002");
+
+  // 1. Recreate user screenshot board: Suicune active, Milotic x2 bench, slot 3 open, Magikarp uid=1 + Mega Gyarados + Tools + trnKind=8 in hand
+  s.board[0][0] = { occ: true, card: suicune, hp: suicune.hp, maxHp: suicune.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][1] = { occ: true, card: milotic, hp: milotic.hp, maxHp: milotic.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][2] = { occ: true, card: milotic, hp: milotic.hp, maxHp: milotic.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][3] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  s.hands[0] = [magikarp, airBalloon, poncho, pokedex, handScope, willCard, eeveeBag, xSpeed];
+
+  let legal = getLegalActions(s, 0);
+  const karpAct = legal.find((a) => a.kind === "place_basic" && a.uid === magikarp.uid);
+  assert.ok(karpAct && karpAct.uid >= 1, "Magikarp at deck index 0 must be playable with truthy uid >= 1");
+  assert.equal(computePlayDropZones(s, { kind: "hand", uid: magikarp.uid })[0]?.slot, 3, "Magikarp must drag-drop to empty bench slot 3");
+
+  // Milotic ex Bench ability must emit ab:1 and attach Water energy to Bench slot 1
+  const miloticAb = legal.find((a) => a.kind === "ability" && a.key === "ab:1");
+  assert.ok(miloticAb, "Milotic ex Bench slot 1 must emit ab:1 ability");
+  applyPlayAction(s, 0, miloticAb);
+  assert.equal(s.board[0][1].energy, 1, "Milotic ex Bench ability must attach 1 Water energy");
+
+  // All Tools (even Stage-2 Air Balloon / Bench-only Poncho) attachable to ANY ally slot for human player
+  for (const toolCard of [airBalloon, poncho]) {
+    const tAct = legal.find((a) => a.kind === "trainer" && a.uid === toolCard.uid);
+    assert.ok(tAct && tAct.targets.includes(0) && tAct.targets.includes(1), `${toolCard.name} must allow attaching to Basic Active & Bench slots`);
+  }
+
+  // Turn 1 trainers (Pokedex, Hand Scope, Will, Eevee Bag, X Speed even before Bench/Retreat) all playable by human
+  for (const tCard of [pokedex, handScope, willCard, eeveeBag, xSpeed]) {
+    assert.ok(legal.some((a) => a.kind === "trainer" && a.uid === tCard.uid), `${tCard.name} must be playable on Turn 1 for human`);
+  }
+  applyPlayAction(s, 0, legal.find((a) => a.uid === pokedex.uid));
+  assert.match(s.logs[s.logs.length - 1].text, /查看牌庫上方/, "Pokedex trnKind===8 must reveal and log top deck cards");
+
+  // Magikarp -> Mega Gyarados ex evolution check
+  applyPlayAction(s, 0, karpAct);
+  assert.equal(s.board[0][3].card.cardId, "A1-077");
+  s.turn = 3;
+  s.sideTurns[0] = 2;
+  s.hands[0] = [megaGyarados];
+  legal = getLegalActions(s, 0);
+  const megaEvo = legal.find((a) => a.kind === "evolve" && a.boardSlot === 3);
+  assert.ok(megaEvo, "Magikarp placed on earlier turn must evolve into Mega Gyarados ex");
+
+  // 2. Bench-damaged heal (Shaymin), 1-ally heal (Sylveon), self-swap (Solgaleo ex), unlimited Wash Out (Vaporeon), Porygon, Fossil discard & retreat lock
+  const shaymin = findP("A2-022");
+  const sylveon = findP("B3b-030");
+  const solgaleo = findP("A3-122");
+  const vaporeon = findP("A1a-019");
+  const porygon = findP("A1-209");
+  const fossil = findP("A1-218");
+
+  s.abilityUsedMask = 0;
+  s.board[0][0] = { occ: true, card: fossil, hp: 40, maxHp: 40, energy: 1, ePack: 1 << 2, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][1] = { occ: true, card: shaymin, hp: shaymin.hp, maxHp: shaymin.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][2] = { occ: true, card: solgaleo, hp: solgaleo.hp - 30, maxHp: solgaleo.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][3] = { occ: true, card: sylveon, hp: sylveon.hp, maxHp: sylveon.hp, energy: 0, ePack: 0, tool: 1, tool2: 0, toolName1: "毒針", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+
+  legal = getLegalActions(s, 0);
+  assert.equal(legal.some((a) => a.kind === "retreat"), false, "Fossil Active must never retreat");
+  assert.ok(legal.some((a) => a.key === "ab:fossil:0"), "Fossil Active with Bench must offer ab:fossil:0 discard");
+  assert.ok(legal.some((a) => a.key === "ab:1"), "Shaymin must be usable when ONLY Bench slot 2 is damaged");
+  const sylvAb = legal.find((a) => a.key === "ab:3");
+  assert.ok(sylvAb && sylvAb.targets.includes(2), "Sylveon with tool must allow healing damaged Bench slot 2");
+  const solgAb = legal.find((a) => a.key === "ab:2");
+  assert.ok(solgAb && !solgAb.targets, "Solgaleo ex Rising Road swaps itself into Active without extra target prompt");
+  applyPlayAction(s, 0, solgAb);
+  assert.equal(s.board[0][0].card.cardId, "A3-122", "Solgaleo ex must now be in Active slot 0");
+  assert.equal(s.board[0][2].card.cardId, "A1-218", "Fossil must now be on Bench slot 2");
+  legal = getLegalActions(s, 0);
+  const fossilBenchAb = legal.find((a) => a.key === "ab:fossil:2");
+  assert.ok(fossilBenchAb, "Bench Fossil must emit ab:fossil:2 discard ability");
+  applyPlayAction(s, 0, fossilBenchAb);
+  assert.equal(s.board[0][2].occ, false, "Discarding Bench Fossil must clear slot 2");
+
+  // Unlimited Vaporeon Wash Out + Porygon Data Scan
+  s.abilityUsedMask = 0;
+  s.board[0][0] = { occ: true, card: suicune, hp: suicune.hp, maxHp: suicune.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][1] = { occ: true, card: vaporeon, hp: vaporeon.hp, maxHp: vaporeon.hp, energy: 2, ePack: 2 << (2 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][2] = { occ: true, card: porygon, hp: porygon.hp, maxHp: porygon.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  for (let mv = 0; mv < 2; mv++) {
+    const wash = getLegalActions(s, 0).find((a) => a.key === "ab:1");
+    assert.ok(wash, `Vaporeon Wash Out #${mv + 1} must remain usable`);
+    applyPlayAction(s, 0, { ...wash, targetSlot: 1 });
+  }
+  assert.equal(s.board[0][0].energy, 2, "Vaporeon Wash Out must move multiple [Water] energies in 1 turn");
+  const poryAb = getLegalActions(s, 0).find((a) => a.key === "ab:2");
+  assert.ok(poryAb, "Porygon Data Scan must be emitted");
+  applyPlayAction(s, 0, poryAb);
+  assert.match(s.logs[s.logs.length - 1].text, /查看了自己牌庫頂/, "Porygon Data Scan must log top deck card");
+
+  // 3. Galarian Zigzagoon + Kommo-o missing-pre-evo evolution fallbacks
+  const evoDeck = {
+    cards: [
+      { id: "B4-095", count: 1 }, { id: "B4-096", count: 1 }, { id: "B4-097", count: 1 },
+      { id: "A3-125", count: 1 }, { id: "A3-126", count: 1 }, { id: "A3-127", count: 1 },
+      ...Array(14).fill({ id: "A1-001", count: 1 })
+    ],
+    energy: ["Darkness"]
+  };
+  const es = createPlaySession({ playerDeck: evoDeck, aiDeck, firstPlayer: 0, cardById, seed: 5 });
+  const epool = [...es.hands[0], ...es.libs[0]];
+  es.phase = "player_turn";
+  es.cur = 0;
+  es.turn = 3;
+  es.sideTurns = [2, 1];
+  const gZig = epool.find((x) => x.cardId === "B4-095");
+  const gLin = epool.find((x) => x.cardId === "B4-096");
+  const gObs = epool.find((x) => x.cardId === "B4-097");
+  const jang = epool.find((x) => x.cardId === "A3-125");
+  const haka = epool.find((x) => x.cardId === "A3-126");
+  const komm = epool.find((x) => x.cardId === "A3-127");
+  es.board[0][0] = { occ: true, card: gZig, hp: gZig.hp, maxHp: gZig.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  es.board[0][1] = { occ: true, card: jang, hp: jang.hp, maxHp: jang.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  es.hands[0] = [gLin, haka];
+  legal = getLegalActions(es, 0);
+  assert.ok(legal.some((a) => a.kind === "evolve" && a.boardSlot === 0 && a.uid === gLin.uid), "Galarian Zigzagoon -> Galarian Linoone must evolve despite missing space in raw evolvesFrom");
+  assert.ok(legal.some((a) => a.kind === "evolve" && a.boardSlot === 1 && a.uid === haka.uid), "Jangmo-o -> Hakamo-o must evolve despite null evolvesFrom in cards.json");
+  applyPlayAction(es, 0, legal.find((a) => a.uid === gLin.uid));
+  applyPlayAction(es, 0, getLegalActions(es, 0).find((a) => a.uid === haka.uid));
+  es.turn = 5;
+  es.sideTurns[0] = 3;
+  es.hands[0] = [gObs, komm];
+  legal = getLegalActions(es, 0);
+  assert.ok(legal.some((a) => a.kind === "evolve" && a.boardSlot === 0 && a.uid === gObs.uid), "Galarian Linoone -> Galarian Obstagoon must evolve");
+  assert.ok(legal.some((a) => a.kind === "evolve" && a.boardSlot === 1 && a.uid === komm.uid), "Hakamo-o -> Kommo-o must evolve");
+
+  // 4. Verify main.mjs exports/handlers match views.mjs play-open-slot-menu & .ptcgp-ability-pill
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  assert.match(mainSrc, /action === 'play-open-slot-menu'/, "main.mjs must handle play-open-slot-menu");
+  assert.match(mainSrc, /\.ptcgp-ability-pill/, "main.mjs pointerdown must exclude .ptcgp-ability-pill");
+});

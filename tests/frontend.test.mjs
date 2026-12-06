@@ -422,6 +422,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlayStrategies = uiState.battle.playStrategies;
   const prevPlaySession = uiState.battle.playSession;
   const prevPlayActiveMenu = uiState.battle.playActiveMenu;
+  const prevPlaySelectedSlot = uiState.battle.playSelectedSlot;
   const prevPlayMenuOpen = uiState.battle.playMenuOpen;
   const prevPlayShowDrawer = uiState.battle.playShowDrawer;
   const prevPlayShowHint = uiState.battle.playShowHint;
@@ -680,6 +681,65 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArenaMenuHtml, /AI 提示/);
     uiState.battle.playMenuOpen = false;
 
+    const abDeck = {
+      id: 'ut-ability-deck',
+      name: '特性測試牌組',
+      energy: ['Water', 'Psychic'],
+      cards: [
+        { id: 'A4a-020', count: 2 },
+        { id: 'A2b-035', count: 2 },
+        { id: 'P-A-005', count: 2 },
+        { id: 'P-A-007', count: 2 },
+        { id: 'A1-225', count: 2 },
+        { id: 'A1-211', count: 2 },
+        { id: 'P-A-001', count: 2 },
+        { id: 'A2-147', count: 2 },
+        { id: 'A2-150', count: 2 },
+        { id: 'A1-220', count: 2 }
+      ]
+    };
+    const abilitySession = createPlaySession({
+      playerDeck: abDeck,
+      aiDeck: abDeck,
+      firstPlayer: 0,
+      playerWeights: v3.weights,
+      aiWeights: v3.weights,
+      cardById: state.cardsById,
+      seed: 11
+    });
+    autoSetupPlayer(abilitySession);
+    confirmPlayerSetup(abilitySession);
+    abilitySession.board[0][0].energy = 2;
+    abilitySession.board[0][0].ePack = 2;
+    uiState.battle.playSession = abilitySession;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
+
+    const abilityTurnHtml = renderBattle();
+    assert.match(abilityTurnHtml, /has-ability/);
+    assert.match(abilityTurnHtml, /ptcgp-ability-pill/);
+    assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:0"/);
+    assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:1"/);
+    assert.match(abilityTurnHtml, /data-action="play-open-slot-menu" data-slot="0"/);
+    assert.match(abilityTurnHtml, /data-action="play-open-slot-menu" data-slot="1"/);
+
+    uiState.battle.playSelectedSlot = 1;
+    const benchSheetHtml = renderBattle();
+    assert.match(benchSheetHtml, /ptcgp-active-sheet/);
+    assert.match(benchSheetHtml, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:1"[^>]*>特性：破空吶喊/);
+    assert.match(benchSheetHtml, /撤退上場/);
+    assert.match(benchSheetHtml, /查看詳情/);
+    assert.doesNotMatch(benchSheetHtml, /play-atk-btn/);
+
+    uiState.battle.playSelectedSlot = 0;
+    const activeAbilitySheetHtml = renderBattle();
+    assert.match(activeAbilitySheetHtml, /ptcgp-active-sheet/);
+    assert.match(activeAbilitySheetHtml, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:0"[^>]*>特性：破空吶喊/);
+    assert.match(activeAbilitySheetHtml, /play-atk-btn/);
+
+    uiState.battle.playSelectedSlot = null;
+    uiState.battle.playSession = liveSession;
+
     assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);
     assert.doesNotMatch(buildPlayDiscardModal(0, liveSession), /\[object Object\]/);
 
@@ -696,6 +756,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(play-arena)', playArenaTurnHtml],
       ['#battle(play-active-sheet)', playArenaActiveMenuHtml],
       ['#battle(play-menu)', playArenaMenuHtml],
+      ['#battle(play-ability-turn)', abilityTurnHtml],
+      ['#battle(play-bench-sheet)', benchSheetHtml],
+      ['#battle(play-active-ability-sheet)', activeAbilitySheetHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
@@ -752,6 +815,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playStrategies = prevPlayStrategies;
     uiState.battle.playSession = prevPlaySession;
     uiState.battle.playActiveMenu = prevPlayActiveMenu;
+    uiState.battle.playSelectedSlot = prevPlaySelectedSlot;
     uiState.battle.playMenuOpen = prevPlayMenuOpen;
     uiState.battle.playShowDrawer = prevPlayShowDrawer;
     uiState.battle.playShowHint = prevPlayShowHint;

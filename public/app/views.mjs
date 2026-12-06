@@ -187,6 +187,7 @@ export const uiState = {
     playShowDrawer: false,
     playMenuOpen: false,
     playActiveMenu: false,
+    playSelectedSlot: null,
     playAbortCtrl: null,
     playAiBusy: false
   },
@@ -1451,6 +1452,9 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
     ? `<div class="play-slot-tools">${tools.map((t) => `<span class="play-tool-tag">${esc(t)}</span>`).join('')}</div>`
     : '';
   const statusHtml = renderPlayStatusPills(slot.status);
+  const slotAbilities = side === 0 && session.phase === 'player_turn' && session.cur === 0 && !dragCtx.aiBusy
+    ? (dragCtx.abilitiesBySlot?.get(slotIdx) || [])
+    : [];
 
   let isTarget = false;
   let actionAttr = '';
@@ -1465,11 +1469,18 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   } else if (resolveArenaSlotTargetKind(session, side, slotIdx, pending)) {
     isTarget = true;
     actionAttr = `data-action="play-pick-target" data-side="${side}" data-slot="${slotIdx}"`;
-  } else if (side === 0 && isActive && session.phase === 'player_turn' && session.cur === 0 && !dragCtx.aiBusy) {
-    actionAttr = `data-action="play-toggle-active-menu"`;
+  } else if (side === 0 && session.phase === 'player_turn' && session.cur === 0 && !dragCtx.aiBusy) {
+    actionAttr = `data-action="play-open-slot-menu" data-slot="${slotIdx}"`;
   } else if (!(session.phase === 'setup' && side === 0 && isActive)) {
     actionAttr = `data-action="inspect-card" data-id="${esc(slot.card.cardId)}"`;
   }
+
+  const hasUsableAbility = !isTarget && slotAbilities.length > 0;
+  const abilityPillHtml = hasUsableAbility
+    ? (slotAbilities.length === 1
+        ? `<button class="ptcgp-ability-pill" type="button" data-action="play-run-action" data-key="${esc(slotAbilities[0].key)}" title="${esc(slotAbilities[0].label)}">特性</button>`
+        : `<button class="ptcgp-ability-pill" type="button" data-action="play-open-slot-menu" data-slot="${slotIdx}" title="選擇特性">特性</button>`)
+    : '';
 
   let dragAttrs = '';
   if (session.phase === 'setup' && side === 0) {
@@ -1484,7 +1495,7 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
 
   return `
     <div
-      class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${dragAttrs ? 'is-draggable' : ''}"
+      class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${hasUsableAbility ? 'has-ability' : ''} ${dragAttrs ? 'is-draggable' : ''}"
       ${dropZoneAttrs}
       ${actionAttr}
       ${dragAttrs}
@@ -1497,6 +1508,7 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
         <strong class="ptcgp-hp-num">${Math.max(0, slot.hp)}</strong>
         <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
       </div>
+      ${abilityPillHtml}
       ${(toolHtml || statusHtml) ? `<div class="ptcgp-slot-tags">${toolHtml}${statusHtml}</div>` : ''}
       ${energyHtml}
     </div>
@@ -1535,6 +1547,12 @@ export function renderPlayArenaSection() {
   const activePlayerCard = s.board[0][0]?.occ ? (state.cardsById.get(s.board[0][0].card.cardId) || s.board[0][0].card.card) : null;
   const legalAttacks = new Map(legal.filter((a) => a.kind === 'attack').map((a) => [a.atkIdx, a]));
   const legalAbilities = legal.filter((a) => a.kind === 'ability');
+  const abilitiesBySlot = new Map();
+  for (const ab of legalAbilities) {
+    const bSlot = Number(ab.boardSlot);
+    if (!abilitiesBySlot.has(bSlot)) abilitiesBySlot.set(bSlot, []);
+    abilitiesBySlot.get(bSlot).push(ab);
+  }
   const legalRetreats = legal.filter((a) => a.kind === 'retreat');
   const legalEnergies = legal.filter((a) => a.kind === 'attach_energy');
 
@@ -1668,10 +1686,22 @@ export function renderPlayArenaSection() {
     return `<span class="ptcgp-cardback" style="--fan-deg:${deg}deg" aria-hidden="true"></span>`;
   }).join('');
 
+  const selectedSlot = uiState.battle.playSelectedSlot != null
+    ? Number(uiState.battle.playSelectedSlot)
+    : (uiState.battle.playActiveMenu ? 0 : null);
+  const selectedSlotData = selectedSlot != null && selectedSlot >= 0 && selectedSlot < 4
+    ? s.board[0][selectedSlot]
+    : null;
+  const selectedSlotCard = selectedSlotData?.occ
+    ? (state.cardsById.get(selectedSlotData.card.cardId) || selectedSlotData.card.card)
+    : null;
+
   const dragCtx = {
     aiBusy: uiState.battle.playAiBusy,
     canRetreat: legalRetreats.length > 0,
-    canAttack: legalAttacks.size > 0
+    canAttack: legalAttacks.size > 0,
+    abilitiesBySlot,
+    selectedSlot
   };
 
   const prizePips = (count, tone) =>
@@ -1683,21 +1713,36 @@ export function renderPlayArenaSection() {
   const aiDiscThumb = aiTopDisc ? (state.cardsById.get(aiTopDisc.cardId) || aiTopDisc.card) : null;
   const activeReady = Boolean(s.board[0][0]?.occ);
 
-  const activeSheetHtml = uiState.battle.playActiveMenu && isPlayerTurn && activePlayerCard
+  const slotUsableAbilities = selectedSlot != null ? (abilitiesBySlot.get(selectedSlot) || []) : [];
+  const slotAbilityUsed = selectedSlot != null && ((s.abilityUsedMask || 0) & (1 << selectedSlot)) !== 0;
+  const slotAbilityBtnsHtml = slotUsableAbilities.length
+    ? slotUsableAbilities.map((ab) => {
+        const abTitle = ab.card?.card?.abilities?.[0]?.name || selectedSlotCard?.abilities?.[0]?.name || '特性';
+        return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">特性：${esc(abTitle)}</button>`;
+      }).join('')
+    : (selectedSlotCard?.abilities?.length
+        ? selectedSlotCard.abilities.map((ab) => (
+            `<button class="play-ability-btn" type="button" disabled>特性：${esc(ab.name || '特性')}${slotAbilityUsed ? ' · 已使用' : ''}</button>`
+          )).join('')
+        : '');
+  const canSwitchBenchSlot = selectedSlot != null && selectedSlot > 0 && legalRetreats.some((r) => r.benchSlot === selectedSlot);
+
+  const activeSheetHtml = selectedSlot != null && isPlayerTurn && selectedSlotCard
     ? `
-      <div class="ptcgp-active-sheet" data-action="play-close-active-menu" role="dialog" aria-label="${esc(activePlayerCard.name)}">
+      <div class="ptcgp-active-sheet" data-action="play-close-active-menu" role="dialog" aria-label="${esc(selectedSlotCard.name)}">
         <div class="ptcgp-active-sheet-card">
-          ${renderCardImgTag(activePlayerCard, 'ptcgp-sheet-img', { eager: true, hiRes: true })}
+          ${renderCardImgTag(selectedSlotCard, 'ptcgp-sheet-img', { eager: true, hiRes: true })}
           <div class="ptcgp-active-sheet-cmds">
-            <div class="play-atk-row">${atkButtonsHtml}</div>
+            ${slotAbilityBtnsHtml ? `<div class="ptcgp-sheet-abilities">${slotAbilityBtnsHtml}</div>` : ''}
+            ${selectedSlot === 0 ? `<div class="play-atk-row">${atkButtonsHtml}</div>` : ''}
             <div class="ptcgp-sheet-sub">
-              ${legalAbilities.filter((ab) => ab.boardSlot === 0).map((ab) => `
-                <button class="play-action-chip is-ability" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">${esc(ab.label)}</button>
-              `).join('')}
-              ${legalRetreats.length ? `
-                <button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退（需 ${effRetreatCost(s, 0)} 能）</button>
-              ` : ''}
-              <button class="play-action-chip is-info" type="button" data-action="inspect-card" data-id="${esc(activePlayerCard.id)}">查看詳情</button>
+              ${selectedSlot === 0 && legalRetreats.length
+                ? `<button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退（需 ${effRetreatCost(s, 0)} 能）</button>`
+                : ''}
+              ${canSwitchBenchSlot
+                ? `<button class="play-action-chip is-retreat" type="button" data-action="play-run-action" data-key="retreat:${selectedSlot}">撤退上場（需 ${effRetreatCost(s, 0)} 能）</button>`
+                : ''}
+              <button class="play-action-chip is-info" type="button" data-action="inspect-card" data-id="${esc(selectedSlotCard.id)}">查看詳情</button>
             </div>
           </div>
         </div>
