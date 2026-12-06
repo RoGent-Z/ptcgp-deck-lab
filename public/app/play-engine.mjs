@@ -1991,7 +1991,30 @@ export function getLegalActions(session, side = session.cur) {
             playable = pairs.length > 0;
             if (playable) { targetType = 'rare_candy'; targets = pairs; }
           }
-        } else if (sub === 2) playable = session.sideTurns[side] >= 2 && evoLock[side] === 0 && libs[side].length > 0;
+        } else if (sub === 2) {
+          const tf = Math.max(0, c.trnCond - 1);
+          const maxHpLim = c.trnVal > 0 ? c.trnVal : 999;
+          const needPrevTurn = c.trnVal === 0;
+          if (evoLock[side] !== 0 || libs[side].length === 0 || (needPrevTurn && session.sideTurns[side] < 2)) {
+            playable = false;
+          } else {
+            const validSlots = [0, 1, 2, 3].filter((s) => {
+              if (!board[side][s].occ) return false;
+              if (needPrevTurn && board[side][s].turnPlaced >= turn) return false;
+              const bc = board[side][s].card;
+              if (!hasType(bc, tf) || board[side][s].maxHp > maxHpLim) return false;
+              if (side === 1) {
+                return libs[side].some((x) => x.isPokemon === 1 && x.stage === bc.stage + 1 && hasType(x, tf) && evoGroupMatches(x, bc));
+              }
+              return true;
+            });
+            playable = validSlots.length > 0;
+            if (playable) {
+              targetType = 'ally';
+              targets = validSlots;
+            }
+          }
+        }
         else if (sub === 3) playable = side === 0 ? board[side][0].occ : (!retreated && countBench(board[side]) > 0 && effRetreatCost(session, side) > 0);
         else if (sub === 4) {
           const benchOpts = [1, 2, 3].filter((s) => board[side][s].occ);
@@ -2789,13 +2812,28 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 2) {
           const tf = Math.max(0, c.trnCond - 1);
           const maxHpLim = c.trnVal > 0 ? c.trnVal : 999;
-          for (let s = 0; s < 4; s++) {
-            if (!board[side][s].occ || board[side][s].turnPlaced >= session.turn) continue;
+          const needPrevTurn = c.trnVal === 0;
+          const candSlots = action.targetSlot != null ? [action.targetSlot] : [0, 1, 2, 3];
+          let evolved = false;
+          for (const s of candSlots) {
+            if (!board[side][s]?.occ) continue;
+            if (needPrevTurn && (session.sideTurns[side] < 2 || board[side][s].turnPlaced >= session.turn)) continue;
             const bc = board[side][s].card;
-            if (!hasType(bc, tf) || bc.hp > maxHpLim) continue;
-            const li = libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === bc.stage + 1 && evoGroupMatches(x, bc));
-            if (li >= 0) { const [evc] = libs[side].splice(li, 1); applyEvolutionToSlot(session, side, s, evc); break; }
+            if (!hasType(bc, tf) || board[side][s].maxHp > maxHpLim) continue;
+            const matches = [];
+            for (let li = 0; li < libs[side].length; li++) {
+              const x = libs[side][li];
+              if (x.isPokemon === 1 && x.stage === bc.stage + 1 && hasType(x, tf) && evoGroupMatches(x, bc)) matches.push(li);
+            }
+            if (matches.length > 0) {
+              const pickLi = matches[session.rng.nextU32() % matches.length];
+              const [evc] = libs[side].splice(pickLi, 1);
+              applyEvolutionToSlot(session, side, s, evc);
+              evolved = true;
+              break;
+            }
           }
+          if (!evolved) pushLog(session, side, '牌庫中沒有可進化的寶可夢', 'trainer');
         } else if (sub === 3) session.retreatDiscount[side] += c.trnVal;
         else if (sub === 4) { const p = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[side]); if (p > 0 && board[side][p]?.occ) swapActiveWithBench(board, side, p); }
         else if (sub === 5) {
@@ -3620,6 +3658,18 @@ function finishTurnCheckup(session) {
       }
     }
   }
+  if (board[foe][0].occ && abActive(board, foe, 0, stadium, turn) && board[foe][0].card.abOp === 9 && board[foe][0].card.abVal === 7 && session.libs[foe].length > 0) {
+    const fc = board[foe][0].card;
+    const matches = [];
+    for (let li = 0; li < session.libs[foe].length; li++) {
+      const x = session.libs[foe][li];
+      if (x.isPokemon === 1 && x.stage === fc.stage + 1 && evoGroupMatches(x, fc)) matches.push(li);
+    }
+    if (matches.length > 0) {
+      const [evc] = session.libs[foe].splice(matches[session.rng.nextU32() % matches.length], 1);
+      applyEvolutionToSlot(session, foe, 0, evc);
+    }
+  }
 
   session.itemLock[cur] = 0;
   session.suppLock[cur] = 0;
@@ -3831,8 +3881,8 @@ export function computePlayDropZones(session, dragSpec) {
               zoneType: 'board',
               side: 0,
               slot: s,
-              label: act.trnKind === 5 ? '裝備道具' : '對其使用',
-              tone: 'cyan',
+              label: act.trnKind === 5 ? '裝備道具' : (act.trnKind === 6 && act.trnSub === 2 ? '從牌庫進化' : '對其使用'),
+              tone: (act.trnKind === 6 && act.trnSub === 2) ? 'gold' : 'cyan',
               action: { ...act, targetSlot: s }
             });
           }

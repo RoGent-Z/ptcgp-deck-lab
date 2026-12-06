@@ -1504,3 +1504,101 @@ test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote
   assert.match(mainSrc, /play-inspector-body/, "main.mjs must live-update #play-inspector-body on desktop hover");
   assert.match(mainSrc, /addEventListener\('pointerover'/, "main.mjs must bind pointerover for 0-flicker desktop card inspection");
 });
+
+test("deck-evolution trainers: Wallace (米可利) works on Turn 1 & newly placed Water<=50HP with gold targets; Quick-Grow Extract (早熟精華) requires prev turn", async () => {
+  const {
+    applyPlayAction,
+    autoSetupPlayer,
+    computePlayDropZones,
+    confirmPlayerSetup,
+    createPlaySession,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+
+  const wallaceDeck = {
+    cards: [
+      { id: "B3b-014", count: 2 }, // Feebas (30 HP Water)
+      { id: "B3b-015", count: 2 }, // Milotic ex (Stage 1 Water)
+      { id: "A1-077", count: 2 },  // Magikarp (30 HP Water)
+      { id: "B1-052", count: 2 },  // Mega Gyarados ex (Stage 1 Water)
+      { id: "B3b-085", count: 2 }, // Wallace (米可利)
+      { id: "B2a-127", count: 2 }, // Suicune ex (140 HP Water — >50 HP must NOT be targeted!)
+      ...Array(8).fill({ id: "P-A-007", count: 1 })
+    ],
+    energy: ["Water"]
+  };
+  const aiDeck = { cards: Array(20).fill({ id: "A1-004", count: 1 }), energy: ["Fire"] };
+
+  const sw = createPlaySession({ playerDeck: wallaceDeck, aiDeck, firstPlayer: 0, cardById, seed: 28 });
+  autoSetupPlayer(sw);
+  confirmPlayerSetup(sw);
+  assert.equal(sw.turn, 1);
+  assert.equal(sw.sideTurns[0], 1);
+
+  const allW = [...sw.hands[0], ...sw.libs[0], ...sw.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const feebas = allW.find((c) => c.cardId === "B3b-014");
+  const magikarp = allW.find((c) => c.cardId === "A1-077");
+  const suicune = allW.find((c) => c.cardId === "B2a-127");
+  const milotic = allW.find((c) => c.cardId === "B3b-015");
+  const megaGyarados = allW.find((c) => c.cardId === "B1-052");
+  const wallace = allW.find((c) => c.cardId === "B3b-085");
+
+  // Turn 1 board: Active Feebas (30 HP), Bench 1 Suicune ex (140 HP), Bench 2 Magikarp placed THIS Turn 1
+  sw.board[0][0] = { occ: true, card: feebas, hp: 30, maxHp: 30, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  sw.board[0][1] = { occ: true, card: suicune, hp: 140, maxHp: 140, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sw.board[0][2] = { occ: true, card: magikarp, hp: 30, maxHp: 30, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  sw.board[0][3] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  sw.hands[0] = [wallace];
+  sw.libs[0] = [milotic, megaGyarados];
+
+  const wAct = getLegalActions(sw, 0).find((a) => a.kind === "trainer" && a.uid === wallace.uid);
+  assert.ok(wAct, "Wallace (米可利) MUST be playable on Turn 1!");
+  assert.equal(wAct.targetType, "ally");
+  assert.deepEqual(wAct.targets, [0, 2], "Wallace must target Feebas (0) and newly placed Magikarp (2), excluding Suicune ex (>50 HP)");
+
+  const wDrops = computePlayDropZones(sw, { kind: "hand", uid: wallace.uid });
+  assert.equal(wDrops.length, 2);
+  assert.ok(wDrops.every((d) => d.tone === "gold" && d.zoneType === "board"), "Wallace drop zones must glow gold");
+
+  // Evolve newly placed Bench slot 2 Magikarp -> Mega Gyarados ex on Turn 1!
+  applyPlayAction(sw, 0, { ...wAct, targetSlot: 2 });
+  assert.equal(sw.board[0][2].card.cardId, "B1-052", "Wallace must evolve chosen Bench Magikarp directly into Mega Gyarados ex from deck on Turn 1");
+  assert.equal(sw.libs[0].some((c) => c.uid === megaGyarados.uid), false, "Evolved card must be removed from deck");
+
+  // Quick-Grow Extract (B1a-067 早熟精華): blocked on Turn 1 & newly placed Grass, works on Turn 3+ with target selection
+  const grassDeck = {
+    cards: [
+      { id: "A1-001", count: 2 },  // Bulbasaur (Grass Basic)
+      { id: "A1-002", count: 2 },  // Ivysaur (Grass Stage 1)
+      { id: "B1a-067", count: 2 }, // Quick-Grow Extract (早熟精華)
+      ...Array(14).fill({ id: "P-A-007", count: 1 })
+    ],
+    energy: ["Grass"]
+  };
+  const sg = createPlaySession({ playerDeck: grassDeck, aiDeck, firstPlayer: 0, cardById, seed: 29 });
+  autoSetupPlayer(sg);
+  confirmPlayerSetup(sg);
+  const allG = [...sg.hands[0], ...sg.libs[0], ...sg.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const bulba1 = allG.filter((c) => c.cardId === "A1-001")[0];
+  const bulba2 = allG.filter((c) => c.cardId === "A1-001")[1];
+  const ivy = allG.find((c) => c.cardId === "A1-002");
+  const extract = allG.find((c) => c.cardId === "B1a-067");
+  sg.board[0][0] = { occ: true, card: bulba1, hp: bulba1.hp, maxHp: bulba1.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  sg.hands[0] = [extract];
+  sg.libs[0] = [ivy];
+  assert.equal(getLegalActions(sg, 0).some((a) => a.uid === extract.uid), false, "Quick-Grow Extract MUST be blocked on Turn 1");
+
+  // Advance to player's 2nd turn (turn 3, sideTurns[0] = 2): slot 0 eligible, newly placed slot 1 NOT eligible
+  sg.turn = 3;
+  sg.sideTurns[0] = 2;
+  sg.board[0][1] = { occ: true, card: bulba2, hp: bulba2.hp, maxHp: bulba2.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 3 };
+  const eAct = getLegalActions(sg, 0).find((a) => a.kind === "trainer" && a.uid === extract.uid);
+  assert.ok(eAct, "Quick-Grow Extract must be playable on Turn 3+ for previous-turn Grass Pokemon");
+  assert.deepEqual(eAct.targets, [0], "Quick-Grow Extract must exclude newly placed Turn 3 Bulbasaur on slot 1");
+  applyPlayAction(sg, 0, { ...eAct, targetSlot: 0 });
+  assert.equal(sg.board[0][0].card.cardId, "A1-002", "Quick-Grow Extract must evolve slot 0 Bulbasaur into Ivysaur from deck");
+});
