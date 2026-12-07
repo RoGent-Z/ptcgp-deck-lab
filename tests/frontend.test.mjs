@@ -664,12 +664,15 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArenaTurnHtml, /class="play-desktop-cmds"/);
     assert.match(playArenaTurnHtml, /class="play-rail-hud"/);
     assert.match(playArenaTurnHtml, /class="play-rail-medallions"/);
+    assert.match(playArenaTurnHtml, /class="ptcgp-pip-ball" src="assets\/energy\/trainer\.png"/);
+    assert.match(playArenaTurnHtml, /class="ptcgp-hud-sprites poke-sprites"/);
+    assert.match(playArenaTurnHtml, /shape-rendering="crispEdges"/);
     assert.match(playArenaTurnHtml, /data-card-id="/);
     assert.match(playArenaTurnHtml, /class="ptcgp-opp-ez"[^>]*data-energy-type="[a-z]+"/);
     assert.match(playArenaTurnHtml, /class="play-energy-zone ptcgp-ez"[^>]*data-energy-type="[a-z]+"/);
     assert.match(playArenaTurnHtml, /play-energy-zone/);
     assert.match(playArenaTurnHtml, /首回合先攻不可附能/);
-    assert.match(playArenaTurnHtml, /結束回合/);
+    assert.match(playArenaTurnHtml, /<span class="px-caret" aria-hidden="true">▶<\/span>結束回合/);
     assert.match(playArenaTurnHtml, /play-log-list/);
     assert.match(playArenaTurnHtml, /ptcgp-hud-tab/);
     assert.doesNotMatch(playArenaTurnHtml, /ptcgp-cmd-dock/);
@@ -682,6 +685,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     const inspectorHtml = renderPlayInspectorBody();
     assert.match(inspectorHtml, /class="play-insp-head is-hero"/);
     assert.match(inspectorHtml, /class="play-insp-img"[^>]*high\.webp/);
+    assert.match(inspectorHtml, /assets\/pokemon\/dragonite\.png/);
     assert.match(inspectorHtml, /class="play-insp-move is-attack"/);
     assert.match(inspectorHtml, /快龍/);
     assert.doesNotMatch(inspectorHtml, /<p\b/);
@@ -736,8 +740,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
 
     const abilityTurnHtml = renderBattle();
     assert.match(abilityTurnHtml, /has-ability/);
-    assert.match(abilityTurnHtml, /ptcgp-ability-pill"[^>]*>✦ 特性<\/button>/);
-    assert.match(abilityTurnHtml, /play-desktop-abilities">[\s\S]*?>✦ 騎拉帝納ex · 破空吶喊<\/button>/);
+    assert.match(abilityTurnHtml, /ptcgp-ability-pill"[^>]*><span class="px-caret" aria-hidden="true">▶<\/span>特性<\/button>/);
+    assert.match(abilityTurnHtml, /play-desktop-abilities">[\s\S]*?><span class="px-caret" aria-hidden="true">▶<\/span>騎拉帝納ex · 破空吶喊<\/button>/);
+    assert.doesNotMatch(abilityTurnHtml, /✦/);
     assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:0"/);
     assert.match(abilityTurnHtml, /data-action="play-run-action" data-key="ab:1"/);
     assert.match(abilityTurnHtml, /data-action="play-open-slot-menu" data-slot="0"/);
@@ -747,7 +752,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     const benchSheetHtml = renderBattle();
     const benchSheetSlice = benchSheetHtml.match(/<div class="ptcgp-active-sheet"[\s\S]*?<\/section>/)?.[0] || '';
     assert.match(benchSheetSlice, /ptcgp-active-sheet/);
-    assert.match(benchSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:1"[^>]*>特性：破空吶喊/);
+    assert.match(benchSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:1"[^>]*><span class="px-caret" aria-hidden="true">▶<\/span>特性：破空吶喊/);
     assert.match(benchSheetSlice, /撤退上場/);
     assert.match(benchSheetSlice, /查看詳情/);
     assert.doesNotMatch(benchSheetSlice, /play-atk-btn/);
@@ -756,8 +761,21 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     const activeAbilitySheetHtml = renderBattle();
     const activeSheetSlice = activeAbilitySheetHtml.match(/<div class="ptcgp-active-sheet"[\s\S]*?<\/section>/)?.[0] || '';
     assert.match(activeSheetSlice, /ptcgp-active-sheet/);
-    assert.match(activeSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:0"[^>]*>特性：破空吶喊/);
+    assert.match(activeSheetSlice, /play-ability-btn is-ready"[^>]*data-action="play-run-action" data-key="ab:0"[^>]*><span class="px-caret" aria-hidden="true">▶<\/span>特性：破空吶喊/);
     assert.match(activeSheetSlice, /play-atk-btn/);
+
+    // Ready attack button shows SwSh pixel caret before .play-atk-name
+    const prevTurn = abilitySession.turn;
+    const prevEnergy = abilitySession.board[0][0].energy;
+    const prevEpack = abilitySession.board[0][0].ePack;
+    abilitySession.turn = 3;
+    abilitySession.board[0][0].energy = 4;
+    abilitySession.board[0][0].ePack = 4 << 16;
+    const readyAtkHtml = renderBattle();
+    assert.match(readyAtkHtml, /play-atk-btn is-ready"[\s\S]*?<span class="px-caret" aria-hidden="true">▶<\/span>\s*<strong class="play-atk-name">/);
+    abilitySession.turn = prevTurn;
+    abilitySession.board[0][0].energy = prevEnergy;
+    abilitySession.board[0][0].ePack = prevEpack;
 
     // Finished result overlay & target banner must render INSIDE .ptcgp-mat and clamp points <= 3
     uiState.battle.playSelectedSlot = null;
@@ -776,6 +794,26 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     abilitySession.phase = 'need_promote';
     const promoteHtml = renderBattle();
     assert.ok(promoteHtml.indexOf('ptcgp-mat-overlay is-banner') > promoteHtml.indexOf('<section class="ptcgp-mat play-board"'));
+
+    abilitySession.phase = 'need_energy_pick';
+    abilitySession.pendingEnergyPick = {
+      sourceName: '鳳王ex',
+      queue: [{ etype: 1, count: 1 }, { etype: 2, count: 1 }, { etype: 3, count: 1 }],
+      options: [1, 2]
+    };
+    const energyPickHtml = renderBattle();
+    assert.match(energyPickHtml, /選擇附能對象/);
+    assert.match(energyPickHtml, /選擇附能/);
+    assert.match(energyPickHtml, /ptcgp-mat-overlay is-banner/);
+    assert.match(energyPickHtml, /ptcgp-banner-energy/);
+    assert.match(energyPickHtml, /鳳王ex — 請點選寶可夢附著/);
+    assert.match(energyPickHtml, /assets\/energy\/fire\.png/);
+    assert.match(energyPickHtml, /剩餘 3 顆/);
+    assert.match(energyPickHtml, /data-action="play-pick-energy" data-slot="1"/);
+    assert.match(energyPickHtml, /data-action="play-pick-energy" data-slot="2"/);
+    assert.doesNotMatch(energyPickHtml, /data-action="play-pick-energy" data-slot="0"/);
+    abilitySession.pendingEnergyPick = null;
+
     abilitySession.phase = prevPhase;
     abilitySession.winner = prevWinner;
     abilitySession.points = prevPts;

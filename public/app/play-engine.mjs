@@ -1238,6 +1238,7 @@ function checkGameOutcome(session) {
     session.phase = 'finished';
     session.pendingPromoteSide = null;
     session.pendingGust = null;
+    session.pendingEnergyPick = null;
     session.pendingNextTurnSide = null;
     session.pendingEndTurnCheckup = false;
     if (conds0 > conds1) {
@@ -1427,6 +1428,7 @@ export function createPlaySession({
     winner: null,
     pendingPromoteSide: null,
     pendingGust: null,
+    pendingEnergyPick: null,
     pendingNextTurnSide: null,
     pendingEndTurnCheckup: false,
     autoPromotePlayer: false,
@@ -1647,7 +1649,7 @@ function beginTurn(session, side) {
 }
 
 export function getLegalActions(session, side = session.cur) {
-  if (session.phase === 'finished' || session.phase === 'setup') return [];
+  if (session.phase === 'finished' || session.phase === 'setup' || session.phase === 'need_energy_pick') return [];
   const { board, hands, libs, points, stadium, turn, supporterUsed, retreated, energyAttached, turnEnergyType, evoLock, itemLock, suppLock } = session;
   const foe = 1 - side;
   const healBlocked = healingBlocked(board);
@@ -2967,9 +2969,10 @@ export function applyPlayAction(session, side, action) {
   }
 
   if (checkGameOutcome(session)) return { endedTurn: false };
-  if (session.pendingGust || session.pendingPromoteSide != null) {
+  if (session.pendingEnergyPick || session.pendingGust || session.pendingPromoteSide != null) {
     if (endTurnNow) session.pendingEndTurnCheckup = true;
-    if (session.pendingGust) session.phase = 'need_gust_pick';
+    if (session.pendingEnergyPick) session.phase = 'need_energy_pick';
+    else if (session.pendingGust) session.phase = 'need_gust_pick';
     return { endedTurn: false };
   }
   if (endTurnNow) finishTurnCheckup(session);
@@ -3448,29 +3451,145 @@ function executeAttackAction(session, cur, foe, action) {
         else if (mode === 4) { for (let s = 1; s < 4; s++) if (board[cur][s].occ) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h); }
       } else if (op === 13) {
         const cnt = p0;
+        const atkEff = atkC.card?.attacks?.[atkIdx]?.effect || '';
+        const manualBenchPick = cur === 0 && !session.autoPromotePlayer;
+        const pickBestEligible = (opts) => {
+          if (!opts.length) return -1;
+          const pref = bestBenchPromote(board[cur]);
+          return opts.includes(pref) ? pref : opts[0];
+        };
         if (p1 === 0) {
           if (aet === 251) { slotAddE(atkSlot, 2, 1); slotAddE(atkSlot, 3, 1); }
           else slotAddE(atkSlot, aet === 255 ? pickNeededEtype(atkSlot, session.deckEmask[cur]) : aet, cnt);
         } else if (p1 === 1 || p1 === 6) {
-          const prom = bestBenchPromote(board[cur]);
-          if (prom > 0 && (p1 === 1 || session.rng.flipCoin(session))) slotAddE(board[cur][prom], aet === 252 ? (session.rng.nextU32() % 8) : (aet === 255 ? pickNeededEtype(board[cur][prom], session.deckEmask[cur]) : aet), cnt);
+          if (p1 === 1 || session.rng.flipCoin(session)) {
+            const needBasic = atkEff.includes('基礎寶可夢');
+            const needTyped = aet < 8 && (
+              atkEff.includes('備戰區的[')
+              || atkEff.includes('備戰區的1隻[')
+              || atkEff.includes('備戰區的水寶可夢')
+              || atkEff.includes('備戰區的超寶可夢')
+            );
+            const eligible = [1, 2, 3].filter((s) => (
+              board[cur][s].occ
+              && (!needBasic || board[cur][s].card.stage === 0)
+              && (!needTyped || hasType(board[cur][s].card, aet))
+            ));
+            if (eligible.length > 0) {
+              const etVal = aet === 252
+                ? (session.rng.nextU32() % 8)
+                : (aet === 255 ? pickNeededEtype(board[cur][eligible[0]], session.deckEmask[cur]) : aet);
+              if (manualBenchPick && eligible.length >= 2) {
+                session.pendingEnergyPick = {
+                  sourceName: atkC.name,
+                  queue: [{ etype: etVal, count: Math.max(1, cnt) }],
+                  options: eligible
+                };
+              } else {
+                const tgt = pickBestEligible(eligible);
+                const addCnt = Math.max(1, cnt);
+                slotAddE(board[cur][tgt], etVal, addCnt);
+                pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}透過「${atkC.name}」為「${board[cur][tgt].card.name}」附著了 ${addCnt} 顆[${ENERGY_ZH[etVal] || '無'}]能量`, 'energy');
+              }
+            }
+          }
         } else if (p1 === 2) {
-          let added = 0;
-          for (let s = 1; s < 4 && added < 2; s++) if (board[cur][s].occ) { slotAddE(board[cur][s], aet === 255 ? pickNeededEtype(board[cur][s], session.deckEmask[cur]) : aet, 1); added++; }
+          const eligible = [1, 2, 3].filter((s) => board[cur][s].occ);
+          if (manualBenchPick && eligible.length >= 3) {
+            const etVal = aet === 255 ? pickNeededEtype(board[cur][eligible[0]], session.deckEmask[cur]) : aet;
+            session.pendingEnergyPick = {
+              sourceName: atkC.name,
+              queue: [{ etype: etVal, count: 1 }, { etype: etVal, count: 1 }],
+              options: eligible,
+              uniqueSlots: true
+            };
+          } else {
+            let added = 0;
+            for (const s of eligible) {
+              if (added >= 2) break;
+              const etVal = aet === 255 ? pickNeededEtype(board[cur][s], session.deckEmask[cur]) : aet;
+              slotAddE(board[cur][s], etVal, 1);
+              added++;
+            }
+          }
         } else if (p1 === 3 || p1 === 4) {
           let h = 0; for (let k = 0; k < 3 && session.rng.flipCoin(session); k++) h++;
           if (h === 0 && hasVictini) { hasVictini = false; for (let k = 0; k < 3 && session.rng.flipCoin(session); k++) h++; }
-          const tgt = p1 === 3 ? bestBenchPromote(board[cur]) : 0;
-          if (h > 0 && tgt >= 0 && board[cur][tgt]?.occ) slotAddE(board[cur][tgt], aet === 255 ? pickNeededEtype(board[cur][tgt], session.deckEmask[cur]) : aet, h);
+          pushLog(session, cur, `「${atkC.name}」擲出 ${h} 次正面`, 'coin');
+          if (h > 0) {
+            if (p1 === 4) {
+              if (board[cur][0].occ) {
+                const etVal = aet === 255 ? pickNeededEtype(board[cur][0], session.deckEmask[cur]) : aet;
+                slotAddE(board[cur][0], etVal, h);
+              }
+            } else {
+              const eligible = [1, 2, 3].filter((s) => board[cur][s].occ && (aet >= 8 || hasType(board[cur][s].card, aet)));
+              if (manualBenchPick && eligible.length >= 2) {
+                const etVal = aet === 255 ? pickNeededEtype(board[cur][eligible[0]], session.deckEmask[cur]) : aet;
+                session.pendingEnergyPick = {
+                  sourceName: atkC.name,
+                  queue: Array.from({ length: h }, () => ({ etype: etVal, count: 1 })),
+                  options: eligible
+                };
+              } else if (eligible.length >= 1) {
+                const tgt = pickBestEligible(eligible);
+                const etVal = aet === 255 ? pickNeededEtype(board[cur][tgt], session.deckEmask[cur]) : aet;
+                slotAddE(board[cur][tgt], etVal, h);
+                pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}透過「${atkC.name}」為「${board[cur][tgt].card.name}」附著了 ${h} 顆[${ENERGY_ZH[etVal] || '無'}]能量`, 'energy');
+              }
+            }
+          }
         } else if (p1 === 5 && session.rng.flipCoin(session)) {
           slotAddE(atkSlot, aet === 255 ? pickNeededEtype(atkSlot, session.deckEmask[cur]) : aet, cnt);
         } else if (p1 === 7) {
-          const prom = bestBenchPromote(board[cur]); const tgt = prom > 0 ? prom : 0;
-          if (aet === 250) { slotAddE(board[cur][tgt], 1, 1); slotAddE(board[cur][tgt], 2, 1); slotAddE(board[cur][tgt], 3, 1); }
-          else slotAddE(board[cur][tgt], aet === 255 ? pickNeededEtype(board[cur][tgt], session.deckEmask[cur]) : aet, cnt);
+          if (aet === 250) {
+            const eligible = [1, 2, 3].filter((s) => board[cur][s].occ && board[cur][s].card.stage === 0);
+            if (manualBenchPick && eligible.length >= 2) {
+              session.pendingEnergyPick = {
+                sourceName: atkC.name,
+                queue: [{ etype: 1, count: 1 }, { etype: 2, count: 1 }, { etype: 3, count: 1 }],
+                options: eligible
+              };
+            } else if (eligible.length === 1 || (!manualBenchPick && eligible.length >= 1)) {
+              const tgt = pickBestEligible(eligible);
+              slotAddE(board[cur][tgt], 1, 1);
+              slotAddE(board[cur][tgt], 2, 1);
+              slotAddE(board[cur][tgt], 3, 1);
+              pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}透過「${atkC.name}」為「${board[cur][tgt].card.name}」附著了 [火]、[水]、[雷] 能量各 1 顆`, 'energy');
+            } else {
+              pushLog(session, cur, `備戰區沒有基礎寶可夢可供「${atkC.name}」附著能量`, 'energy');
+            }
+          } else {
+            const eligible = [0, 1, 2, 3].filter((s) => board[cur][s].occ && (aet >= 8 || hasType(board[cur][s].card, aet)));
+            if (manualBenchPick && eligible.length >= 2) {
+              const etVal = aet === 255 ? pickNeededEtype(board[cur][eligible[0]], session.deckEmask[cur]) : aet;
+              session.pendingEnergyPick = {
+                sourceName: atkC.name,
+                queue: Array.from({ length: Math.max(1, cnt) }, () => ({ etype: etVal, count: 1 })),
+                options: eligible
+              };
+            } else if (eligible.length >= 1) {
+              const tgt = pickBestEligible(eligible);
+              const etVal = aet === 255 ? pickNeededEtype(board[cur][tgt], session.deckEmask[cur]) : aet;
+              slotAddE(board[cur][tgt], etVal, Math.max(1, cnt));
+              pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}透過「${atkC.name}」為「${board[cur][tgt].card.name}」附著了 ${Math.max(1, cnt)} 顆[${ENERGY_ZH[etVal] || '無'}]能量`, 'energy');
+            }
+          }
         } else if (p1 === 8) {
-          const prom = bestBenchPromote(board[cur]);
-          if (prom > 0 && atkSlot.energy > 0) slotMoveTypedE(atkSlot, board[cur][prom], aet, cnt);
+          const eligible = [1, 2, 3].filter((s) => board[cur][s].occ);
+          if (eligible.length > 0 && atkSlot.energy > 0) {
+            if (manualBenchPick && eligible.length >= 2 && atkSlot.hp > 0) {
+              const dispEt = aet < 8 ? aet : 9;
+              session.pendingEnergyPick = {
+                sourceName: atkC.name,
+                queue: [{ etype: dispEt, count: cnt, fromSlot: 0, moveEtype: aet }],
+                options: eligible
+              };
+            } else {
+              const tgt = pickBestEligible(eligible);
+              if (tgt > 0) slotMoveTypedE(atkSlot, board[cur][tgt], aet, cnt);
+            }
+          }
         }
       } else if (op === 14) {
         if (p1 === 0) atkSlot.shield += p0;
@@ -3775,6 +3894,50 @@ export function resolveGustChoice(session, benchSlot) {
   swapActiveWithBench(session.board, 0, benchSlot);
   pushLog(session, 0, `你選擇讓「${session.board[0][0].card.name}」換上戰鬥場`, 'switch');
   session.pendingGust = null;
+  if (session.pendingEndTurnCheckup) {
+    session.pendingEndTurnCheckup = false;
+    finishTurnCheckup(session);
+  } else {
+    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
+  }
+  return true;
+}
+
+export function applyPlayerEnergyPick(session, slotIdx) {
+  const pick = session?.pendingEnergyPick;
+  if (!pick || session.phase !== 'need_energy_pick') return false;
+  if (!Array.isArray(pick.options) || !pick.options.includes(slotIdx)) return false;
+  const sl = session.board[0][slotIdx];
+  if (!sl?.occ || !Array.isArray(pick.queue) || !pick.queue.length) return false;
+
+  const item = pick.queue.shift();
+  const srcName = pick.sourceName || '招式效果';
+  if (item.fromSlot != null) {
+    const srcSlot = session.board[0][item.fromSlot];
+    if (srcSlot?.occ && srcSlot.energy > 0) {
+      const moved = slotMoveTypedE(srcSlot, sl, item.moveEtype ?? item.etype, item.count);
+      pushLog(session, 0, `你透過「${srcName}」將 ${moved} 顆能量改附給「${sl.card.name}」`, 'energy');
+    }
+  } else {
+    slotAddE(sl, item.etype, item.count);
+    pushLog(session, 0, `你透過「${srcName}」為「${sl.card.name}」附著了 ${item.count} 顆[${ENERGY_ZH[item.etype] || '無'}]能量`, 'energy');
+  }
+
+  pick.options = pick.options.filter((s) => session.board[0][s]?.occ && (!pick.uniqueSlots || s !== slotIdx));
+  if (pick.queue.length > 0 && pick.options.length > 0) {
+    return true;
+  }
+
+  session.pendingEnergyPick = null;
+  if (checkGameOutcome(session)) return true;
+  if (session.pendingPromoteSide != null) {
+    session.phase = 'need_promote';
+    return true;
+  }
+  if (session.pendingGust) {
+    session.phase = 'need_gust_pick';
+    return true;
+  }
   if (session.pendingEndTurnCheckup) {
     session.pendingEndTurnCheckup = false;
     finishTurnCheckup(session);

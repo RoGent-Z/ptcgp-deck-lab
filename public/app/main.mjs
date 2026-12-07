@@ -73,6 +73,7 @@ import {
 } from './battle.mjs';
 import {
   applyPlayAction,
+  applyPlayerEnergyPick,
   autoSetupPlayer,
   computePlayDropZones,
   confirmPlayerSetup,
@@ -693,16 +694,16 @@ function findDropAtPoint(drag, x, y) {
 }
 
 const ENERGY_BEAM_PALETTE = {
-  grass: { accent: '#4ade80', glow: '#22c55e' },
-  fire: { accent: '#f97316', glow: '#ea580c' },
-  water: { accent: '#38bdf8', glow: '#0284c7' },
-  lightning: { accent: '#facc15', glow: '#eab308' },
-  psychic: { accent: '#c084fc', glow: '#9333ea' },
-  fighting: { accent: '#fb923c', glow: '#ea580c' },
-  darkness: { accent: '#2dd4bf', glow: '#0d9488' },
-  metal: { accent: '#cbd5e1', glow: '#94a3b8' },
-  dragon: { accent: '#fbbf24', glow: '#d97706' },
-  colorless: { accent: '#e2e8f0', glow: '#94a3b8' }
+  grass: { accent: '#157a3d', glow: '#0f5c2e' },
+  fire: { accent: '#d62828', glow: '#8f1414' },
+  water: { accent: '#0284c7', glow: '#0369a1' },
+  lightning: { accent: '#eab308', glow: '#a16207' },
+  psychic: { accent: '#9333ea', glow: '#6b21a8' },
+  fighting: { accent: '#c2410c', glow: '#9a3412' },
+  darkness: { accent: '#0f766e', glow: '#115e59' },
+  metal: { accent: '#64748b', glow: '#475569' },
+  dragon: { accent: '#d97706', glow: '#b45309' },
+  colorless: { accent: '#52524d', glow: '#141414' }
 };
 
 function renderEnergyDragBeam(drag, clientX, clientY) {
@@ -713,31 +714,31 @@ function renderEnergyDragBeam(drag, clientX, clientY) {
   const mr = mat.getBoundingClientRect();
   if (!mr.width || !mr.height) return;
   const orbRect = drag.srcEl.getBoundingClientRect();
-  const ox = orbRect.left + orbRect.width / 2 - mr.left;
-  const oy = orbRect.top + orbRect.height / 2 - mr.top;
-  const tx = clientX - mr.left;
-  const ty = clientY - mr.top;
+  const ox = Math.round(orbRect.left + orbRect.width / 2 - mr.left);
+  const oy = Math.round(orbRect.top + orbRect.height / 2 - mr.top);
+  const tx = Math.round(clientX - mr.left);
+  const ty = Math.round(clientY - mr.top);
   const dx = tx - ox;
   const dy = ty - oy;
   const len = Math.hypot(dx, dy);
-  const bend = Math.min(28, len * 0.08);
-  const cx = (ox + tx) / 2 + (len > 1 ? (-dy / len) * bend : 0);
-  const cy = (oy + ty) / 2 + (len > 1 ? (dx / len) * bend : 0);
-  const d = `M ${ox.toFixed(1)} ${oy.toFixed(1)} Q ${cx.toFixed(1)} ${cy.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)}`;
+  const bend = Math.min(24, len * 0.06);
+  const cx = Math.round((ox + tx) / 2 + (len > 1 ? (-dy / len) * bend : 0));
+  const cy = Math.round((oy + ty) / 2 + (len > 1 ? (dx / len) * bend : 0));
+  const d = `M ${ox} ${oy} Q ${cx} ${cy} ${tx} ${ty}`;
   const eKey = drag.energyKey || ENERGY_KEYS[uiState.battle.playSession?.turnEnergyType] || 'water';
   const pal = ENERGY_BEAM_PALETTE[eKey] || ENERGY_BEAM_PALETTE.water;
   svg.dataset.energyType = eKey;
-  svg.setAttribute('viewBox', `0 0 ${mr.width.toFixed(1)} ${mr.height.toFixed(1)}`);
+  svg.setAttribute('shape-rendering', 'crispEdges');
+  svg.setAttribute('viewBox', `0 0 ${Math.round(mr.width)} ${Math.round(mr.height)}`);
   svg.innerHTML = `
-    <path d="${d}" fill="none" stroke="${pal.glow}" stroke-opacity="0.34" stroke-width="16" stroke-linecap="round" />
-    <path d="${d}" fill="none" stroke="${pal.accent}" stroke-opacity="0.78" stroke-width="6.2" stroke-linecap="round" />
-    <path d="${d}" fill="none" stroke="#ffffff" stroke-opacity="0.96" stroke-width="2.4" stroke-linecap="round" />
-    <circle cx="${ox.toFixed(1)}" cy="${oy.toFixed(1)}" r="8.5" fill="${pal.accent}" fill-opacity="0.52" />
-    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="15" fill="none" stroke="${pal.accent}" stroke-opacity="0.72" stroke-width="2.5">
-      <animate attributeName="r" values="11;19;11" dur="0.9s" repeatCount="indefinite" />
-      <animate attributeName="stroke-opacity" values="0.88;0.22;0.88" dur="0.9s" repeatCount="indefinite" />
-    </circle>
-    <circle cx="${tx.toFixed(1)}" cy="${ty.toFixed(1)}" r="6" fill="#ffffff" fill-opacity="0.94" stroke="${pal.accent}" stroke-width="2.2" />
+    <path d="${d}" fill="none" stroke="#141414" stroke-width="7" stroke-linecap="square" opacity="1" shape-rendering="crispEdges" />
+    <path d="${d}" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="square" opacity="1" shape-rendering="crispEdges" />
+    <path d="${d}" fill="none" stroke="${pal.accent}" stroke-width="2.5" stroke-dasharray="6 4" stroke-linecap="square" opacity="1" shape-rendering="crispEdges" />
+    <rect x="${ox - 6}" y="${oy - 6}" width="12" height="12" fill="#ffffff" stroke="#141414" stroke-width="2" opacity="1" shape-rendering="crispEdges" />
+    <rect x="${ox - 3}" y="${oy - 3}" width="6" height="6" fill="${pal.accent}" opacity="1" shape-rendering="crispEdges" />
+    <rect x="${tx - 10}" y="${ty - 10}" width="20" height="20" fill="none" stroke="#141414" stroke-width="4" opacity="1" shape-rendering="crispEdges" />
+    <rect x="${tx - 10}" y="${ty - 10}" width="20" height="20" fill="none" stroke="${pal.accent}" stroke-width="2" opacity="1" shape-rendering="crispEdges" />
+    <rect x="${tx - 3}" y="${ty - 3}" width="6" height="6" fill="#ffffff" stroke="#141414" stroke-width="1.5" opacity="1" shape-rendering="crispEdges" />
   `;
 }
 
@@ -2133,6 +2134,19 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-pick-energy') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_energy_pick') return;
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
+    if (applyPlayerEnergyPick(s, Number(el.dataset.slot))) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
   if (action === 'play-toggle-menu') {
     uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
     refreshPlayView();
@@ -2551,7 +2565,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;

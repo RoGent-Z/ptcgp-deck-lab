@@ -28,6 +28,7 @@ import {
   esc,
   expandDeckCards,
   getDeckPokemonCandidates,
+  getPokemonSpriteSlug,
   getPokemonSpriteUrl,
   renderCardFace,
   renderCardImgTag,
@@ -1469,6 +1470,9 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   } else if (session.phase === 'need_gust_pick' && side === 0 && slotIdx > 0 && (!session.pendingGust?.options || session.pendingGust.options.includes(slotIdx))) {
     isTarget = true;
     actionAttr = `data-action="play-gust" data-slot="${slotIdx}"`;
+  } else if (session.phase === 'need_energy_pick' && side === 0 && Array.isArray(session.pendingEnergyPick?.options) && session.pendingEnergyPick.options.includes(slotIdx)) {
+    isTarget = true;
+    actionAttr = `data-action="play-pick-energy" data-slot="${slotIdx}"`;
   } else if (resolveArenaSlotTargetKind(session, side, slotIdx, pending)) {
     isTarget = true;
     actionAttr = `data-action="play-pick-target" data-side="${side}" data-slot="${slotIdx}"`;
@@ -1481,8 +1485,8 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   const hasUsableAbility = !isTarget && slotAbilities.length > 0;
   const abilityPillHtml = hasUsableAbility
     ? (slotAbilities.length === 1
-        ? `<button class="ptcgp-ability-pill" type="button" data-action="play-run-action" data-key="${esc(slotAbilities[0].key)}" title="${esc(slotAbilities[0].label)}">✦ 特性</button>`
-        : `<button class="ptcgp-ability-pill" type="button" data-action="play-open-slot-menu" data-slot="${slotIdx}" title="選擇特性">✦ 特性</button>`)
+        ? `<button class="ptcgp-ability-pill" type="button" data-action="play-run-action" data-key="${esc(slotAbilities[0].key)}" title="${esc(slotAbilities[0].label)}"><span class="px-caret" aria-hidden="true">▶</span>特性</button>`
+        : `<button class="ptcgp-ability-pill" type="button" data-action="play-open-slot-menu" data-slot="${slotIdx}" title="選擇特性"><span class="px-caret" aria-hidden="true">▶</span>特性</button>`)
     : '';
 
   let dragAttrs = '';
@@ -1575,6 +1579,10 @@ export function renderPlayInspectorBody() {
   const typesHtml = card.type === 'trainer'
     ? renderEnergyToken('trainer', 'sm')
     : cardPrimaryTypes(card).map((t) => renderEnergyToken(t.key, 'sm')).join('');
+  const pokeSlug = card.type === 'pokemon' ? getPokemonSpriteSlug(card, state.spriteMap) : '';
+  const pokeSpriteHtml = pokeSlug
+    ? renderPokemonSprites([{ slug: pokeSlug, name: card.name }], 'sm')
+    : '';
   const stageOrSub = card.type === 'pokemon'
     ? (STAGE_LABELS[String(card.stage || '').toLowerCase()] || '寶可夢')
     : (TRAINER_LABELS[String(card.subtype || '').toLowerCase()] || '訓練家');
@@ -1620,6 +1628,7 @@ export function renderPlayInspectorBody() {
       <div class="play-insp-meta">
         <div class="play-insp-title-row">
           <span class="tokens-inline">${typesHtml}</span>
+          ${pokeSpriteHtml}
           <strong class="play-insp-name">${esc(card.name)}</strong>
         </div>
         <div class="play-insp-sub">
@@ -1635,6 +1644,31 @@ export function renderPlayInspectorBody() {
       ${trnHtml}
     </div>
   `;
+}
+
+function resolvePlaySideHudSprites(session, side) {
+  const pool = Array.isArray(session?.originDecks?.[side]) && session.originDecks[side].length
+    ? session.originDecks[side]
+    : [
+        ...(session?.board?.[side] || []).filter((x) => x?.occ && x.card).map((x) => x.card),
+        ...(session?.hands?.[side] || []),
+        ...(session?.libs?.[side] || []),
+        ...(session?.discards?.[side] || [])
+      ];
+  const countById = new Map();
+  for (const item of pool) {
+    const cid = item?.cardId || item?.id;
+    if (!cid) continue;
+    countById.set(cid, (countById.get(cid) || 0) + 1);
+  }
+  const pseudoDeck = {
+    cards: [...countById.entries()].map(([id, count]) => ({ id, count }))
+  };
+  const featured = resolveFeaturedPokemon(pseudoDeck, state.cardsById, state.spriteMap);
+  if (featured.length) return renderPokemonSprites(featured.slice(0, 2), 'sm');
+  const activeCard = session?.board?.[side]?.[0]?.occ ? session.board[side][0].card?.card : null;
+  const fallbackSlug = activeCard ? getPokemonSpriteSlug(activeCard, state.spriteMap) : '';
+  return fallbackSlug ? renderPokemonSprites([{ slug: fallbackSlug, name: activeCard.name }], 'sm') : '';
 }
 
 export function renderPlayArenaSection() {
@@ -1673,6 +1707,7 @@ export function renderPlayArenaSection() {
   if (s.phase === 'setup') phaseTag = '佈陣';
   else if (s.phase === 'need_promote') phaseTag = '選擇接替';
   else if (s.phase === 'need_gust_pick') phaseTag = '選擇上場';
+  else if (s.phase === 'need_energy_pick') phaseTag = '選擇附能對象';
   else if (s.phase === 'finished') phaseTag = '對戰結束';
   else if (s.cur === 1 || s.phase === 'ai_turn') phaseTag = 'AI 回合';
   else phaseTag = '你的回合';
@@ -1691,6 +1726,17 @@ export function renderPlayArenaSection() {
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-warn">
           <strong>${esc(s.pendingGust?.cardName || '對手效果')} — 請選擇上場寶可夢</strong>
+        </div>
+      </div>
+    `;
+  } else if (s.phase === 'need_energy_pick' && s.pendingEnergyPick?.queue?.length) {
+    const curItem = s.pendingEnergyPick.queue[0];
+    const energyKey = ENERGY_KEYS[curItem?.etype] || 'colorless';
+    const remCount = s.pendingEnergyPick.queue.reduce((sum, item) => sum + Math.max(1, Number(item?.count || 1)), 0);
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-pick">
+          <strong>${esc(s.pendingEnergyPick.sourceName || '招式效果')} — 請點選寶可夢附著 <span class="ptcgp-banner-energy">${renderEnergyToken(energyKey, 'sm')}</span> 能量（剩餘 ${remCount} 顆）</strong>
         </div>
       </div>
     `;
@@ -1759,6 +1805,7 @@ export function renderPlayArenaSection() {
         ${legalAtk ? '' : 'disabled'}
       >
         <span class="play-atk-cost">${costHtml}</span>
+        ${legalAtk ? '<span class="px-caret" aria-hidden="true">▶</span>' : ''}
         <strong class="play-atk-name">${esc(atk.name)}</strong>
         <span class="play-atk-dmg">${esc(String(dmgBadge))}</span>
       </button>
@@ -1820,7 +1867,9 @@ export function renderPlayArenaSection() {
   };
 
   const prizePips = (count, tone) =>
-    [0, 1, 2].map((i) => `<span class="ptcgp-pip ${i < count ? `is-on ${tone}` : ''}">${i + 1}</span>`).join('');
+    [0, 1, 2].map((i) => `<span class="ptcgp-pip ${i < count ? `is-on ${tone}` : ''}" aria-hidden="true"><img class="ptcgp-pip-ball" src="assets/energy/trainer.png" alt="" decoding="async"></span>`).join('');
+  const playerHudSprites = resolvePlaySideHudSprites(s, 0);
+  const aiHudSprites = resolvePlaySideHudSprites(s, 1);
   const stadiumCard = s.stadiumCardId ? state.cardsById.get(s.stadiumCardId) : null;
   const playerTopDisc = s.discards[0]?.[s.discards[0].length - 1];
   const aiTopDisc = s.discards[1]?.[s.discards[1].length - 1];
@@ -1833,7 +1882,7 @@ export function renderPlayArenaSection() {
   const slotAbilityBtnsHtml = slotUsableAbilities.length
     ? slotUsableAbilities.map((ab) => {
         const abTitle = ab.card?.card?.abilities?.[0]?.name || selectedSlotCard?.abilities?.[0]?.name || '特性';
-        return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}">特性：${esc(abTitle)}</button>`;
+        return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}"><span class="px-caret" aria-hidden="true">▶</span>特性：${esc(abTitle)}</button>`;
       }).join('')
     : (selectedSlotCard?.abilities?.length
         ? selectedSlotCard.abilities.map((ab) => (
@@ -1869,7 +1918,7 @@ export function renderPlayArenaSection() {
     const abTitle = ab.card?.card?.abilities?.[0]?.name || '特性';
     const pokeName = ab.card?.name || '';
     const slotTag = ab.boardSlot === 0 ? '戰鬥場' : `備戰 ${ab.boardSlot}`;
-    return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}" title="${esc(slotTag)}">✦ ${esc(pokeName)} · ${esc(abTitle)}</button>`;
+    return `<button class="play-ability-btn is-ready" type="button" data-action="play-run-action" data-key="${esc(ab.key)}" title="${esc(slotTag)}"><span class="px-caret" aria-hidden="true">▶</span>${esc(pokeName)} · ${esc(abTitle)}</button>`;
   }).join('');
 
   const desktopCmdsHtml = isPlayerTurn
@@ -1900,7 +1949,9 @@ export function renderPlayArenaSection() {
 
   const horizonRibbonLabel = s.phase === 'setup'
     ? (activeReady ? '佈陣就緒' : '請選首發')
-    : (s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合'));
+    : (s.phase === 'need_energy_pick'
+        ? '選擇附能'
+        : (s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合')));
   const horizonRibbonTone = s.phase === 'setup' ? 'is-setup' : (s.cur === 0 ? 'is-me' : 'is-ai');
 
   return `
@@ -1930,6 +1981,7 @@ export function renderPlayArenaSection() {
 
           <div class="ptcgp-hud-tab is-ai" aria-label="AI 分數 ${p1Pts}/3">
             <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
+            ${aiHudSprites ? `<span class="ptcgp-hud-sprites poke-sprites">${aiHudSprites}</span>` : ''}
             <strong class="ptcgp-hud-name">${esc(s.aiDeckName || 'AI')}</strong>
           </div>
 
@@ -1972,10 +2024,10 @@ export function renderPlayArenaSection() {
               ${s.phase === 'setup'
                 ? `
                   <button class="ptcgp-setup-auto-btn" type="button" data-action="play-setup-auto">自動佈陣</button>
-                  <button class="ptcgp-turn-btn is-confirm" type="button" data-action="play-setup-confirm" ${activeReady ? '' : 'disabled'}>確定開局</button>
+                  <button class="ptcgp-turn-btn is-confirm" type="button" data-action="play-setup-confirm" ${activeReady ? '' : 'disabled'}><span class="px-caret" aria-hidden="true">▶</span>確定開局</button>
                 `
                 : isPlayerTurn
-                  ? `<button class="ptcgp-turn-btn play-end-btn" type="button" data-action="play-run-action" data-key="end_turn">結束回合</button>`
+                  ? `<button class="ptcgp-turn-btn play-end-btn" type="button" data-action="play-run-action" data-key="end_turn"><span class="px-caret" aria-hidden="true">▶</span>結束回合</button>`
                   : `<span class="ptcgp-turn-btn is-wait">${s.phase === 'ai_turn' ? 'AI 回合' : phaseTag}</span>`
               }
             </div>
@@ -2013,10 +2065,10 @@ export function renderPlayArenaSection() {
                 aria-expanded="${uiState.battle.playMenuOpen ? 'true' : 'false'}"
                 aria-label="對戰選單"
               >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true">
-                  <line x1="4" y1="7" x2="20" y2="7"/>
-                  <line x1="4" y1="12" x2="20" y2="12"/>
-                  <line x1="4" y1="17" x2="20" y2="17"/>
+                <svg width="18" height="18" viewBox="0 0 24 24" shape-rendering="crispEdges" aria-hidden="true">
+                  <rect x="3" y="5" width="18" height="3" fill="currentColor"/>
+                  <rect x="3" y="10.5" width="18" height="3" fill="currentColor"/>
+                  <rect x="3" y="16" width="18" height="3" fill="currentColor"/>
                 </svg>
               </button>
               ${uiState.battle.playMenuOpen ? `
@@ -2032,6 +2084,7 @@ export function renderPlayArenaSection() {
               ` : ''}
             </div>
             <div class="ptcgp-hud-tab is-me" aria-label="我方分數 ${p0Pts}/3">
+              ${playerHudSprites ? `<span class="ptcgp-hud-sprites poke-sprites">${playerHudSprites}</span>` : ''}
               <strong class="ptcgp-hud-name">${esc(s.playerDeckName || '玩家')}</strong>
               <div class="ptcgp-prizes is-me">${prizePips(p0Pts, 'is-me')}</div>
             </div>

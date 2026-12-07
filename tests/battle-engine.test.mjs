@@ -1269,6 +1269,7 @@ test("human playability parity: uid>=1 for deck slot 0, Gyarados/Milotic/Tools/t
 test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote/gust recovery, popsicle non-duplication, and 10-seed Top-10 fuzz", async () => {
   const {
     applyPlayAction,
+    applyPlayerEnergyPick,
     autoSetupPlayer,
     confirmPlayerSetup,
     createPlaySession,
@@ -1488,6 +1489,10 @@ test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote
         const slot = [1, 2, 3].find((b) => fs.board[0][b].occ);
         assert.ok(slot, `seed ${i}: need_gust_pick with no bench Pokemon`);
         assert.equal(resolveGustChoice(fs, slot), true);
+      } else if (fs.phase === "need_energy_pick") {
+        const slot = fs.pendingEnergyPick?.options?.[0];
+        assert.ok(slot != null, `seed ${i}: need_energy_pick with no eligible slot`);
+        assert.equal(applyPlayerEnergyPick(fs, slot), true);
       } else {
         assert.fail(`seed ${i}: unexpected phase ${fs.phase}`);
       }
@@ -1504,6 +1509,8 @@ test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote
   assert.match(mainSrc, /play-inspector-body/, "main.mjs must live-update #play-inspector-body on desktop hover");
   assert.match(mainSrc, /addEventListener\('pointerover'/, "main.mjs must bind pointerover for 0-flicker desktop card inspection");
   assert.match(mainSrc, /ENERGY_BEAM_PALETTE/, "main.mjs must map energy types to dynamic SVG drag beam colors");
+  assert.match(mainSrc, /shape-rendering="crispEdges"/, "main.mjs energy tether must use crispEdges pixel rendering");
+  assert.doesNotMatch(mainSrc, /<circle cx=/, "main.mjs energy tether must use square pixel reticles without neon circles");
   assert.match(mainSrc, /ghost\.dataset\.energyType/, "main.mjs must stamp data-energy-type on dragged energy ghost orb");
 });
 
@@ -1603,4 +1610,123 @@ test("deck-evolution trainers: Wallace (米可利) works on Turn 1 & newly place
   assert.deepEqual(eAct.targets, [0], "Quick-Grow Extract must exclude newly placed Turn 3 Bulbasaur on slot 1");
   applyPlayAction(sg, 0, { ...eAct, targetSlot: 0 });
   assert.equal(sg.board[0][0].card.cardId, "A1-002", "Quick-Grow Extract must evolve slot 0 Bulbasaur into Ivysaur from deck");
+});
+
+test("Ho-Oh ex (鳳王ex) manual bench energy attachment (need_energy_pick) lets player assign [Fire][Water][Lightning] to Dratini (迷你龍) or split across Basic Bench", async () => {
+  const {
+    applyPlayAction,
+    applyPlayerEnergyPick,
+    autoSetupPlayer,
+    createPlaySession,
+    decodeSlotEnergyList,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+
+  const dratiniRaw = cards.find((c) => c.name === "迷你龍");
+  const dragonairRaw = cards.find((c) => c.name === "哈克龍");
+  const charmanderRaw = cards.find((c) => c.name === "小火龍");
+  assert.ok(dratiniRaw && dragonairRaw && charmanderRaw, "cards.json must include Dratini, Dragonair, and Charmander");
+
+  const hoohDeck = {
+    cards: [
+      { id: "A4-034", count: 2 },          // Ho-Oh ex (鳳王ex)
+      { id: dratiniRaw.id, count: 2 },     // Dratini (迷你龍, Basic)
+      { id: dragonairRaw.id, count: 2 },   // Dragonair (Stage 1 — must be excluded by Ho-Oh ex!)
+      { id: charmanderRaw.id, count: 2 },  // Charmander (小火龍, Basic)
+      ...Array(12).fill({ id: "P-A-007", count: 1 })
+    ],
+    energy: ["Fire", "Water", "Lightning"]
+  };
+  const aiDeck = { cards: Array(20).fill({ id: "A1-001", count: 1 }), energy: ["Grass"] };
+
+  // Case A: 2 Basic Bench (Dratini slot 1, Charmander slot 2) + 1 Stage-1 Bench (Dragonair slot 3) -> Ho-Oh ex pauses in need_energy_pick with options [1, 2] and queue [Fire(1), Water(2), Lightning(3)]
+  const s = createPlaySession({ playerDeck: hoohDeck, aiDeck, firstPlayer: 0, cardById, seed: 30 });
+  autoSetupPlayer(s);
+  const allP = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const hooh = allP.find((c) => c.cardId === "A4-034");
+  const dratini = allP.find((c) => c.cardId === dratiniRaw.id);
+  const dragonair = allP.find((c) => c.cardId === dragonairRaw.id);
+  const charmander = allP.find((c) => c.cardId === charmanderRaw.id);
+  s.phase = "player_turn";
+  s.cur = 0;
+  s.turn = 4;
+  s.sideTurns = [2, 2];
+  s.board[0][0] = { occ: true, card: hooh, hp: hooh.hp, maxHp: hooh.hp, energy: 3, ePack: 3 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][1] = { occ: true, card: dratini, hp: dratini.hp, maxHp: dratini.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][2] = { occ: true, card: charmander, hp: charmander.hp, maxHp: charmander.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[0][3] = { occ: true, card: dragonair, hp: dragonair.hp, maxHp: dragonair.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s.board[1][0].hp = 200;
+  s.board[1][0].maxHp = 200;
+
+  const hoohAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+  assert.ok(hoohAtk, "Ho-Oh ex attack must be legal with 3 energy");
+  applyPlayAction(s, 0, hoohAtk);
+
+  assert.equal(s.phase, "need_energy_pick", "Ho-Oh ex must enter need_energy_pick when >=2 Basic Bench exist");
+  assert.deepEqual(s.pendingEnergyPick.options, [1, 2], "Only Basic Bench slots (Dratini=1, Charmander=2) are eligible; Stage-1 Dragonair=3 excluded");
+  assert.deepEqual(s.pendingEnergyPick.queue.map((q) => q.etype), [1, 2, 3], "Queue must be [Fire(1), Water(2), Lightning(3)]");
+  assert.equal(getLegalActions(s, 0).length, 0, "Normal turn actions must pause during need_energy_pick");
+  assert.equal(applyPlayerEnergyPick(s, 3), false, "Picking ineligible Stage-1 slot 3 must be rejected");
+
+  // Assign Fire -> Charmander (slot 2), Water -> Dratini (slot 1), Lightning -> Dratini (slot 1)
+  assert.equal(applyPlayerEnergyPick(s, 2), true);
+  assert.equal(s.phase, "need_energy_pick", "Must remain in need_energy_pick after 1st pick");
+  assert.equal(s.pendingEnergyPick.queue.length, 2);
+
+  assert.equal(applyPlayerEnergyPick(s, 1), true);
+  assert.equal(s.phase, "need_energy_pick", "Must remain in need_energy_pick after 2nd pick");
+  assert.equal(s.pendingEnergyPick.queue.length, 1);
+
+  assert.equal(applyPlayerEnergyPick(s, 1), true);
+  assert.equal(s.pendingEnergyPick, null, "pendingEnergyPick must clear after 3rd pick");
+  assert.equal(s.phase, "ai_turn", "Turn checkup & handoff to AI must fire cleanly right after 3rd pick");
+  assert.equal(s.cur, 1);
+  assert.deepEqual(decodeSlotEnergyList(s.board[0][1]), ["water", "lightning"], "Dratini must receive chosen Water + Lightning energies");
+  assert.deepEqual(decodeSlotEnergyList(s.board[0][2]), ["fire"], "Charmander must receive chosen Fire energy");
+
+  // Case B: Single Basic Bench (only Dratini on slot 1) -> auto-attaches all 3 without stalling
+  const s1 = createPlaySession({ playerDeck: hoohDeck, aiDeck, firstPlayer: 0, cardById, seed: 31 });
+  autoSetupPlayer(s1);
+  const all1 = [...s1.hands[0], ...s1.libs[0], ...s1.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const hooh1 = all1.find((c) => c.cardId === "A4-034");
+  const dratini1 = all1.find((c) => c.cardId === dratiniRaw.id);
+  s1.phase = "player_turn";
+  s1.cur = 0;
+  s1.turn = 4;
+  s1.sideTurns = [2, 2];
+  s1.board[0][0] = { occ: true, card: hooh1, hp: hooh1.hp, maxHp: hooh1.hp, energy: 3, ePack: 3 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s1.board[0][1] = { occ: true, card: dratini1, hp: dratini1.hp, maxHp: dratini1.hp, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  s1.board[0][2] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  s1.board[0][3] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  s1.board[1][0].hp = 200;
+  s1.board[1][0].maxHp = 200;
+
+  applyPlayAction(s1, 0, getLegalActions(s1, 0).find((a) => a.kind === "attack"));
+  assert.equal(s1.phase, "ai_turn", "Single Basic Bench must auto-attach all 3 energies and end turn cleanly");
+  assert.deepEqual(decodeSlotEnergyList(s1.board[0][1]), ["fire", "water", "lightning"]);
+
+  // Case C: Empty Bench -> NEVER dumps energies onto Active Ho-Oh ex!
+  const s0 = createPlaySession({ playerDeck: hoohDeck, aiDeck, firstPlayer: 0, cardById, seed: 32 });
+  autoSetupPlayer(s0);
+  const all0 = [...s0.hands[0], ...s0.libs[0], ...s0.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const hooh0 = all0.find((c) => c.cardId === "A4-034");
+  s0.phase = "player_turn";
+  s0.cur = 0;
+  s0.turn = 4;
+  s0.sideTurns = [2, 2];
+  s0.board[0][0] = { occ: true, card: hooh0, hp: hooh0.hp, maxHp: hooh0.hp, energy: 3, ePack: 3 << (1 * 4), tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 1 };
+  for (let b = 1; b < 4; b++) s0.board[0][b] = { occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0, shield: 0, shieldEx: 0, retreatTax: 0, costTax: 0, weaken: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0 };
+  s0.board[1][0].hp = 200;
+  s0.board[1][0].maxHp = 200;
+  applyPlayAction(s0, 0, getLegalActions(s0, 0).find((a) => a.kind === "attack"));
+  assert.equal(s0.board[0][0].energy, 3, "Ho-Oh ex MUST NOT attach bench-only energies onto Active when Bench is empty");
+
+  // Verify main.mjs wires play-pick-energy
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  assert.match(mainSrc, /action === 'play-pick-energy'/, "main.mjs must handle play-pick-energy");
+  assert.match(mainSrc, /applyPlayerEnergyPick/, "main.mjs must import and call applyPlayerEnergyPick");
 });
