@@ -1473,6 +1473,9 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   } else if (session.phase === 'need_energy_pick' && side === 0 && Array.isArray(session.pendingEnergyPick?.options) && session.pendingEnergyPick.options.includes(slotIdx)) {
     isTarget = true;
     actionAttr = `data-action="play-pick-energy" data-slot="${slotIdx}"`;
+  } else if (session.phase === 'need_slot_pick' && side === session.pendingSlotPick?.side && Array.isArray(session.pendingSlotPick?.options) && session.pendingSlotPick.options.includes(slotIdx)) {
+    isTarget = true;
+    actionAttr = `data-action="play-pick-slot" data-side="${side}" data-slot="${slotIdx}"`;
   } else if (resolveArenaSlotTargetKind(session, side, slotIdx, pending)) {
     isTarget = true;
     actionAttr = `data-action="play-pick-target" data-side="${side}" data-slot="${slotIdx}"`;
@@ -1695,6 +1698,7 @@ export function renderPlayArenaSection() {
   }
   const legalRetreats = legal.filter((a) => a.kind === 'retreat');
   const legalEnergies = legal.filter((a) => a.kind === 'attach_energy');
+  const legalStadiumUse = legal.find((a) => a.kind === 'use_stadium') || null;
 
   const handActionMap = new Map();
   for (const act of legal) {
@@ -1708,6 +1712,9 @@ export function renderPlayArenaSection() {
   else if (s.phase === 'need_promote') phaseTag = '選擇接替';
   else if (s.phase === 'need_gust_pick') phaseTag = '選擇上場';
   else if (s.phase === 'need_energy_pick') phaseTag = '選擇附能對象';
+  else if (s.phase === 'need_hand_pick') phaseTag = '選擇手牌';
+  else if (s.phase === 'need_choice') phaseTag = '選擇效果';
+  else if (s.phase === 'need_slot_pick') phaseTag = '選擇目標';
   else if (s.phase === 'finished') phaseTag = '對戰結束';
   else if (s.cur === 1 || s.phase === 'ai_turn') phaseTag = 'AI 回合';
   else phaseTag = '你的回合';
@@ -1737,6 +1744,60 @@ export function renderPlayArenaSection() {
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-pick">
           <strong>${esc(s.pendingEnergyPick.sourceName || '招式效果')} — 請點選寶可夢附著 <span class="ptcgp-banner-energy">${renderEnergyToken(energyKey, 'sm')}</span> 能量（剩餘 ${remCount} 顆）</strong>
+        </div>
+      </div>
+    `;
+  } else if (s.phase === 'need_hand_pick' && s.pendingHandPick) {
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-pick">
+          <strong>${esc(s.pendingHandPick.label || '請從手牌選擇卡牌')}</strong>
+          ${s.pendingHandPick.optional ? '<div class="actions"><button class="btn btn-outline" type="button" data-action="play-finish-hand-pick">完成選擇</button></div>' : ''}
+        </div>
+      </div>
+    `;
+  } else if (s.phase === 'need_choice' && s.pendingChoice) {
+    const choiceOptsHtml = (s.pendingChoice.options || []).map((opt) => {
+      const rawOptCard = opt.cardId ? (state.cardsById.get(opt.cardId) || null) : null;
+      if (opt.cardId && rawOptCard) {
+        return `
+          <button class="ptcgp-choice-btn has-thumb" type="button" data-action="play-pick-choice" data-choice-id="${esc(opt.id)}" data-card-id="${esc(opt.cardId)}">
+            ${renderCardImgTag(rawOptCard, 'ptcgp-choice-thumb', { eager: true })}
+            <span>${esc(opt.label)}</span>
+          </button>
+        `;
+      }
+      if (opt.energyKey) {
+        return `
+          <button class="ptcgp-choice-btn" type="button" data-action="play-pick-choice" data-choice-id="${esc(opt.id)}">
+            ${renderEnergyToken(opt.energyKey, 'sm')}
+            <span>${esc(opt.label)}</span>
+          </button>
+        `;
+      }
+      return `
+        <button class="ptcgp-choice-btn" type="button" data-action="play-pick-choice" data-choice-id="${esc(opt.id)}">
+          <span class="px-caret" aria-hidden="true">▶</span>
+          <span>${esc(opt.label)}</span>
+        </button>
+      `;
+    }).join('');
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-result is-choice" role="dialog" aria-label="${esc(s.pendingChoice.sourceName || '選擇效果')}">
+        <div class="play-prompt-strip ptcgp-choice-card">
+          <div class="ptcgp-choice-head">
+            <strong>${esc(s.pendingChoice.label || '請選擇效果')}</strong>
+          </div>
+          <div class="ptcgp-choice-grid">${choiceOptsHtml}</div>
+        </div>
+      </div>
+    `;
+  } else if (s.phase === 'need_slot_pick' && s.pendingSlotPick) {
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-banner">
+        <div class="play-prompt-strip is-pick">
+          <strong>${esc(s.pendingSlotPick.label || '請於場上選擇目標')}</strong>
+          ${s.pendingSlotPick.optional ? '<div class="actions"><button class="btn btn-outline" type="button" data-action="play-finish-slot-pick">跳過</button></div>' : ''}
         </div>
       </div>
     `;
@@ -1814,19 +1875,25 @@ export function renderPlayArenaSection() {
 
   // Hand cards (fanned PTCGP tray)
   const handCount = s.hands[0].length;
+  const isHandPick = s.phase === 'need_hand_pick' && Array.isArray(s.pendingHandPick?.eligibleUids);
   const handHtml = s.hands[0].map((hc, idx) => {
     const raw = state.cardsById.get(hc.cardId) || hc.card;
     const setupBasicOk = s.phase === 'setup' && hc.isPokemon === 1 && hc.stage === 0 && (hc.metaHi & 4) === 0 && s.board[0].some((x) => !x.occ);
     const acts = handActionMap.get(hc.uid) || [];
-    const playable = s.phase === 'setup' ? setupBasicOk : (isPlayerTurn && acts.length > 0);
-    const kindAction = s.phase === 'setup'
-      ? (setupBasicOk ? `data-action="play-setup-card" data-uid="${esc(hc.uid)}"` : `data-action="inspect-card" data-id="${esc(hc.cardId)}"`)
-      : (playable ? `data-action="play-hand-card" data-uid="${esc(hc.uid)}"` : `data-action="inspect-card" data-id="${esc(hc.cardId)}"`);
+    const isHandPickTarget = isHandPick && s.pendingHandPick.eligibleUids.includes(hc.uid);
+    const playable = isHandPick
+      ? false
+      : (s.phase === 'setup' ? setupBasicOk : (isPlayerTurn && acts.length > 0));
+    const kindAction = isHandPick
+      ? (isHandPickTarget ? `data-action="play-pick-hand" data-uid="${esc(hc.uid)}"` : `data-action="inspect-card" data-id="${esc(hc.cardId)}"`)
+      : (s.phase === 'setup'
+          ? (setupBasicOk ? `data-action="play-setup-card" data-uid="${esc(hc.uid)}"` : `data-action="inspect-card" data-id="${esc(hc.cardId)}"`)
+          : (playable ? `data-action="play-hand-card" data-uid="${esc(hc.uid)}"` : `data-action="inspect-card" data-id="${esc(hc.cardId)}"`));
     const mid = (handCount - 1) / 2;
     const deg = handCount > 1 ? ((idx - mid) * 2.4).toFixed(1) : '0';
     return `
       <div
-        class="play-hand-card ptcgp-hand-card ${playable ? 'is-playable' : ''}"
+        class="play-hand-card ptcgp-hand-card ${isHandPickTarget ? 'is-hand-pick-target' : (playable ? 'is-playable' : '')}"
         style="--fan-deg:${deg}deg"
         data-card-id="${esc(hc.cardId)}"
         ${kindAction}
@@ -1951,7 +2018,13 @@ export function renderPlayArenaSection() {
     ? (activeReady ? '佈陣就緒' : '請選首發')
     : (s.phase === 'need_energy_pick'
         ? '選擇附能'
-        : (s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合')));
+        : (s.phase === 'need_hand_pick'
+            ? '選擇手牌'
+            : (s.phase === 'need_choice'
+                ? '選擇效果'
+                : (s.phase === 'need_slot_pick'
+                    ? '選擇目標'
+                    : (s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合'))))));
   const horizonRibbonTone = s.phase === 'setup' ? 'is-setup' : (s.cur === 0 ? 'is-me' : 'is-ai');
 
   return `
@@ -2014,7 +2087,10 @@ export function renderPlayArenaSection() {
                 ? `<button class="ptcgp-stadium-card" type="button" data-action="inspect-card" data-id="${esc(s.stadiumCardId || '')}" data-card-id="${esc(s.stadiumCardId || '')}" title="${esc(s.stadiumName)}">
                      ${stadiumCard ? renderCardImgTag(stadiumCard, 'ptcgp-stadium-thumb', { eager: true }) : ''}
                      <span>${esc(s.stadiumName)}</span>
-                   </button>`
+                   </button>
+                   ${legalStadiumUse
+                     ? `<button class="ptcgp-stadium-use-btn" type="button" data-action="play-run-action" data-key="${esc(legalStadiumUse.key)}" title="${esc(legalStadiumUse.label)}"><span class="px-caret" aria-hidden="true">▶</span>發動場地</button>`
+                     : ''}`
                 : ''}
             </div>
             <div class="ptcgp-turn-ribbon ${horizonRibbonTone}">

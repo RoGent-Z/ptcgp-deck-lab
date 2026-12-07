@@ -3240,6 +3240,95 @@ body.is-ptcgp-fullscreen .route-stage {
   box-shadow: 1px 1px 0 #141414;
 }
 
+/* 互動多選彈窗（伊布包包 / 莎莉娜的選擇 / 小光 / 寶可夢之笛 / 夢幻ex 等，100% 不透明劍盾像素卡） */
+.ptcgp-choice-card {
+  width: min(390px, 96%);
+  max-height: 82%;
+  overflow-y: auto;
+  padding: 16px;
+  border-radius: 2px;
+  border: 3px solid #141414;
+  border-top: 6px solid #d62828;
+  background: #ffffff;
+  color: #141414;
+  box-shadow: 5px 5px 0 #141414;
+  display: grid;
+  gap: 12px;
+  text-align: center;
+}
+.ptcgp-choice-head {
+  font-size: 0.94rem;
+  font-weight: 900;
+  color: #141414;
+  line-height: 1.35;
+}
+.ptcgp-choice-grid {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.ptcgp-choice-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 12px;
+  border-radius: 0;
+  border: 2px solid #141414;
+  border-left: 5px solid #d62828;
+  background: #ffffff;
+  color: #141414;
+  font-family: inherit;
+  font-size: 0.82rem;
+  font-weight: 800;
+  box-shadow: inset -2px -2px 0 #d2d2cc, inset 2px 2px 0 #ffffff, 3px 3px 0 #141414;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
+}
+.ptcgp-choice-btn .px-caret { color: #d62828; }
+.ptcgp-choice-btn:hover,
+.ptcgp-choice-btn:focus-visible {
+  background: #141414;
+  color: #ffffff;
+  border-color: #141414;
+  border-left-color: #d62828;
+  transform: translate(-1px, -1px);
+  box-shadow: inset -2px -2px 0 #000000, inset 2px 2px 0 #2e2e2a, 3px 3px 0 #d62828;
+}
+.ptcgp-choice-btn:hover .px-caret,
+.ptcgp-choice-btn:focus-visible .px-caret {
+  color: #ff6b6b;
+}
+.ptcgp-choice-btn:active {
+  transform: translate(2px, 2px);
+  box-shadow: 1px 1px 0 #141414;
+}
+.ptcgp-choice-btn.has-thumb {
+  flex-direction: column;
+  padding: 6px;
+  border-left-width: 2px;
+  border-top: 4px solid #d62828;
+  width: 92px;
+  font-size: 0.72rem;
+  line-height: 1.25;
+  text-align: center;
+}
+.ptcgp-choice-btn.has-thumb:hover,
+.ptcgp-choice-btn.has-thumb:focus-visible {
+  border-left-color: #141414;
+  border-top-color: #d62828;
+}
+.ptcgp-choice-thumb {
+  width: 76px;
+  aspect-ratio: 367 / 512;
+  object-fit: cover;
+  border-radius: 1px;
+  border: 1.5px solid #141414;
+  background: #f4f4f2;
+  display: block;
+}
+
 .ptcgp-mat-overlay.is-banner {
   position: absolute;
   top: 34px;
@@ -4170,6 +4259,9 @@ button.ptcgp-pile:active {
   left: 6px;
   top: calc(50% + 22px);
   z-index: 8;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
 }
 .ptcgp-stadium-card {
   display: inline-flex;
@@ -4207,6 +4299,46 @@ button.ptcgp-pile:active {
   border-radius: 1px;
   object-fit: cover;
   display: block;
+}
+.ptcgp-stadium-use-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  margin-top: 4px;
+  width: 100%;
+  max-width: 62px;
+  padding: 3px 4px;
+  border-radius: 0;
+  border: 2px solid #141414;
+  background: #d62828;
+  color: #ffffff;
+  font-family: inherit;
+  font-size: 0.56rem;
+  font-weight: 900;
+  line-height: 1.15;
+  white-space: nowrap;
+  box-shadow: inset -1.5px -1.5px 0 #8f1414, inset 1.5px 1.5px 0 #ff7575, 2px 2px 0 #141414;
+  cursor: pointer;
+  transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
+}
+.ptcgp-stadium-use-btn .px-caret {
+  margin-right: 2px;
+  color: #ffffff;
+}
+.ptcgp-stadium-use-btn:hover,
+.ptcgp-stadium-use-btn:focus-visible {
+  background: #141414;
+  color: #ffffff;
+  transform: translate(-1px, -1px);
+  box-shadow: inset -1.5px -1.5px 0 #000000, inset 1.5px 1.5px 0 #2e2e2a, 3px 3px 0 #d62828;
+}
+.ptcgp-stadium-use-btn:hover .px-caret,
+.ptcgp-stadium-use-btn:focus-visible .px-caret {
+  color: #ff6b6b;
+}
+.ptcgp-stadium-use-btn:active {
+  transform: translate(1px, 1px);
+  box-shadow: 1px 1px 0 #141414;
 }
 
 .ptcgp-turn-ribbon {
@@ -4410,6 +4542,25 @@ button.ptcgp-pile:active {
   transform: translateY(-18px) scale(1.1) rotate(0deg);
   box-shadow: 0 -4px 0 #d62828, 5px 5px 0 #141414;
   z-index: 12;
+}
+.play-hand-card.ptcgp-hand-card.is-hand-pick-target {
+  transform: translateY(-12px) rotate(var(--fan-deg, 0deg));
+  border: 2.5px solid #141414;
+  background: #ffffff;
+  box-shadow: 0 -4px 0 #0284c7, 3px 3px 0 #141414;
+  filter: none;
+  opacity: 1;
+  cursor: pointer;
+  z-index: 6;
+}
+.play-hand-card.ptcgp-hand-card.is-hand-pick-target:hover,
+.play-hand-card.ptcgp-hand-card.is-hand-pick-target:focus-visible {
+  transform: translateY(-20px) scale(1.08) rotate(0deg);
+  box-shadow: 0 -5px 0 #d62828, 4px 4px 0 #141414;
+  z-index: 13;
+}
+.ptcgp-mat:has(.is-hand-pick-target) .ptcgp-hand-card:not(.is-hand-pick-target) {
+  filter: grayscale(0.55) brightness(0.9);
 }
 .play-hand-card.is-drag-source { opacity: 0.25 !important; }
 .play-hand-img {

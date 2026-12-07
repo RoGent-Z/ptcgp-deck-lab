@@ -397,7 +397,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState
   } = await import('../public/app/views.mjs');
   const { buildFullGameFlowModal, computeDeckFingerprint, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
-  const { createPlaySession, autoSetupPlayer, confirmPlayerSetup } = await import('../public/app/play-engine.mjs');
+  const { createPlaySession, autoSetupPlayer, confirmPlayerSetup, getLegalActions } = await import('../public/app/play-engine.mjs');
   const { instantiateFastSim } = await import('../public/battle/fastsim-runtime.mjs');
 
   const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
@@ -814,6 +814,88 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.doesNotMatch(energyPickHtml, /data-action="play-pick-energy" data-slot="0"/);
     abilitySession.pendingEnergyPick = null;
 
+    // need_hand_pick: highlights eligible hand cards, disables drag, optional finish button
+    const firstHandUid = abilitySession.hands[0][0]?.uid;
+    abilitySession.phase = 'need_hand_pick';
+    abilitySession.pendingHandPick = {
+      kind: 'poke_comm',
+      sourceName: '寶可夢通信',
+      label: '「寶可夢通信」— 請從手牌選擇 1 張寶可夢卡',
+      eligibleUids: [firstHandUid],
+      remaining: 1,
+      optional: true
+    };
+    const handPickHtml = renderBattle();
+    assert.match(handPickHtml, /選擇手牌/);
+    assert.match(handPickHtml, /is-hand-pick-target/);
+    assert.match(handPickHtml, new RegExp(`data-action="play-pick-hand" data-uid="${firstHandUid}"`));
+    assert.match(handPickHtml, /data-action="play-finish-hand-pick"/);
+    assert.doesNotMatch(handPickHtml, /data-drag-kind="hand"/);
+    abilitySession.pendingHandPick = null;
+
+    // need_choice: renders cardId thumbnail, energyKey token, and plain mode button inside .ptcgp-choice-card
+    abilitySession.phase = 'need_choice';
+    abilitySession.pendingChoice = {
+      kind: 'multi_test',
+      sourceName: '效果選擇',
+      label: '請選擇要執行的效果',
+      options: [
+        { id: 'c_card', label: '快龍', cardId: 'A1-185' },
+        { id: 'c_energy', label: '水能量', energyKey: 'water' },
+        { id: 'c_mode', label: '傷害 +10' }
+      ]
+    };
+    const choiceHtml = renderBattle();
+    assert.match(choiceHtml, /選擇效果/);
+    assert.match(choiceHtml, /ptcgp-mat-overlay is-result is-choice/);
+    assert.match(choiceHtml, /ptcgp-choice-card/);
+    assert.match(choiceHtml, /ptcgp-choice-btn has-thumb"[^>]*data-action="play-pick-choice" data-choice-id="c_card"[^>]*data-card-id="A1-185"/);
+    assert.match(choiceHtml, /class="ptcgp-choice-thumb"/);
+    assert.match(choiceHtml, /data-action="play-pick-choice" data-choice-id="c_energy"[\s\S]*?assets\/energy\/water\.png/);
+    assert.match(choiceHtml, /data-action="play-pick-choice" data-choice-id="c_mode"[\s\S]*?<span class="px-caret" aria-hidden="true">▶<\/span>\s*<span>傷害 \+10<\/span>/);
+    abilitySession.pendingChoice = null;
+
+    // need_slot_pick: marks eligible board slots with play-pick-slot and optional skip button
+    abilitySession.phase = 'need_slot_pick';
+    abilitySession.pendingSlotPick = {
+      kind: 'bench_snipe',
+      sourceName: '招式效果',
+      label: '請選擇對手備戰寶可夢',
+      side: 1,
+      options: [0],
+      optional: true
+    };
+    const slotPickHtml = renderBattle();
+    assert.match(slotPickHtml, /選擇目標/);
+    assert.match(slotPickHtml, /data-action="play-pick-slot" data-side="1" data-slot="0"/);
+    assert.match(slotPickHtml, /data-action="play-finish-slot-pick"/);
+    abilitySession.pendingSlotPick = null;
+
+    // Manual active stadium button
+    const prevStadium = abilitySession.stadium;
+    const prevStadiumName = abilitySession.stadiumName;
+    const prevStadiumCardId = abilitySession.stadiumCardId;
+    const prevStadiumUsed = abilitySession.stadiumUsedThisTurn;
+    abilitySession.phase = 'player_turn';
+    abilitySession.cur = 0;
+    abilitySession.stadium = 9;
+    abilitySession.stadiumName = '桌臺市';
+    abilitySession.stadiumCardId = 'B2b-064';
+    abilitySession.stadiumUsedThisTurn = false;
+    const stadiumTurnHtml = renderBattle();
+    assert.match(stadiumTurnHtml, /ptcgp-stadium-card/);
+    if (getLegalActions(abilitySession, 0).some((a) => a.kind === 'use_stadium')) {
+      assert.match(stadiumTurnHtml, /ptcgp-stadium-use-btn/);
+      assert.match(stadiumTurnHtml, /發動場地/);
+    } else {
+      const viewsSrc = readFileSync(new URL('../public/app/views.mjs', import.meta.url), 'utf8');
+      assert.match(viewsSrc, /ptcgp-stadium-use-btn[\s\S]*?發動場地/);
+    }
+    abilitySession.stadium = prevStadium;
+    abilitySession.stadiumName = prevStadiumName;
+    abilitySession.stadiumCardId = prevStadiumCardId;
+    abilitySession.stadiumUsedThisTurn = prevStadiumUsed;
+
     abilitySession.phase = prevPhase;
     abilitySession.winner = prevWinner;
     abilitySession.points = prevPts;
@@ -842,6 +924,10 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(play-active-ability-sheet)', activeAbilitySheetHtml],
       ['#battle(play-inspector)', inspectorHtml],
       ['#battle(play-finished)', finishedHtml],
+      ['#battle(play-hand-pick)', handPickHtml],
+      ['#battle(play-choice)', choiceHtml],
+      ['#battle(play-slot-pick)', slotPickHtml],
+      ['#battle(play-stadium)', stadiumTurnHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],

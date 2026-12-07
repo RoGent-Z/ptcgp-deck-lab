@@ -465,6 +465,133 @@ function slotMoveTypedE(src, dst, etype, maxN) {
   return moved;
 }
 
+function recordDiscardedEnergy(session, side, etype, count = 1) {
+  if (!session || count <= 0) return;
+  if (!session.discardedEnergies) session.discardedEnergies = [[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0]];
+  let t = etype;
+  if (t < 0 || t >= 8) {
+    const m = session.deckEmask?.[side] || 0;
+    t = 0;
+    for (let k = 0; k < 8; k++) { if (m & (1 << k)) { t = k; break; } }
+  }
+  session.discardedEnergies[side][t] += count;
+  session.energyDiscarded[side] = 1;
+}
+
+function recordDiscardedSlotEnergies(session, side, sl) {
+  if (!session || !sl || sl.energy <= 0) return;
+  let typed = 0;
+  for (let t = 0; t < 8; t++) {
+    const cnt = eCnt(sl.ePack, t);
+    if (cnt > 0) {
+      recordDiscardedEnergy(session, side, t, cnt);
+      typed += cnt;
+    }
+  }
+  const cSurp = Math.max(0, sl.energy - typed);
+  if (cSurp > 0) recordDiscardedEnergy(session, side, 9, cSurp);
+}
+
+function totalDiscardedEnergyCount(session, side, etype = -1) {
+  const arr = session?.discardedEnergies?.[side];
+  if (!arr) return 0;
+  if (etype >= 0 && etype < 8) return arr[etype] || 0;
+  let s = 0;
+  for (let t = 0; t < 8; t++) s += arr[t] || 0;
+  return s;
+}
+
+function syncEnergyDiscardedFlag(session, side) {
+  session.energyDiscarded[side] = totalDiscardedEnergyCount(session, side) > 0 ? 1 : 0;
+}
+
+function takeDiscardedEnergy(session, side, modeOrType = -1, count = 1) {
+  const arr = session?.discardedEnergies?.[side];
+  if (!arr || count <= 0) return [];
+  const out = [];
+  if (modeOrType >= 0 && modeOrType < 8) {
+    const take = Math.min(count, arr[modeOrType] || 0);
+    if (take > 0) {
+      arr[modeOrType] -= take;
+      for (let i = 0; i < take; i++) out.push(modeOrType);
+    }
+  } else if (modeOrType === -2) {
+    // Up to `count` DISTINCT energy types (e.g. Professor Sada / 奧琳博士)
+    const avail = [];
+    for (let t = 0; t < 8; t++) if ((arr[t] || 0) > 0) avail.push(t);
+    shuffleArr(avail, session.rng);
+    for (let i = 0; i < Math.min(count, avail.length); i++) {
+      const t = avail[i];
+      arr[t] -= 1;
+      out.push(t);
+    }
+  } else {
+    // Random energy from discard pool (e.g. Lusamine / 露莎米奈)
+    for (let k = 0; k < count; k++) {
+      const pool = [];
+      for (let t = 0; t < 8; t++) {
+        for (let c = 0; c < (arr[t] || 0); c++) pool.push(t);
+      }
+      if (!pool.length) break;
+      const pick = pool[session.rng.nextU32() % pool.length];
+      arr[pick] -= 1;
+      out.push(pick);
+    }
+  }
+  syncEnergyDiscardedFlag(session, side);
+  return out;
+}
+
+function discardSlotTypedE(session, side, sl, etype, n = 1) {
+  const tk = slotRemTypedE(sl, etype, n);
+  if (tk > 0) recordDiscardedEnergy(session, side, etype, tk);
+  return tk;
+}
+
+function discardSlotAnyE(session, side, sl, n = 1, keepEcost = 0) {
+  if (!sl || n <= 0 || sl.energy === 0) return 0;
+  let rem = Math.min(n, sl.energy);
+  let removed = 0;
+  const cSurp = Math.max(0, sl.energy - eSumTyped(sl.ePack));
+  if (cSurp > 0) {
+    const tk = Math.min(rem, cSurp);
+    sl.energy -= tk; rem -= tk; removed += tk;
+    recordDiscardedEnergy(session, side, 9, tk);
+  }
+  for (let t = 0; t < 8 && rem > 0; t++) {
+    const have = eCnt(sl.ePack, t);
+    const keep = eCnt(keepEcost, t);
+    if (have > keep) {
+      const tk = slotRemTypedE(sl, t, Math.min(have - keep, rem));
+      if (tk > 0) { recordDiscardedEnergy(session, side, t, tk); rem -= tk; removed += tk; }
+    }
+  }
+  for (let t = 0; t < 8 && rem > 0; t++) {
+    const tk = slotRemTypedE(sl, t, rem);
+    if (tk > 0) { recordDiscardedEnergy(session, side, t, tk); rem -= tk; removed += tk; }
+  }
+  return removed;
+}
+
+function discardSlotAllE(session, side, sl) {
+  if (!sl || sl.energy <= 0) return 0;
+  const tot = sl.energy;
+  recordDiscardedSlotEnergies(session, side, sl);
+  slotClearE(sl);
+  return tot;
+}
+
+function countDistinctBoardTypes(boardSide) {
+  const types = new Set();
+  for (let s = 0; s < 4; s++) {
+    if (!boardSide[s]?.occ) continue;
+    const c = boardSide[s].card;
+    if (c.typeCode >= 0 && c.typeCode < 10) types.add(c.typeCode);
+    if (c.type2Code >= 0 && c.type2Code < 10) types.add(c.type2Code);
+  }
+  return types.size;
+}
+
 function basicAbBlocked(board) {
   for (let p = 0; p < 2; p++) {
     for (let s = 0; s < 4; s++) {
@@ -1006,6 +1133,7 @@ function evalLiveAttackDmgV3(session, cur, foe, cost, ecost, effEtype, baseDmg, 
 }
 
 function recordDiscardCard(session, c, p) {
+  if (!c) return;
   session.discards[p].push(c);
   if (c.isPokemon === 1 && !isFossil(c)) {
     session.discPoke[p]++;
@@ -1022,6 +1150,31 @@ function recordDiscardCard(session, c, p) {
     } else if (isSupporter(c)) session.discSupp[p]++;
     else if (isTool(c)) session.discTool[p]++;
   }
+}
+
+function removeDiscardCardAt(session, p, idx) {
+  if (idx < 0 || idx >= session.discards[p].length) return null;
+  const [c] = session.discards[p].splice(idx, 1);
+  if (c.isPokemon === 1 && !isFossil(c)) {
+    session.discPoke[p] = Math.max(0, session.discPoke[p] - 1);
+    if (hasType(c, 4)) session.discPokeP[p] = Math.max(0, session.discPokeP[p] - 1);
+    if (c.stage === 0) {
+      session.discBasicAny[p] = Math.max(0, session.discBasicAny[p] - 1);
+      if (hasType(c, 2)) session.discBasicW[p] = Math.max(0, session.discBasicW[p] - 1);
+    }
+    if (c.nameHash === H_VOLBEAT) {
+      session.discVolbeat[p] = session.discards[p].some((x) => x.isPokemon === 1 && x.nameHash === H_VOLBEAT) ? 1 : 0;
+    }
+  } else if (c.isPokemon === 0) {
+    if (isItem(c)) {
+      session.discItem[p] = Math.max(0, session.discItem[p] - 1);
+      if (c.trnKind === 6 && c.trnSub === 2 && c.trnVal === 0) {
+        session.discQuickGrow[p] = session.discards[p].some((x) => isItem(x) && x.trnKind === 6 && x.trnSub === 2 && x.trnVal === 0) ? 1 : 0;
+      }
+    } else if (isSupporter(c)) session.discSupp[p] = Math.max(0, session.discSupp[p] - 1);
+    else if (isTool(c)) session.discTool[p] = Math.max(0, session.discTool[p] - 1);
+  }
+  return c;
 }
 
 function pushLog(session, actor, text, kind = 'info') {
@@ -1145,7 +1298,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
       } else if (mode === 5) {
         const prom = bestBenchPromote(board[victim]);
         const fCnt = eCnt(vSlot.ePack, 5);
-        if (prom > 0 && fCnt > 0) slotAddE(board[victim][prom], 5, fCnt);
+        if (prom > 0 && fCnt > 0) slotMoveTypedE(vSlot, board[victim][prom], 5, fCnt);
       } else if (mode === 7 && rng.flipCoin(session)) cursolaKo = true;
     }
   }
@@ -1153,12 +1306,12 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   if (byAttack && hasTool(vSlot, 25) && hasType(vCard, 3)) {
     let left = Math.min(2, eCnt(vSlot.ePack, 3));
     for (let s = 1; s < 4 && left > 0; s++) {
-      if (board[victim][s].occ) { slotAddE(board[victim][s], 3, 1); left--; }
+      if (board[victim][s].occ) { slotMoveTypedE(vSlot, board[victim][s], 3, 1); left--; }
     }
   }
   const hadLuckyEgg = byAttack && hasTool(vSlot, 23);
   const hadRescueScarf = byAttack && hasTool(vSlot, 27);
-  if (vSlot.energy > 0) energyDiscarded[victim] = 1;
+  if (vSlot.energy > 0) recordDiscardedSlotEnergies(session, victim, vSlot);
 
   const gained = zeroPts ? 0 : (vCard.prize + extraPt);
   points[winner] = Math.min(3, points[winner] + gained);
@@ -1206,7 +1359,7 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
   if (abActive(board, victim, slotS, stadium, turn) && vCard.abOp === 13 && ((vCard.abVal >>> 8) & 0xff) === 6) {
     if (rng.flipCoin(session)) zeroPts = true;
   }
-  if (vSlot.energy > 0) energyDiscarded[victim] = 1;
+  if (vSlot.energy > 0) recordDiscardedSlotEnergies(session, victim, vSlot);
   const gained = zeroPts ? 0 : vCard.prize;
   points[winner] = Math.min(3, points[winner] + gained);
   ptsLastTurn[winner] += gained;
@@ -1239,6 +1392,9 @@ function checkGameOutcome(session) {
     session.pendingPromoteSide = null;
     session.pendingGust = null;
     session.pendingEnergyPick = null;
+    session.pendingHandPick = null;
+    session.pendingChoice = null;
+    session.pendingSlotPick = null;
     session.pendingNextTurnSide = null;
     session.pendingEndTurnCheckup = false;
     if (conds0 > conds1) {
@@ -1407,6 +1563,7 @@ export function createPlaySession({
     sweetsUsedLast: [0, 0],
     sweetsTotal: [0, 0],
     energyDiscarded: [0, 0],
+    discardedEnergies: [[0, 0, 0, 0, 0, 0, 0, 0], [0, 0, 0, 0, 0, 0, 0, 0]],
     discPoke: [0, 0],
     discPokeP: [0, 0],
     discItem: [0, 0],
@@ -1421,6 +1578,7 @@ export function createPlaySession({
     stadium: 0,
     stadiumName: '',
     stadiumCardId: '',
+    stadiumUsedThisTurn: false,
     turn: 0,
     sideTurns: [0, 0],
     cur: firstPlayer === 1 ? 1 : 0,
@@ -1429,6 +1587,9 @@ export function createPlaySession({
     pendingPromoteSide: null,
     pendingGust: null,
     pendingEnergyPick: null,
+    pendingHandPick: null,
+    pendingChoice: null,
+    pendingSlotPick: null,
     pendingNextTurnSide: null,
     pendingEndTurnCheckup: false,
     autoPromotePlayer: false,
@@ -1598,18 +1759,24 @@ function beginTurn(session, side) {
     if (fnd) pushLog(session, side, `「${session.board[side][0].card.name}」發動特性找到寶可夢！`, 'ability');
   }
 
-  // Stadium start-of-turn triggers
-  if (session.stadium === 9) searchDeckToHand(session, side, 9);
-  else if (session.stadium === 10 && session.rng.flipCoin(null)) searchDeckToHand(session, side, 1);
-  else if (session.stadium === 11 && session.rng.flipCoin(null)) drawOne(session, side);
-  else if (session.stadium === 12 && session.rng.flipCoin(null) && session.rng.flipCoin(null) && session.rng.flipCoin(null)) {
-    while (session.hands[side].length < 7 && session.libs[side].length > 0) drawOne(session, side);
-  } else if (session.stadium === 13 && countBench(session.board[side]) >= 2 && session.libs[side].length > 0) {
-    const bi = session.hands[side].findIndex((c) => c.isPokemon === 1 && c.stage === 0 && !isFossil(c));
-    if (bi >= 0) {
-      const [b] = session.hands[side].splice(bi, 1);
-      if (session.libs[side].length < 20) session.libs[side].unshift(b);
-      drawOne(session, side);
+  // Active Stadiums: AI uses automatically at turn start; human triggers manually once per turn via `use_stadium`
+  session.stadiumUsedThisTurn = false;
+  if (side === 1) {
+    if (session.stadium === 9) searchDeckToHand(session, side, 9);
+    else if (session.stadium === 10 && session.rng.flipCoin(null)) searchDeckToHand(session, side, 1);
+    else if (session.stadium === 11 && session.rng.flipCoin(null)) drawOne(session, side);
+    else if (session.stadium === 12 && session.rng.flipCoin(null) && session.rng.flipCoin(null) && session.rng.flipCoin(null)) {
+      while (session.hands[side].length < 7 && session.libs[side].length > 0) drawOne(session, side);
+    } else if (session.stadium === 13 && countBench(session.board[side]) >= 2 && session.libs[side].length > 0) {
+      const bi = session.hands[side].findIndex((c) => c.isPokemon === 1 && c.stage === 0 && !isFossil(c));
+      if (bi >= 0) {
+        const [b] = session.hands[side].splice(bi, 1);
+        if (session.libs[side].length < 20) {
+          session.libs[side].push(b);
+          shuffleArr(session.libs[side], session.rng);
+        }
+        drawOne(session, side);
+      }
     }
   }
 
@@ -1649,7 +1816,16 @@ function beginTurn(session, side) {
 }
 
 export function getLegalActions(session, side = session.cur) {
-  if (session.phase === 'finished' || session.phase === 'setup' || session.phase === 'need_energy_pick') return [];
+  if (
+    session.phase === 'finished'
+    || session.phase === 'setup'
+    || session.phase === 'need_promote'
+    || session.phase === 'need_gust_pick'
+    || session.phase === 'need_energy_pick'
+    || session.phase === 'need_hand_pick'
+    || session.phase === 'need_choice'
+    || session.phase === 'need_slot_pick'
+  ) return [];
   const { board, hands, libs, points, stadium, turn, supporterUsed, retreated, energyAttached, turnEnergyType, evoLock, itemLock, suppLock } = session;
   const foe = 1 - side;
   const healBlocked = healingBlocked(board);
@@ -1732,14 +1908,14 @@ export function getLegalActions(session, side = session.cur) {
     let targets = null;
     if (op === 3) {
       if (val === 1) valid = true;
-      else if (val === 2) valid = board[side][s].hp > 20;
+      else if (val === 2) valid = board[side][s].hp > 20 && (session.discardedEnergies?.[side]?.[ac.abTrnEtype < 8 ? ac.abTrnEtype : 1] || 0) > 0;
       else if (val === 3) valid = board[side][s].hp > 30;
       else if (val === 4) {
         const canAtkNow = turn >= 2 && canPayAttack(session, side, foe, 0);
         valid = side === 0 ? true : (!canAtkNow || turn === 1);
       }
     } else if (op === 4) {
-      if (val === 2) valid = board[side][0].occ;
+      if (val === 2) valid = board[side][0].occ && totalDiscardedEnergyCount(session, side) > 0;
       else if (val === 3) {
         targets = [0, 1, 2, 3].filter((k) => board[side][k].occ && hasType(board[side][k].card, 0));
         valid = targets.length > 0;
@@ -1785,8 +1961,11 @@ export function getLegalActions(session, side = session.cur) {
       } else if (val === 7) {
         targets = [1, 2, 3].filter((bs) => board[side][bs].occ);
         valid = board[side][0].occ && hasType(board[side][0].card, 6) && targets.length > 0;
-      } else if (val === 2) valid = board[side][0].occ && board[side].some((x, bs) => bs > 0 && x.occ && hasType(x.card, 4) && eCnt(x.ePack, 4) > 0);
-      else if (val === 3) {
+      } else if (val === 2) {
+        const pBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0);
+        valid = board[side][0].occ && pBench.length > 0;
+        if (valid && side === 0) targets = pBench;
+      } else if (val === 3) {
         const wBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
         valid = board[side][0].occ && hasType(board[side][0].card, 2) && wBench.length > 0;
         if (valid && side === 0) targets = wBench;
@@ -1837,15 +2016,30 @@ export function getLegalActions(session, side = session.cur) {
         const sub = c.trnSub;
         if (sub === 2) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
         else if (sub === 3) playable = hands[foe].length > 0;
-        else if (sub === 5) playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1) && (side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1));
+        else if (sub === 5) {
+          if (c.trnVal === 2) {
+            // 小遙 (May): draws up to 2 Pokémon first, then returns that many — does NOT require Pokémon already in hand
+            playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && !isFossil(x));
+          } else {
+            // 寶可夢通信: requires >=1 Pokémon in hand AND deck cards
+            playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1) && (side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && !isFossil(x)));
+          }
+        }
         else if (sub === 6) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x) && x.hp <= 50);
         else if (sub === 7) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 2);
         else if (sub === 8) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && isMega(x));
         else if (sub === 12) playable = board.some((sd) => sd.some((x) => x.occ && isMega(x.card))) && libs[side].length > 0;
         else if (sub === 13) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => isStadium(x));
         else if (sub === 18) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => matchesTrnHashes(x, c.trnH1, c.trnH2));
-        else if (sub === 20) playable = (c.trnVal === 1 ? session.discBasicAny[side] : session.discBasicW[side]) > 0;
-        else if (sub === 21) playable = session.discItem[foe] > 0;
+        else if (sub === 20) {
+          playable = session.discards[side].some((x) => {
+            if (x.isPokemon !== 1 || isFossil(x)) return false;
+            if (c.trnVal === 1) return x.stage === 0;
+            if (c.trnVal === 2) return x.stage === 0 && hasType(x, 2);
+            return hasType(x, 2); // 釣魚者 (val=3): ANY Water Pokémon (Basic/Stage 1/Stage 2)
+          });
+        }
+        else if (sub === 21) playable = session.discards[foe].some((x) => isItem(x));
         else if (sub === 22) playable = hands[side].length >= 3 && libs[side].length > 0;
         else playable = libs[side].length > 0;
         break;
@@ -1854,7 +2048,11 @@ export function getLegalActions(session, side = session.cur) {
         const sub = c.trnSub;
         if (sub === 6) playable = board[side][0].occ && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
         else if (sub === 15) playable = side === 0 ? board[side][0].occ : (board[side].some((x) => x.occ && isEeveeEvo(x.card)) && (turn >= 2 || !healBlocked));
-        else if (sub === 16) playable = board[foe][0].occ && board[side].some((x) => x.occ && x.hp < x.maxHp && matchesTrnHashes(x.card, c.trnH1, c.trnH2));
+        else if (sub === 16) {
+          targets = [0, 1, 2, 3].filter((s) => board[side][s].occ && board[side][s].hp < board[side][s].maxHp && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
+          playable = board[foe][0].occ && targets.length > 0;
+          if (playable) targetType = 'ally';
+        }
         else if (!board[side][0].occ || (healBlocked && ![5, 7, 13].includes(sub))) playable = false;
         else {
           const validSlots = [];
@@ -1873,7 +2071,7 @@ export function getLegalActions(session, side = session.cur) {
             if (okT && ((!healBlocked && board[side][s].hp < board[side][s].maxHp) || hasSt)) validSlots.push(s);
           }
           playable = validSlots.length > 0;
-          if (playable && ![3, 9].includes(sub)) {
+          if (playable && sub !== 3) {
             targetType = 'ally';
             targets = validSlots;
           }
@@ -1896,16 +2094,20 @@ export function getLegalActions(session, side = session.cur) {
         else if (sub === 6) playable = hands[foe].length > (side === 0 ? 0 : Math.max(1, 3 - points[foe]));
         else if (sub === 7) playable = hands[foe].length > 4;
         else if (sub === 8 || sub === 9) playable = hands[foe].length > 0;
-        else if (sub === 10) playable = board[foe].some((x) => x.occ && toolCount(x) > 0);
+        else if (sub === 10) playable = board[foe].some((x) => x.occ && toolCount(x) > 0) || (c.trnVal === 2 && board[side].some((x) => x.occ && toolCount(x) > 0));
         else if (sub === 11) playable = stadium !== 0 || board[foe].some((x) => x.occ && toolCount(x) > 0) || board[side].some((x) => x.occ && toolCount(x) > 0);
         else if (sub === 12) playable = c.trnVal === 1 && c.abTrnEtype < 8 ? (board[foe][0].occ && eCnt(board[foe][0].ePack, c.abTrnEtype) > 0) : (board[foe][0].occ && board[foe][0].energy > 0);
         else if (sub === 13) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2)) && board[foe][0].occ && board[foe][0].energy > 0;
         else if (sub === 14) playable = board[foe].some((x) => x.occ && x.card.abOp !== 0 && x.energy > 0);
         else if (sub === 15) playable = board[foe][0].occ && !hasStatusImmunity(board, foe, 0, stadium, turn);
         else if (sub === 16) playable = board[foe][0].occ;
-        else if (sub === 17) playable = session.discBasicAny[foe] > 0 && countBench(board[foe]) < 3;
+        else if (sub === 17) playable = countBench(board[foe]) < 3 && session.discards[foe].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
         else if (sub === 18) playable = countBench(board[foe]) < 3 && hands[foe].length > 0;
-        else if (sub === 19) playable = board[side][0].occ && hasPsychicTag(board[side][0].card) && board[foe].some((x, s) => s > 0 && x.occ && x.energy > 0);
+        else if (sub === 19) {
+          targets = [1, 2, 3].filter((s) => board[foe][s].occ && board[foe][s].energy > 0);
+          playable = board[side][0].occ && hasPsychicTag(board[side][0].card) && targets.length > 0;
+          if (playable) targetType = 'enemy_bench';
+        }
         else if (sub === 20) {
           if (c.trnVal === 1) {
             playable = countBench(board[side]) > 0 && board[side][0].occ
@@ -2020,21 +2222,42 @@ export function getLegalActions(session, side = session.cur) {
         else if (sub === 3) playable = side === 0 ? board[side][0].occ : (!retreated && countBench(board[side]) > 0 && effRetreatCost(session, side) > 0);
         else if (sub === 4) {
           const benchOpts = [1, 2, 3].filter((s) => board[side][s].occ);
-          playable = benchOpts.length > 0 && board[side][0].occ;
+          let condOk = benchOpts.length > 0 && board[side][0].occ;
+          if (condOk) {
+            if (c.trnVal === 1) condOk = board[side][0].hp < board[side][0].maxHp; // 琴音: Active damaged
+            else if (c.trnVal === 2) condOk = board[side][0].card.stage === 1; // 風露: Active Stage 1
+            else if (c.trnVal === 3) condOk = countDistinctBoardTypes(board[side]) >= 3; // 新星訓練家: >=3 distinct types on own board
+          }
+          playable = condOk;
           if (playable && side === 0) { targetType = 'ally'; targets = benchOpts; }
         } else if (sub === 5 || sub === 6) {
           const tf = Math.max(0, c.trnCond - 1);
           const stS = sub === 6 ? 1 : 0;
           targets = [0, 1, 2, 3].filter((s) => s >= stS && board[side][s].occ && hasType(board[side][s].card, tf));
           playable = targets.length > 0;
-          if (playable && sub === 5) targetType = 'ally';
-        } else if (sub === 7) playable = board[side].some((x) => x.occ && x.card.stage === 2);
-        else if (sub === 8) playable = board[side][0].occ && hasType(board[side][0].card, 1) && (side === 0 || session.energyDiscarded[side] > 0 || points[foe] > 0 || turn >= 5);
-        else if (sub === 9) playable = points[foe] >= 1 && board[side].some((x) => x.occ && isUb(x.card));
-        else if (sub === 10) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2));
-        else if (sub === 11) playable = board[side].some((x) => x.occ && isAncient(x.card));
-        else if (sub === 12 || sub === 13) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2)) && (side === 0 || sub === 12 || turn === 1 || board[side][0].energy < 2);
-        else if (sub === 14) {
+          if (playable) targetType = 'ally';
+        } else if (sub === 7) {
+          targets = [0, 1, 2, 3].filter((s) => board[side][s].occ && board[side][s].card.stage === 2);
+          playable = targets.length > 0;
+          if (playable) targetType = 'ally';
+        } else if (sub === 8) {
+          playable = board[side][0].occ && hasType(board[side][0].card, 1) && (session.discardedEnergies?.[side]?.[1] || 0) > 0;
+        } else if (sub === 9) {
+          targets = [0, 1, 2, 3].filter((s) => board[side][s].occ && isUb(board[side][s].card));
+          playable = points[foe] >= 1 && targets.length > 0 && totalDiscardedEnergyCount(session, side) > 0;
+          if (playable) targetType = 'ally';
+        } else if (sub === 10) {
+          targets = [0, 1, 2, 3].filter((s) => board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
+          playable = targets.length > 0 && (session.discardedEnergies?.[side]?.[3] || 0) > 0;
+          if (playable) targetType = 'ally';
+        } else if (sub === 11) {
+          playable = board[side].some((x) => x.occ && isAncient(x.card)) && totalDiscardedEnergyCount(session, side) > 0;
+        } else if (sub === 12 || sub === 13) {
+          targets = [0, 1, 2, 3].filter((s) => board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
+          playable = targets.length > 0 && (side === 0 || sub === 12 || turn === 1 || board[side][0].energy < 2);
+          if (playable && !(sub === 12 && c.name.includes('梅麗莎'))) targetType = 'ally';
+          else targets = null;
+        } else if (sub === 14) {
           targets = [1, 2, 3].filter((s) => board[side][s].occ && board[side][s].energy > 0 && (c.trnVal !== 2 || (eTypeMask(board[side][s].ePack) & 0x0e) !== 0));
           playable = board[side][0].occ && targets.length > 0;
           if (playable) targetType = 'bench_energy';
@@ -2046,8 +2269,9 @@ export function getLegalActions(session, side = session.cur) {
             playable = board[side][0].occ && cnt >= 3 && board[side].some((x, s) => s > 0 && x.occ && x.energy > 0);
           } else {
             const et = c.abTrnEtype;
-            playable = board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2)
-              && board[side].some((x, s) => s > 0 && x.occ && !(et === 4 && !hasType(x.card, 4)) && (et < 8 ? eCnt(x.ePack, et) > 0 : x.energy > 0));
+            const benchMatches = [1, 2, 3].filter((s) => board[side][s].occ && !(et === 4 && !hasType(board[side][s].card, 4)) && (et < 8 ? eCnt(board[side][s].ePack, et) > 0 : board[side][s].energy > 0));
+            playable = board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && benchMatches.length > 0;
+            if (playable && et === 4) { targetType = 'bench_energy'; targets = benchMatches; }
           }
         } else if (sub === 16) playable = canAtkPhase && board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2);
         else playable = false;
@@ -2070,6 +2294,23 @@ export function getLegalActions(session, side = session.cur) {
         targetType,
         targets,
         label: `使用「${c.name}」`
+      });
+    }
+  }
+
+  // 4.5 Manual Once-Per-Turn Active Stadium (Human player)
+  if (side === 0 && !session.stadiumUsedThisTurn && [1, 9, 10, 11, 12, 13, 14].includes(stadium)) {
+    let stOk = false;
+    if (stadium === 1) stOk = !energyAttached && turnEnergyType < 8; // 虹色洞窟
+    else if (stadium === 9 || stadium === 10 || stadium === 11 || stadium === 12) stOk = libs[0].length > 0;
+    else if (stadium === 13) stOk = hands[0].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x)) && libs[0].length > 0; // 第零區
+    else if (stadium === 14) stOk = hands[0].length > 0 && libs[0].length > 0; // 兒童房
+    if (stOk) {
+      actions.push({
+        kind: 'use_stadium',
+        key: 'stadium:use',
+        stadiumId: stadium,
+        label: `發動場地「${session.stadiumName || '競技場'}」`
       });
     }
   }
@@ -2177,6 +2418,7 @@ export function scoreActionForSide(session, side, action, weights = session.aiWe
   const foe = 1 - side;
   switch (action.kind) {
     case 'end_turn': return w(0);
+    case 'use_stadium': return w(1) + 40;
     case 'place_basic': {
       const c = action.card;
       let sc = w(2) + ((((c.powerQ * w(3)) >> 10) * 15) / 100 | 0) + (((c.bonusQ * 35) / 100) | 0);
@@ -2348,10 +2590,67 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard) {
         } else checked++;
       }
     } else if (v === 10 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
-      slotRemAnyE(session.board[foe][0], 1, 0); session.energyDiscarded[foe] = 1;
+      discardSlotAnyE(session, foe, session.board[foe][0], 1, 0);
+    } else if (v === 11 && session.hands[side].length < 12) {
+      const supIndices = [];
+      for (let i = 0; i < session.discards[side].length; i++) {
+        if (isSupporter(session.discards[side][i])) supIndices.push(i);
+      }
+      if (supIndices.length > 0) {
+        if (side === 0 && !session.autoPromotePlayer) {
+          session.pendingChoice = {
+            kind: 'discard_supporter_pick',
+            sourceName: evoCard.name,
+            label: `「${evoCard.name}」— 請從棄牌區選擇 1 張支援者卡加入手牌`,
+            options: supIndices.map((di) => ({
+              id: String(di),
+              label: session.discards[0][di].name,
+              cardId: session.discards[0][di].cardId
+            })),
+            onSelect: (sess, choiceId) => {
+              const pickIdx = Number(choiceId);
+              const recovered = removeDiscardCardAt(sess, 0, pickIdx);
+              if (recovered && sess.hands[0].length < 12) {
+                sess.hands[0].push(recovered);
+                pushLog(sess, 0, `透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
+              }
+            }
+          };
+        } else {
+          const recovered = removeDiscardCardAt(session, side, supIndices[supIndices.length - 1]);
+          if (recovered) {
+            session.hands[side].push(recovered);
+            pushLog(session, side, `${side === 0 ? '你' : 'AI '}透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
+          }
+        }
+      }
     } else if (v === 12 && !healBlocked) {
-      const ts = [0, 1, 2, 3].find((s) => session.board[side][s].occ && hasType(session.board[side][s].card, 2) && session.board[side][s].hp < session.board[side][s].maxHp);
-      if (ts !== undefined) session.board[side][ts].hp = Math.min(session.board[side][ts].maxHp, session.board[side][ts].hp + 60);
+      const cand = [0, 1, 2, 3].filter((s) => session.board[side][s].occ && hasType(session.board[side][s].card, 2) && session.board[side][s].hp < session.board[side][s].maxHp);
+      if (cand.length > 0) {
+        if (side === 0 && !session.autoPromotePlayer && cand.length >= 2) {
+          session.pendingSlotPick = {
+            kind: 'evolve_heal_water',
+            sourceName: evoCard.name,
+            label: `「${evoCard.name}」— 請選擇 1 隻[水]寶可夢回復 60 HP`,
+            side: 0,
+            options: cand,
+            remaining: 1,
+            optional: false,
+            selectedSlots: [],
+            onEachPick: (sess, pickedSlot) => {
+              const tgt = sess.board[0][pickedSlot];
+              if (tgt?.occ) {
+                tgt.hp = Math.min(tgt.maxHp, tgt.hp + 60);
+                pushLog(sess, 0, `「${evoCard.name}」為「${tgt.card.name}」回復 60 HP`, 'heal');
+              }
+            }
+          };
+        } else {
+          const ts = cand[0];
+          session.board[side][ts].hp = Math.min(session.board[side][ts].maxHp, session.board[side][ts].hp + 60);
+          pushLog(session, side, `「${evoCard.name}」為「${session.board[side][ts].card.name}」回復 60 HP`, 'heal');
+        }
+      }
     } else if (v === 13) applyStatus(session.board, foe, 0, ST_POISON | ST_BURN, session.stadium, session.turn, false);
     else if (v === 14 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
       slotMoveTypedE(session.board[foe][0], session.board[side][slotIdx], 255, 1);
@@ -2371,6 +2670,105 @@ export function applyPlayAction(session, side, action) {
       endTurnNow = true;
       break;
     }
+    case 'use_stadium': {
+      if (session.stadiumUsedThisTurn) break;
+      const st = session.stadium;
+      session.stadiumUsedThisTurn = true;
+      const stName = session.stadiumName || '競技場';
+      if (st === 1) {
+        if (!session.energyAttached && session.turnEnergyType < 8) {
+          const dropped = session.turnEnergyType;
+          recordDiscardedEnergy(session, side, dropped, 1);
+          let nxt = session.nextEnergyType[side];
+          if (nxt == null || nxt >= 8) nxt = pickDeckEtype(session.deckEmask[side], session.rng);
+          session.turnEnergyType = nxt;
+          session.nextEnergyType[side] = pickDeckEtype(session.deckEmask[side], session.rng);
+          pushLog(session, side, `發動「${stName}」：丟棄 [${ENERGY_ZH[dropped]}] 能量，抽出下一個 [${ENERGY_ZH[nxt]}] 能量！`, 'energy');
+        }
+      } else if (st === 9) {
+        const f = searchDeckToHand(session, side, 9);
+        pushLog(session, side, f ? `發動「${stName}」：找到 [草] 基礎寶可夢「${f.name}」` : `發動「${stName}」：牌庫中沒有 [草] 基礎寶可夢`, 'trainer');
+      } else if (st === 10) {
+        if (session.rng.flipCoin(session)) {
+          const f = searchDeckToHand(session, side, 1);
+          pushLog(session, side, f ? `發動「${stName}」擲出正面：找到寶可夢「${f.name}」` : `發動「${stName}」擲出正面，但牌庫中沒有寶可夢`, 'trainer');
+        } else {
+          pushLog(session, side, `發動「${stName}」擲出反面，未找到寶可夢`, 'coin');
+        }
+      } else if (st === 11) {
+        if (session.rng.flipCoin(session)) {
+          drawOne(session, side);
+          pushLog(session, side, `發動「${stName}」擲出正面，抽 1 張卡！`, 'draw');
+        } else {
+          pushLog(session, side, `發動「${stName}」擲出反面，未抽卡`, 'coin');
+        }
+      } else if (st === 12) {
+        if (session.rng.flipCoin(session) && session.rng.flipCoin(session) && session.rng.flipCoin(session)) {
+          let cnt = 0;
+          while (hands[side].length < 7 && libs[side].length > 0) { drawOne(session, side, true); cnt++; }
+          pushLog(session, side, `發動「${stName}」3 次皆為正面，抽了 ${cnt} 張卡！`, 'draw');
+        } else {
+          pushLog(session, side, `發動「${stName}」未能連續擲出 3 次正面`, 'coin');
+        }
+      } else if (st === 13) {
+        const basicUids = hands[side].filter((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x)).map((x) => x.uid);
+        if (basicUids.length > 0 && libs[side].length > 0) {
+          if (side === 0 && !session.autoPromotePlayer) {
+            session.pendingHandPick = {
+              kind: 'stadium_area_zero',
+              sourceName: stName,
+              label: `「${stName}」— 請從手牌選擇 1 張基礎寶可夢洗入牌庫並抽 1 張卡`,
+              eligibleUids: basicUids,
+              remaining: 1,
+              optional: false,
+              selectedCards: [],
+              onComplete: (sess, chosen) => {
+                for (const bc of chosen) {
+                  if (sess.libs[0].length < 20) sess.libs[0].push(bc);
+                  pushLog(sess, 0, `透過「${stName}」將「${bc.name}」洗入牌庫`, 'trainer');
+                }
+                shuffleArr(sess.libs[0], sess.rng);
+                drawOne(sess, 0);
+              }
+            };
+          } else {
+            const bi = hands[side].findIndex((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
+            if (bi >= 0) {
+              const [b] = hands[side].splice(bi, 1);
+              if (libs[side].length < 20) { libs[side].push(b); shuffleArr(libs[side], session.rng); }
+              drawOne(session, side);
+            }
+          }
+        }
+      } else if (st === 14) {
+        if (hands[side].length > 0 && libs[side].length > 0) {
+          if (side === 0 && !session.autoPromotePlayer) {
+            session.pendingHandPick = {
+              kind: 'stadium_nursery',
+              sourceName: stName,
+              label: `「${stName}」— 請從手牌選擇 1 張卡，與牌庫隨機 1 張寶可夢道具交換`,
+              eligibleUids: hands[0].map((x) => x.uid),
+              remaining: 1,
+              optional: false,
+              selectedCards: [],
+              onComplete: (sess, chosen) => {
+                const found = searchDeckToHand(sess, 0, 6);
+                for (const hc of chosen) {
+                  if (sess.libs[0].length < 20) sess.libs[0].push(hc);
+                }
+                shuffleArr(sess.libs[0], sess.rng);
+                pushLog(sess, 0, found ? `透過「${stName}」交換獲得道具「${found.name}」` : `透過「${stName}」洗回手牌（牌庫中沒有道具卡）`, 'trainer');
+              }
+            };
+          } else {
+            const [hc] = hands[side].splice(0, 1);
+            searchDeckToHand(session, side, 6);
+            if (hc && libs[side].length < 20) { libs[side].push(hc); shuffleArr(libs[side], session.rng); }
+          }
+        }
+      }
+      break;
+    }
     case 'place_basic': {
       const hi = hands[side].findIndex((x) => x.uid === action.uid);
       if (hi < 0 || board[side][action.benchSlot].occ) break;
@@ -2388,14 +2786,36 @@ export function applyPlayAction(session, side, action) {
           const wallingEx = board[side][0].occ && abActive(board, side, 0, session.stadium, session.turn) && board[side][0].card.abOp === 10 && board[foe][0].occ && isEx(board[foe][0].card);
           const totE = board[side].reduce((a, x, k) => a + (x.occ && k !== action.benchSlot ? x.energy : 0), 0);
           const needE = c.a1Cost !== 255 ? Math.max(2, c.a1Cost) : 3;
-          if (!wallingEx && totE >= needE) {
+          if (side === 0 && !session.autoPromotePlayer && board[0][0].occ) {
+            const bSlot = action.benchSlot;
+            session.pendingChoice = {
+              kind: 'miraidon_swap',
+              sourceName: c.name,
+              label: `「${c.name}」發動特性 — 是否與戰鬥寶可夢互換並聚集能量？`,
+              options: [
+                { id: 'swap', label: '交換上場並集能' },
+                { id: 'skip', label: '留在備戰區' }
+              ],
+              onSelect: (sess, choiceId) => {
+                if (choiceId === 'swap' && sess.board[0][bSlot]?.occ) {
+                  for (let k = 0; k < 4; k++) if (sess.board[0][k].occ && k !== bSlot) slotMoveAllE(sess.board[0][k], sess.board[0][bSlot]);
+                  swapActiveWithBench(sess.board, 0, bSlot);
+                  pushLog(sess, 0, `「${c.name}」聚集場上能量直接出戰！`, 'ability');
+                }
+              }
+            };
+          } else if (!wallingEx && totE >= needE) {
             for (let k = 0; k < 4; k++) if (board[side][k].occ && k !== action.benchSlot) slotMoveAllE(board[side][k], board[side][action.benchSlot]);
             swapActiveWithBench(board, side, action.benchSlot);
             pushLog(session, side, `「${c.name}」聚集場上能量直接出戰！`, 'ability');
           }
         } else if (c.abVal === 2 && countBench(board[foe]) > 0) {
-          const pick = bestBenchPromote(board[foe]);
-          if (pick > 0) swapActiveWithBench(board, foe, pick);
+          if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) > 1) {
+            session.pendingGust = { by: 1, cardName: c.name, options: [1, 2, 3].filter((bs) => board[0][bs].occ) };
+          } else {
+            const pick = bestBenchPromote(board[foe]);
+            if (pick > 0) swapActiveWithBench(board, foe, pick);
+          }
         } else if (c.abVal === 3 && !healBlocked && board[side][0].occ && hasType(board[side][0].card, 0)) {
           board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 20);
         }
@@ -2436,12 +2856,17 @@ export function applyPlayAction(session, side, action) {
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}發動「${ac.name}」特性`, 'ability');
       if (op === 3) {
         if (val === 1) slotAddE(sl, et, 1);
-        else if (val === 2) { slotAddE(sl, et, 1); sl.hp = Math.max(10, sl.hp - 20); }
+        else if (val === 2) {
+          const drawn = takeDiscardedEnergy(session, side, et < 8 ? et : 1, 1);
+          if (drawn.length > 0) { slotAddE(sl, drawn[0], 1); sl.hp = Math.max(10, sl.hp - 20); }
+        }
         else if (val === 3) { slotAddE(sl, et, 2); sl.hp = Math.max(10, sl.hp - 30); }
         else if (val === 4) { slotAddE(sl, et, 1); endTurnNow = true; pushLog(session, side, '「破空咆哮」附著 [超] 能量後直接結束回合', 'ability'); }
       } else if (op === 4) {
-        if (val === 2 && board[side][0].occ) slotAddE(board[side][0], pickNeededEtype(board[side][0], session.deckEmask[side]), 1);
-        else if (val === 3) {
+        if (val === 2 && board[side][0].occ) {
+          const drawn = takeDiscardedEnergy(session, side, -1, 1);
+          if (drawn.length > 0) slotAddE(board[side][0], drawn[0], 1);
+        } else if (val === 3) {
           const tSlot = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && hasType(board[side][k].card, 0));
           if (tSlot != null && board[side][tSlot]?.occ) slotAddE(board[side][tSlot], 0, 1);
         } else if (board[side][0].occ && (et >= 8 || hasType(board[side][0].card, et))) {
@@ -2466,8 +2891,8 @@ export function applyPlayAction(session, side, action) {
           if (ts === 0) handleActiveKo(session, foe, side, false, 0);
           else handleBenchKo(session, foe, side, ts, false);
         }
-      } else if (op === 12 && slotRemTypedE(sl, 1, 1) > 0) {
-        session.energyDiscarded[side] = 1; session.dmgBoost += 50;
+      } else if (op === 12 && discardSlotTypedE(session, side, sl, 1, 1) > 0) {
+        session.dmgBoost += 50;
       } else if (op === 14) {
         const amt = val & 0xff, mode = (val >>> 8) & 0xff;
         if (mode === 0 && !healBlocked && board[side][0].occ) {
@@ -2482,8 +2907,7 @@ export function applyPlayAction(session, side, action) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
           if (ts != null && board[side][ts]?.occ && board[side][ts].energy > 0) {
             board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + 60);
-            slotRemAnyE(board[side][ts], 1, board[side][ts].card.a1Ecost | board[side][ts].card.a2Ecost);
-            session.energyDiscarded[side] = 1;
+            discardSlotAnyE(session, side, board[side][ts], 1, board[side][ts].card.a1Ecost | board[side][ts].card.a2Ecost);
           }
         } else if (mode === 4 && board[side][0].occ && action.boardSlot > 0) {
           const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, 30, sl.hp - 10));
@@ -2502,11 +2926,8 @@ export function applyPlayAction(session, side, action) {
           const prom = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && (val !== 5 || isUb(board[side][bs].card)));
           if (prom && prom > 0 && board[side][prom]?.occ) swapActiveWithBench(board, side, prom);
         } else if (val === 2) {
-          for (let bs = 1; bs < 4; bs++) {
-            if (board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0) {
-              slotMoveTypedE(board[side][bs], board[side][0], 4, 99); break;
-            }
-          }
+          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0);
+          if (srcBs && board[side][srcBs]?.occ && eCnt(board[side][srcBs].ePack, 4) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 4, 99);
         } else if (val === 3 && board[side][0].occ && hasType(board[side][0].card, 2)) {
           const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
           if (srcBs && board[side][srcBs]?.occ && eCnt(board[side][srcBs].ePack, 2) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 2, 1);
@@ -2514,19 +2935,87 @@ export function applyPlayAction(session, side, action) {
           for (let k = 0; k < 4; k++) if (k !== action.boardSlot && board[side][k].occ && eCnt(board[side][k].ePack, 6) > 0) slotMoveTypedE(board[side][k], sl, 6, 99);
         }
       } else if (op === 19) {
-        if (val === 1 || val === 4 || (val === 5 && session.rng.flipCoin(session))) {
-          const pick = bestBenchPromote(board[foe]);
-          if (pick > 0) swapActiveWithBench(board, foe, pick);
-        } else if (val === 2) {
-          const p = [1, 2, 3].find((bs) => board[foe][bs].occ && board[foe][bs].hp < board[foe][bs].maxHp);
-          if (p) swapActiveWithBench(board, foe, p);
-        } else if (val === 3) {
-          const p = [1, 2, 3].find((bs) => board[foe][bs].occ && board[foe][bs].card.stage === 0);
-          if (p) swapActiveWithBench(board, foe, p);
+        if (val === 1 || val === 4) {
+          if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) > 1) {
+            session.pendingGust = { by: 1, cardName: ac.name, options: [1, 2, 3].filter((bs) => board[0][bs].occ) };
+          } else {
+            const pick = bestBenchPromote(board[foe]);
+            if (pick > 0) swapActiveWithBench(board, foe, pick);
+          }
+        } else if (val === 5) {
+          if (session.rng.flipCoin(session)) {
+            const cand = [1, 2, 3].filter((bs) => board[foe][bs].occ);
+            if (side === 0 && !session.autoPromotePlayer && action.targetSlot == null && cand.length >= 2) {
+              session.pendingSlotPick = {
+                kind: 'ability_gust_enemy',
+                sourceName: ac.name,
+                label: `「${ac.name}」擲出正面 — 請選擇對手備戰區要換上場的寶可夢`,
+                side: 1,
+                options: cand,
+                remaining: 1,
+                optional: false,
+                selectedSlots: [],
+                onEachPick: (sess, pickedSlot) => {
+                  if (sess.board[1][pickedSlot]?.occ) {
+                    swapActiveWithBench(sess.board, 1, pickedSlot);
+                    pushLog(sess, 0, `將對手的「${sess.board[1][0].card.name}」拉上戰鬥場！`, 'switch');
+                  }
+                }
+              };
+            } else {
+              const pick = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[foe]);
+              if (pick > 0 && board[foe][pick]?.occ) swapActiveWithBench(board, foe, pick);
+            }
+          }
+        } else if (val === 2 || val === 3) {
+          const cand = [1, 2, 3].filter((bs) => board[foe][bs].occ && (val === 2 ? board[foe][bs].hp < board[foe][bs].maxHp : board[foe][bs].card.stage === 0));
+          if (side === 0 && !session.autoPromotePlayer && action.targetSlot == null && cand.length >= 2) {
+            session.pendingSlotPick = {
+              kind: 'ability_gust_enemy',
+              sourceName: ac.name,
+              label: `「${ac.name}」— 請選擇對手備戰區要拉上戰鬥場的寶可夢`,
+              side: 1,
+              options: cand,
+              remaining: 1,
+              optional: false,
+              selectedSlots: [],
+              onEachPick: (sess, pickedSlot) => {
+                if (sess.board[1][pickedSlot]?.occ) {
+                  swapActiveWithBench(sess.board, 1, pickedSlot);
+                  pushLog(sess, 0, `將對手的「${sess.board[1][0].card.name}」拉上戰鬥場！`, 'switch');
+                }
+              }
+            };
+          } else {
+            const p = action.targetSlot > 0 && cand.includes(action.targetSlot) ? action.targetSlot : cand[0];
+            if (p) swapActiveWithBench(board, foe, p);
+          }
         } else if (val === 6) searchDeckToHand(session, side, 1);
         else if (val === 7) searchDeckToHand(session, side, 6);
         else if (val === 8 || val === 19) drawOne(session, side);
-        else if (val === 9 && hands[side].length > 0) { hands[side].pop(); drawOne(session, side); }
+        else if (val === 9 && hands[side].length > 0) {
+          if (side === 0 && !session.autoPromotePlayer) {
+            session.pendingHandPick = {
+              kind: 'garchomp_discard_draw',
+              sourceName: ac.name,
+              label: `「${ac.name}」— 請從手牌選擇 1 張卡丟棄並抽 1 張卡`,
+              eligibleUids: hands[0].map((x) => x.uid),
+              remaining: 1,
+              optional: false,
+              selectedCards: [],
+              onComplete: (sess, chosen) => {
+                for (const dc of chosen) {
+                  recordDiscardCard(sess, dc, 0);
+                  pushLog(sess, 0, `捨棄手牌「${dc.name}」`, 'ability');
+                }
+                drawOne(sess, 0);
+              }
+            };
+          } else {
+            recordDiscardCard(session, hands[side].pop(), side);
+            drawOne(session, side);
+          }
+        }
         else if (val === 11) applyStatus(board, foe, 0, ST_POISON, session.stadium, session.turn, false);
         else if (val === 12) applyStatus(board, foe, 0, ST_BURN, session.stadium, session.turn, false);
         else if (val === 13 && session.rng.flipCoin(session)) applyStatus(board, foe, 0, ST_SLEEP, session.stadium, session.turn, false);
@@ -2587,16 +3076,113 @@ export function applyPlayAction(session, side, action) {
         else if (sub === 3) { const want = hands[foe].length; shuffleHandIntoDeck(session, side); for (let k = 0; k < want; k++) drawOne(session, side, true); }
         else if (sub === 4) { const mn = hands[side].length, fn = hands[foe].length; shuffleHandIntoDeck(session, side); shuffleHandIntoDeck(session, foe); for (let k = 0; k < mn; k++) drawOne(session, side, true); for (let k = 0; k < fn; k++) drawOne(session, foe, true); }
         else if (sub === 5) {
-          let got = 0;
-          for (let k = 0; k < Math.max(1, Math.min(2, c.trnVal)); k++) if (searchDeckToHand(session, side, 1)) got++;
-          for (let k = 0; k < got; k++) {
-            const pi = hands[side].findIndex((x) => x.isPokemon === 1);
-            if (pi >= 0 && libs[side].length < 20) libs[side].unshift(hands[side].splice(pi, 1)[0]);
+          if (c.trnVal === 2) {
+            // 小遙 (May): draw up to 2 random Pokémon first, then pick N Pokémon from hand to shuffle back into deck
+            let got = 0;
+            const drawnNames = [];
+            for (let k = 0; k < 2; k++) {
+              const f = searchDeckToHand(session, side, 1);
+              if (f) { got++; drawnNames.push(f.name); }
+            }
+            if (got > 0) {
+              if (side === 0) pushLog(session, 0, `「${c.name}」從牌庫抽到：${drawnNames.join('、')}`, 'trainer');
+              const eligibleUids = hands[side].filter((x) => x.isPokemon === 1).map((x) => x.uid);
+              const needRet = Math.min(got, eligibleUids.length);
+              if (side === 0 && !session.autoPromotePlayer && needRet > 0) {
+                session.pendingHandPick = {
+                  kind: 'may_return_pokemon',
+                  sourceName: c.name,
+                  label: `「${c.name}」— 請從手牌選擇 ${needRet} 張寶可夢卡放回牌庫`,
+                  makeLabel: (p) => `「${c.name}」— 請從手牌選擇 ${p.remaining} 張寶可夢卡放回牌庫`,
+                  eligibleUids,
+                  remaining: needRet,
+                  optional: false,
+                  selectedCards: [],
+                  onComplete: (sess, chosen) => {
+                    for (const retC of chosen) {
+                      if (sess.libs[0].length < 20) sess.libs[0].push(retC);
+                      pushLog(sess, 0, `將「${retC.name}」放回牌庫`, 'trainer');
+                    }
+                    shuffleArr(sess.libs[0], sess.rng);
+                  }
+                };
+              } else {
+                for (let k = 0; k < needRet; k++) {
+                  const pi = hands[side].findIndex((x) => x.isPokemon === 1);
+                  if (pi >= 0 && libs[side].length < 20) libs[side].push(hands[side].splice(pi, 1)[0]);
+                }
+                shuffleArr(libs[side], session.rng);
+              }
+            } else {
+              pushLog(session, side, `「${c.name}」：牌庫中沒有寶可夢卡`, 'trainer');
+            }
+          } else {
+            // 寶可夢通信: choose 1 Pokémon from hand FIRST -> remove -> search random Pokémon from deck (excluding returned) -> push returned -> shuffleArr
+            const eligibleUids = hands[side].filter((x) => x.isPokemon === 1).map((x) => x.uid);
+            if (eligibleUids.length > 0) {
+              if (side === 0 && !session.autoPromotePlayer) {
+                session.pendingHandPick = {
+                  kind: 'pokemon_comm',
+                  sourceName: c.name,
+                  label: `「${c.name}」— 請從手牌選擇 1 張寶可夢卡與牌庫互換`,
+                  eligibleUids,
+                  remaining: 1,
+                  optional: false,
+                  selectedCards: [],
+                  onComplete: (sess, chosen) => {
+                    const retC = chosen[0];
+                    const found = searchDeckToHand(sess, 0, 1);
+                    if (retC && sess.libs[0].length < 20) sess.libs[0].push(retC);
+                    shuffleArr(sess.libs[0], sess.rng);
+                    pushLog(sess, 0, found
+                      ? `「${c.name}」將「${retC?.name || ''}」放回牌庫，換得「${found.name}」！`
+                      : `「${c.name}」將「${retC?.name || ''}」放回牌庫（牌庫無其他寶可夢）`, 'trainer');
+                  }
+                };
+              } else {
+                const pi = hands[side].findIndex((x) => x.isPokemon === 1);
+                const [retC] = hands[side].splice(pi, 1);
+                searchDeckToHand(session, side, 1);
+                if (retC && libs[side].length < 20) libs[side].push(retC);
+                shuffleArr(libs[side], session.rng);
+              }
+            }
           }
         } else if (sub === 6) { searchDeckToHand(session, side, 2); searchDeckToHand(session, side, 2); }
         else if (sub === 7) searchDeckToHand(session, side, 3);
         else if (sub === 8) searchDeckToHand(session, side, 4);
-        else if (sub === 9 || sub === 23) drawOne(session, side);
+        else if (sub === 9) {
+          // 莎莉娜的選擇: peek top 3 cards, pick 1 to hand, shuffle remaining back into deck
+          const top = [];
+          for (let k = 0; k < 3 && libs[side].length > 0; k++) top.push(libs[side].pop());
+          if (top.length > 0) {
+            if (side === 0 && !session.autoPromotePlayer && top.length >= 2) {
+              session.pendingChoice = {
+                kind: 'peek_top3_pick',
+                sourceName: c.name,
+                label: `「${c.name}」— 請從牌庫上方 ${top.length} 張卡中選擇 1 張加入手牌`,
+                options: top.map((tc, idx) => ({ id: String(idx), label: tc.name, cardId: tc.cardId })),
+                onSelect: (sess, choiceId) => {
+                  const pickIdx = Number(choiceId);
+                  for (let i = 0; i < top.length; i++) {
+                    if (i === pickIdx && sess.hands[0].length < 12) {
+                      sess.hands[0].push(top[i]);
+                      pushLog(sess, 0, `「${c.name}」選擇將「${top[i].name}」加入手牌`, 'trainer');
+                    } else if (sess.libs[0].length < 20) {
+                      sess.libs[0].push(top[i]);
+                    }
+                  }
+                  shuffleArr(sess.libs[0], sess.rng);
+                }
+              };
+            } else {
+              const picked = top.shift();
+              if (picked && hands[side].length < 12) hands[side].push(picked);
+              for (const rem of top) if (libs[side].length < 20) libs[side].push(rem);
+              shuffleArr(libs[side], session.rng);
+            }
+          }
+        } else if (sub === 23) drawOne(session, side);
         else if (sub === 10) searchDeckToHand(session, side, flipTrnCoin() ? 5 : 6);
         else if (sub === 11 && flipTrnCoin()) searchDeckToHand(session, side, 5);
         else if (sub === 12) {
@@ -2618,19 +3204,94 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 18) for (let k = 0; k < Math.max(1, Math.min(2, c.trnVal)); k++) searchDeckToHand(session, side, 10, c.trnH1, c.trnH2);
         else if (sub === 19) for (let k = 0; k < 5 && session.rng.flipCoin(session); k++) searchDeckToHand(session, side, 11);
         else if (sub === 20) {
+          const matchFn = (rc) => {
+            if (rc.isPokemon !== 1 || isFossil(rc)) return false;
+            if (c.trnVal === 1) return rc.stage === 0;
+            if (c.trnVal === 2) return rc.stage === 0 && hasType(rc, 2);
+            return hasType(rc, 2);
+          };
           const wantN = c.trnVal === 3 ? [0, 1, 2].filter(() => session.rng.flipCoin(session)).length : 1;
-          let got = 0;
-          for (const rc of session.originDecks[side]) {
-            if (got >= wantN || hands[side].length >= 12) break;
-            const ok = c.trnVal === 1 ? (rc.isPokemon === 1 && rc.stage === 0 && !isFossil(rc)) : (rc.isPokemon === 1 && hasType(rc, 2) && (c.trnVal === 3 || rc.stage === 0));
-            if (ok) { hands[side].push({ ...rc, uid: 1000 + session.logSeq * 10 + got }); got++; }
+          const matchIndices = [];
+          for (let di = 0; di < session.discards[side].length; di++) {
+            if (matchFn(session.discards[side][di])) matchIndices.push(di);
+          }
+          if (wantN > 0 && matchIndices.length > 0) {
+            if (side === 0 && !session.autoPromotePlayer && wantN === 1 && matchIndices.length >= 2) {
+              session.pendingChoice = {
+                kind: 'discard_recover_poke',
+                sourceName: c.name,
+                label: `「${c.name}」— 請從棄牌區選擇 1 張寶可夢卡加入手牌`,
+                options: matchIndices.map((di) => ({
+                  id: String(di),
+                  label: session.discards[0][di].name,
+                  cardId: session.discards[0][di].cardId
+                })),
+                onSelect: (sess, choiceId) => {
+                  const rec = removeDiscardCardAt(sess, 0, Number(choiceId));
+                  if (rec && sess.hands[0].length < 12) {
+                    sess.hands[0].push(rec);
+                    pushLog(sess, 0, `從棄牌區回收了「${rec.name}」`, 'trainer');
+                  }
+                }
+              };
+            } else {
+              let got = 0;
+              while (got < wantN && hands[side].length < 12) {
+                const curMatches = [];
+                for (let di = 0; di < session.discards[side].length; di++) {
+                  if (matchFn(session.discards[side][di])) curMatches.push(di);
+                }
+                if (!curMatches.length) break;
+                const pickDi = curMatches[session.rng.nextU32() % curMatches.length];
+                const rec = removeDiscardCardAt(session, side, pickDi);
+                if (rec) {
+                  hands[side].push(rec);
+                  got++;
+                  pushLog(session, side, `${side === 0 ? '你' : 'AI '}從棄牌區回收了「${rec.name}」`, 'trainer');
+                }
+              }
+            }
           }
         } else if (sub === 21) {
-          const found = session.originDecks[foe].find((x) => isItem(x));
-          if (found && hands[side].length < 12) hands[side].push({ ...found, uid: 1000 + session.logSeq * 10 + 9 });
+          const itemIndices = [];
+          for (let di = 0; di < session.discards[foe].length; di++) {
+            if (isItem(session.discards[foe][di])) itemIndices.push(di);
+          }
+          if (itemIndices.length > 0 && hands[side].length < 12) {
+            const pickDi = itemIndices[session.rng.nextU32() % itemIndices.length];
+            const rec = removeDiscardCardAt(session, foe, pickDi);
+            if (rec) {
+              hands[side].push(rec);
+              pushLog(session, side, `${side === 0 ? '你' : 'AI '}從對手棄牌區取得物品卡「${rec.name}」`, 'trainer');
+            }
+          }
         } else if (sub === 22) {
-          for (let k = 0; k < 2 && hands[side].length > 0; k++) { if (libs[side].length < 20) libs[side].unshift(hands[side].pop()); }
-          drawOne(session, side);
+          if (side === 0 && !session.autoPromotePlayer && hands[0].length >= 2) {
+            session.pendingHandPick = {
+              kind: 'maintenance_return',
+              sourceName: c.name,
+              label: `「${c.name}」— 請從手牌選擇 2 張卡放回牌庫並抽 1 張卡`,
+              makeLabel: (p) => `「${c.name}」— 請從手牌選擇 ${p.remaining} 張卡放回牌庫並抽 1 張卡`,
+              eligibleUids: hands[0].map((x) => x.uid),
+              remaining: 2,
+              optional: false,
+              selectedCards: [],
+              onComplete: (sess, chosen) => {
+                for (const hc of chosen) {
+                  if (sess.libs[0].length < 20) sess.libs[0].push(hc);
+                }
+                shuffleArr(sess.libs[0], sess.rng);
+                pushLog(sess, 0, `「${c.name}」將 ${chosen.map((x) => `「${x.name}」`).join('、')} 放回牌庫並重洗`, 'trainer');
+                drawOne(sess, 0);
+              }
+            };
+          } else {
+            for (let k = 0; k < 2 && hands[side].length > 0; k++) {
+              if (libs[side].length < 20) libs[side].push(hands[side].pop());
+            }
+            shuffleArr(libs[side], session.rng);
+            drawOne(session, side);
+          }
         }
       } else if (c.trnKind === 2) {
         if (sub === 3 && !healBlocked) {
@@ -2647,23 +3308,61 @@ export function applyPlayAction(session, side, action) {
           } else {
             recordDiscardCard(session, c, side);
           }
-        } else if (sub === 9 && !healBlocked && board[side][0].occ) {
-          let h = 0;
-          for (let k = 0; k < 6 && session.rng.flipCoin(session); k++) h += 20;
-          if (h > 0) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + h);
-        } else if (sub === 15) {
-          const anyDmg = board[side].some((x) => x.occ && isEeveeEvo(x.card) && x.hp < x.maxHp);
-          if (anyDmg && !healBlocked) {
-            for (let s = 0; s < 4; s++) if (board[side][s].occ && isEeveeEvo(board[side][s].card)) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 20);
-          } else session.eeveeBoost += 10;
-        } else if (sub === 16) {
-          for (let s = 0; s < 4; s++) {
-            if (board[side][s].occ && board[side][s].hp < board[side][s].maxHp && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2)) {
-              const mv = Math.min(40, board[side][s].maxHp - board[side][s].hp);
-              board[side][s].hp += mv;
-              if (board[foe][0].occ) { board[foe][0].hp -= mv; handleActiveKo(session, foe, side, false, 0); }
-              break;
+        } else if (sub === 9 && !healBlocked) {
+          const tgt = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((s) => board[side][s].occ && board[side][s].hp < board[side][s].maxHp);
+          if (tgt != null && board[side][tgt]?.occ) {
+            let h = 0;
+            for (let k = 0; k < 6 && session.rng.flipCoin(session); k++) h += 20;
+            if (h > 0) {
+              board[side][tgt].hp = Math.min(board[side][tgt].maxHp, board[side][tgt].hp + h);
+              pushLog(session, side, `「${c.name}」為「${board[side][tgt].card.name}」回復了 ${h} HP`, 'heal');
+            } else {
+              pushLog(session, side, `「${c.name}」擲出反面，未回復 HP`, 'coin');
             }
+          }
+        } else if (sub === 15) {
+          if (side === 0 && !session.autoPromotePlayer) {
+            session.pendingChoice = {
+              kind: 'eevee_bag_mode',
+              sourceName: c.name,
+              label: `「${c.name}」— 請選擇 1 種效果`,
+              options: [
+                { id: 'dmg', label: '本回合伊布進化形招式傷害 +10' },
+                { id: 'heal', label: '回復所有伊布進化形 20 HP' }
+              ],
+              onSelect: (sess, choiceId) => {
+                if (choiceId === 'heal') {
+                  if (!healingBlocked(sess.board)) {
+                    for (let s = 0; s < 4; s++) {
+                      if (sess.board[0][s].occ && isEeveeEvo(sess.board[0][s].card)) {
+                        sess.board[0][s].hp = Math.min(sess.board[0][s].maxHp, sess.board[0][s].hp + 20);
+                      }
+                    }
+                    pushLog(sess, 0, `「${c.name}」回復了所有伊布進化形 20 HP`, 'heal');
+                  } else {
+                    pushLog(sess, 0, `「${c.name}」回復效果被封鎖`, 'effect');
+                  }
+                } else {
+                  sess.eeveeBoost += 10;
+                  pushLog(sess, 0, `「${c.name}」本回合伊布進化形招式傷害 +10！`, 'trainer');
+                }
+              }
+            };
+          } else {
+            const anyDmg = board[side].some((x) => x.occ && isEeveeEvo(x.card) && x.hp < x.maxHp);
+            if (anyDmg && !healBlocked) {
+              for (let s = 0; s < 4; s++) if (board[side][s].occ && isEeveeEvo(board[side][s].card)) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 20);
+            } else session.eeveeBoost += 10;
+          }
+        } else if (sub === 16) {
+          const tgt = action.targetSlot != null
+            ? action.targetSlot
+            : [0, 1, 2, 3].find((s) => board[side][s].occ && board[side][s].hp < board[side][s].maxHp && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
+          if (tgt != null && board[side][tgt]?.occ && board[side][tgt].hp < board[side][tgt].maxHp) {
+            const mv = Math.min(40, board[side][tgt].maxHp - board[side][tgt].hp);
+            board[side][tgt].hp += mv;
+            if (board[foe][0].occ) { board[foe][0].hp -= mv; handleActiveKo(session, foe, side, false, 0); }
+            pushLog(session, side, `「${c.name}」將「${board[side][tgt].card.name}」的 ${mv} 點傷害轉移至對手戰鬥寶可夢！`, 'effect');
           }
         } else {
           let tgt = action.targetSlot;
@@ -2683,9 +3382,9 @@ export function applyPlayAction(session, side, action) {
             if (!healBlocked) {
               const h = Math.min(c.trnVal || 20, board[side][tgt].maxHp);
               board[side][tgt].hp = Math.min(board[side][tgt].maxHp, board[side][tgt].hp + h);
-              if (sub === 10) { slotRemAnyE(board[side][tgt], 1, board[side][tgt].card.a1Ecost | board[side][tgt].card.a2Ecost); session.energyDiscarded[side] = 1; }
-              else if (sub === 11) { slotRemTypedE(board[side][tgt], 4, 2); session.energyDiscarded[side] = 1; }
-              else if (sub === 12) { if (board[side][tgt].energy > 0) session.energyDiscarded[side] = 1; slotClearE(board[side][tgt]); }
+              if (sub === 10) discardSlotAnyE(session, side, board[side][tgt], 1, board[side][tgt].card.a1Ecost | board[side][tgt].card.a2Ecost);
+              else if (sub === 11) discardSlotTypedE(session, side, board[side][tgt], 4, 2);
+              else if (sub === 12) discardSlotAllE(session, side, board[side][tgt]);
               pushLog(session, side, `為「${board[side][tgt].card.name}」回復至 ${board[side][tgt].hp}/${board[side][tgt].maxHp} HP`, 'heal');
             }
             if (sub === 5) board[side][tgt].status &= ~ST_SPECIAL_MASK;
@@ -2717,16 +3416,66 @@ export function applyPlayAction(session, side, action) {
           shuffleHandIntoDeck(session, foe);
           const want = sub === 5 ? 3 : Math.max(1, 3 - session.points[foe]);
           for (let k = 0; k < want; k++) drawOne(session, foe, true);
-        } else if (sub === 7) { while (hands[foe].length > 4) hands[foe].pop(); }
-        else if (sub === 8) {
-          const si = hands[foe].findIndex((x) => isSupporter(x));
-          if (si >= 0 && libs[foe].length < 20) libs[foe].unshift(hands[foe].splice(si, 1)[0]);
+        } else if (sub === 7) {
+          const dropN = Math.max(0, hands[foe].length - 4);
+          if (dropN > 0) {
+            if (foe === 0 && !session.autoPromotePlayer) {
+              session.pendingHandPick = {
+                kind: 'prank_letter_discard',
+                sourceName: c.name,
+                label: `對手使用「${c.name}」— 請選擇 ${dropN} 張手牌丟棄（剩餘至 4 張）`,
+                makeLabel: (p) => `對手使用「${c.name}」— 請選擇 ${p.remaining} 張手牌丟棄`,
+                eligibleUids: hands[0].map((x) => x.uid),
+                remaining: dropN,
+                optional: false,
+                selectedCards: [],
+                onComplete: (sess, chosen) => {
+                  for (const dc of chosen) recordDiscardCard(sess, dc, 0);
+                  pushLog(sess, 0, `依「${c.name}」丟棄了 ${chosen.length} 張手牌`, 'effect');
+                }
+              };
+            } else {
+              while (hands[foe].length > 4) recordDiscardCard(session, hands[foe].pop(), foe);
+            }
+          }
+        } else if (sub === 8) {
+          const sups = hands[foe].filter((x) => isSupporter(x));
+          if (side === 0 && !session.autoPromotePlayer && sups.length >= 1) {
+            session.pendingChoice = {
+              kind: 'silver_pick_supporter',
+              sourceName: c.name,
+              label: `「${c.name}」— 請從對手手牌選擇 1 張支援者卡放回對手牌庫`,
+              options: sups.map((sc) => ({ id: String(sc.uid), label: sc.name, cardId: sc.cardId })),
+              onSelect: (sess, choiceId) => {
+                const uidNum = Number(choiceId);
+                const idx = sess.hands[1].findIndex((x) => x.uid === uidNum);
+                if (idx >= 0) {
+                  const [ret] = sess.hands[1].splice(idx, 1);
+                  if (sess.libs[1].length < 20) sess.libs[1].push(ret);
+                  shuffleArr(sess.libs[1], sess.rng);
+                  pushLog(sess, 0, `「${c.name}」將對手的「${ret.name}」洗回對手牌庫`, 'trainer');
+                }
+              }
+            };
+          } else {
+            const si = hands[foe].findIndex((x) => isSupporter(x));
+            if (si >= 0 && libs[foe].length < 20) {
+              const [ret] = hands[foe].splice(si, 1);
+              libs[foe].push(ret);
+              shuffleArr(libs[foe], session.rng);
+              pushLog(session, side, `「${c.name}」將「${ret.name}」洗回牌庫`, 'trainer');
+            } else if (side === 0) {
+              pushLog(session, 0, `「${c.name}」查看對手手牌：沒有支援者卡`, 'trainer');
+            }
+          }
         } else if (sub === 9 && hands[foe].length > 0) {
           const ri = session.rng.nextU32() % hands[foe].length;
-          if (libs[foe].length < 20) libs[foe].unshift(hands[foe].splice(ri, 1)[0]);
-        } else if (sub === 10 || sub === 11) {
-          const sides = (sub === 11 || c.trnVal === 2) ? [foe, side] : [foe];
-          let removedAny = false;
+          if (libs[foe].length < 20) {
+            libs[foe].push(hands[foe].splice(ri, 1)[0]);
+            shuffleArr(libs[foe], session.rng);
+          }
+        } else if (sub === 10) {
+          const sides = c.trnVal === 2 ? [foe, side] : [foe];
           for (const pp of sides) {
             for (let s = 0; s < 4; s++) {
               if (!board[pp][s].occ || toolCount(board[pp][s]) === 0) continue;
@@ -2734,48 +3483,174 @@ export function applyPlayAction(session, side, action) {
               board[pp][s].tool = 0; board[pp][s].tool2 = 0;
               board[pp][s].toolName1 = ''; board[pp][s].toolName2 = '';
               if (hb > 0) { board[pp][s].maxHp = Math.max(10, board[pp][s].maxHp - hb); board[pp][s].hp = Math.min(board[pp][s].hp, board[pp][s].maxHp); }
-              removedAny = true;
-              if (sub === 11) break;
             }
-            if (sub === 11 && removedAny) break;
           }
-          if (sub === 11 && !removedAny) {
-            if (session.stadium === 3) {
-              for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (board[pp][ss].occ && board[pp][ss].card.stage === 0) { board[pp][ss].maxHp = Math.max(10, board[pp][ss].maxHp - 20); board[pp][ss].hp = Math.min(board[pp][ss].hp, board[pp][ss].maxHp); }
+        } else if (sub === 11) {
+          const removeOneTarget = (sess, targetId) => {
+            if (targetId === 'stadium') {
+              if (sess.stadium === 3) {
+                for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (sess.board[pp][ss].occ && sess.board[pp][ss].card.stage === 0) { sess.board[pp][ss].maxHp = Math.max(10, sess.board[pp][ss].maxHp - 20); sess.board[pp][ss].hp = Math.min(sess.board[pp][ss].hp, sess.board[pp][ss].maxHp); }
+              }
+              const oldName = sess.stadiumName || '競技場';
+              sess.stadium = 0; sess.stadiumName = ''; sess.stadiumCardId = '';
+              pushLog(sess, side, `「${c.name}」丟棄了競技場「${oldName}」`, 'trainer');
+            } else if (targetId.startsWith('tool:')) {
+              const [, ppStr, sStr, idxStr] = targetId.split(':');
+              const pp = Number(ppStr), s = Number(sStr), tidx = Number(idxStr);
+              const sl = sess.board[pp]?.[s];
+              if (sl?.occ) {
+                const tv = tidx === 1 ? sl.tool : sl.tool2;
+                const tName = tidx === 1 ? (sl.toolName1 || '道具') : (sl.toolName2 || '道具');
+                const hb = toolHpBonus(tv, sl.card);
+                if (tidx === 1) { sl.tool = 0; sl.toolName1 = ''; } else { sl.tool2 = 0; sl.toolName2 = ''; }
+                if (hb > 0) { sl.maxHp = Math.max(10, sl.maxHp - hb); sl.hp = Math.min(sl.hp, sl.maxHp); }
+                pushLog(sess, side, `「${c.name}」丟棄了「${sl.card.name}」身上的「${tName}」`, 'trainer');
+              }
             }
-            session.stadium = 0; session.stadiumName = ''; session.stadiumCardId = '';
+          };
+          const opts = [];
+          for (const pp of [foe, side]) {
+            for (let s = 0; s < 4; s++) {
+              const sl = board[pp][s];
+              if (!sl.occ) continue;
+              if (sl.tool) opts.push({ id: `tool:${pp}:${s}:1`, label: `${pp === 0 ? '我方' : '對手'}「${sl.card.name}」· ${sl.toolName1 || '道具'}` });
+              if (sl.tool2) opts.push({ id: `tool:${pp}:${s}:2`, label: `${pp === 0 ? '我方' : '對手'}「${sl.card.name}」· ${sl.toolName2 || '道具'}` });
+            }
+          }
+          if (session.stadium !== 0) {
+            opts.push({ id: 'stadium', label: `競技場「${session.stadiumName || '競技場'}」`, cardId: session.stadiumCardId || undefined });
+          }
+          if (side === 0 && !session.autoPromotePlayer && opts.length >= 2) {
+            session.pendingChoice = {
+              kind: 'field_blower_pick',
+              sourceName: c.name,
+              label: `「${c.name}」— 請選擇 1 張道具或競技場丟棄`,
+              options: opts,
+              onSelect: (sess, choiceId) => removeOneTarget(sess, choiceId)
+            };
+          } else if (opts.length >= 1) {
+            removeOneTarget(session, opts[0].id);
           }
         } else if (sub === 12 && board[foe][0].occ && board[foe][0].energy > 0) {
           let disc = 0;
-          if (c.trnVal === 99) for (let k = 0; k < 6 && board[foe][0].energy > 0 && session.rng.flipCoin(session); k++) disc += slotRemAnyE(board[foe][0], 1, 0);
-          else if (c.trnVal === 2 && session.rng.flipCoin(session) && session.rng.flipCoin(session)) disc = slotRemAnyE(board[foe][0], 1, 0);
-          else if (c.trnVal === 1 && c.abTrnEtype < 8) disc = slotRemTypedE(board[foe][0], c.abTrnEtype, 1);
-          else if (c.trnVal !== 2) disc = slotRemAnyE(board[foe][0], 1, 0);
-          if (disc > 0) { session.energyDiscarded[foe] = 1; pushLog(session, side, `丟棄了對手「${board[foe][0].card.name}」的 ${disc} 顆能量！`, 'effect'); }
+          if (c.trnVal === 99) for (let k = 0; k < 6 && board[foe][0].energy > 0 && session.rng.flipCoin(session); k++) disc += discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+          else if (c.trnVal === 2 && session.rng.flipCoin(session) && session.rng.flipCoin(session)) disc = discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+          else if (c.trnVal === 1 && c.abTrnEtype < 8) disc = discardSlotTypedE(session, foe, board[foe][0], c.abTrnEtype, 1);
+          else if (c.trnVal !== 2) disc = discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+          if (disc > 0) pushLog(session, side, `丟棄了對手「${board[foe][0].card.name}」的 ${disc} 顆能量！`, 'effect');
         } else if (sub === 13 && board[foe][0].occ && board[foe][0].energy > 0) {
-          slotRemAnyE(board[foe][0], 2, 0); session.energyDiscarded[foe] = 1;
+          discardSlotAnyE(session, foe, board[foe][0], 2, 0);
         } else if (sub === 14) {
           const ts = [0, 1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].card.abOp !== 0 && board[foe][s].energy > 0);
-          if (ts != null) { slotRemAnyE(board[foe][ts], 1, 0); session.energyDiscarded[foe] = 1; }
+          if (ts != null) discardSlotAnyE(session, foe, board[foe][ts], 1, 0);
         } else if (sub === 15) {
           applyStatus(board, foe, 0, ST_CONFUSE, session.stadium, session.turn, false);
           if (!session.rng.flipCoin(session)) applyStatus(board, side, 0, ST_CONFUSE, session.stadium, session.turn, false);
         } else if (sub === 16 && board[foe][0].occ) board[foe][0].retreatTax += 1;
-        else if (sub === 19 && board[side][0].occ) {
-          const bs = [1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].energy > 0);
-          if (bs) slotMoveTypedE(board[foe][bs], board[foe][0], 255, 1);
+        else if (sub === 17) {
+          // 寶可夢之笛: place 1 Basic Pokémon from opponent's discard pile onto opponent's Bench
+          const emptyBs = [1, 2, 3].find((s) => !board[foe][s].occ);
+          const basicIndices = [];
+          for (let di = 0; di < session.discards[foe].length; di++) {
+            const dc = session.discards[foe][di];
+            if (dc.isPokemon === 1 && dc.stage === 0 && !isFossil(dc)) basicIndices.push(di);
+          }
+          const placeFromDiscard = (sess, di) => {
+            const bs = [1, 2, 3].find((s) => !sess.board[foe][s].occ);
+            if (bs == null) return;
+            const pc = removeDiscardCardAt(sess, foe, di);
+            if (!pc) return;
+            const bonusHp = sess.stadium === 3 ? 20 : 0;
+            sess.board[foe][bs] = { ...makeEmptySlot(), occ: true, card: pc, hp: pc.hp + bonusHp, maxHp: pc.hp + bonusHp, turnPlaced: sess.turn };
+            pushLog(sess, side, `「${c.name}」將對手棄牌區的「${pc.name}」放上對手備戰區！`, 'trainer');
+          };
+          if (emptyBs != null && basicIndices.length > 0) {
+            if (side === 0 && !session.autoPromotePlayer) {
+              session.pendingChoice = {
+                kind: 'poke_flute_pick',
+                sourceName: c.name,
+                label: `「${c.name}」— 請從對手棄牌區選擇 1 張基礎寶可夢放上對手備戰區`,
+                options: basicIndices.map((di) => ({
+                  id: String(di),
+                  label: session.discards[foe][di].name,
+                  cardId: session.discards[foe][di].cardId
+                })),
+                onSelect: (sess, choiceId) => placeFromDiscard(sess, Number(choiceId))
+              };
+            } else {
+              basicIndices.sort((a, b) => session.discards[foe][a].hp - session.discards[foe][b].hp);
+              placeFromDiscard(session, basicIndices[0]);
+            }
+          }
+        } else if (sub === 18) {
+          // 火箭隊的老大: peek opponent hand, place any number of Basic Pokémon onto opponent Bench
+          const promptNextRocketBasic = (sess) => {
+            const bs = [1, 2, 3].find((s) => !sess.board[foe][s].occ);
+            const basics = sess.hands[foe].filter((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
+            if (bs == null || !basics.length) return;
+            sess.pendingChoice = {
+              kind: 'rocket_boss_pick',
+              sourceName: c.name,
+              label: `「${c.name}」— 選擇對手手牌中的基礎寶可夢放置於對手備戰區`,
+              options: [
+                ...basics.map((bc) => ({ id: String(bc.uid), label: bc.name, cardId: bc.cardId })),
+                { id: 'done', label: '完成放置' }
+              ],
+              onSelect: (s2, choiceId) => {
+                if (choiceId === 'done') return;
+                const uidNum = Number(choiceId);
+                const idx = s2.hands[foe].findIndex((x) => x.uid === uidNum);
+                const emptySlot = [1, 2, 3].find((s) => !s2.board[foe][s].occ);
+                if (idx >= 0 && emptySlot != null) {
+                  const [pc] = s2.hands[foe].splice(idx, 1);
+                  const bonusHp = s2.stadium === 3 ? 20 : 0;
+                  s2.board[foe][emptySlot] = { ...makeEmptySlot(), occ: true, card: pc, hp: pc.hp + bonusHp, maxHp: pc.hp + bonusHp, turnPlaced: s2.turn };
+                  pushLog(s2, side, `「${c.name}」將對手手牌的「${pc.name}」放上對手備戰區！`, 'trainer');
+                }
+                promptNextRocketBasic(s2);
+              }
+            };
+          };
+          const oppBasics = hands[foe].filter((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
+          if (side === 0 && !session.autoPromotePlayer) {
+            if (oppBasics.length > 0 && countBench(board[foe]) < 3) promptNextRocketBasic(session);
+            else pushLog(session, 0, `「${c.name}」查看對手手牌：沒有可放置的基礎寶可夢`, 'trainer');
+          } else {
+            for (const bc of oppBasics) {
+              const bs = [1, 2, 3].find((s) => !board[foe][s].occ);
+              if (bs == null) break;
+              const idx = hands[foe].findIndex((x) => x.uid === bc.uid);
+              if (idx >= 0) {
+                const [pc] = hands[foe].splice(idx, 1);
+                const bonusHp = session.stadium === 3 ? 20 : 0;
+                board[foe][bs] = { ...makeEmptySlot(), occ: true, card: pc, hp: pc.hp + bonusHp, maxHp: pc.hp + bonusHp, turnPlaced: session.turn };
+              }
+            }
+          }
+        } else if (sub === 19 && board[side][0].occ) {
+          const bs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].energy > 0);
+          if (bs && board[foe][bs]?.occ && board[foe][bs].energy > 0) {
+            slotMoveTypedE(board[foe][bs], board[foe][0], 255, 1);
+            pushLog(session, side, `「${c.name}」將對手「${board[foe][bs].card.name}」的 1 顆能量改附至對手戰鬥寶可夢`, 'trainer');
+          }
         } else if (sub === 20) {
           const ts = c.trnVal === 1 ? 0 : (action.targetSlot != null ? action.targetSlot : (action.targets?.[0] ?? 0));
           if (board[side][ts]?.occ) {
             const bounced = board[side][ts].card;
-            if (board[side][ts].energy > 0) session.energyDiscarded[side] = 1;
+            if (board[side][ts].energy > 0) recordDiscardedSlotEnergies(session, side, board[side][ts]);
             board[side][ts] = makeEmptySlot();
             if (ts === 0) {
-              const prom = bestBenchPromote(board[side]);
-              if (prom > 0) { board[side][0] = board[side][prom]; board[side][prom] = makeEmptySlot(); board[side][0].status &= ~ST_HAS_ATTACKED; }
+              if (side === 0 && !session.autoPromotePlayer && countBench(board[0]) >= 2) {
+                session.pendingPromoteSide = 0;
+              } else {
+                const prom = bestBenchPromote(board[side]);
+                if (prom > 0) { board[side][0] = board[side][prom]; board[side][prom] = makeEmptySlot(); board[side][0].status &= ~ST_HAS_ATTACKED; }
+              }
             }
-            if (c.trnVal === 4) libs[side].unshift(bounced);
-            else if (hands[side].length < 12) hands[side].push(bounced);
+            if (c.trnVal === 4) {
+              libs[side].push(bounced);
+              shuffleArr(libs[side], session.rng);
+            } else if (hands[side].length < 12) hands[side].push(bounced);
           }
         }
       } else if (c.trnKind === 4) {
@@ -2846,31 +3721,109 @@ export function applyPlayAction(session, side, action) {
             pushLog(session, side, `小霞擲出 ${h} 次正面，附加 ${h} 顆[水]能量給「${board[side][ts].card.name}」！`, 'energy');
           } else pushLog(session, side, '小霞擲出反面，未附著能量', 'energy');
         } else if (sub === 6 && flipTrnCoin()) {
-          const bs = [1, 2, 3].find((s) => board[side][s].occ && hasType(board[side][s].card, 3));
-          if (bs) slotAddE(board[side][bs], 3, 1);
-        } else if (sub === 7) { const s = [0, 1, 2, 3].find((k) => board[side][k].occ && board[side][k].card.stage === 2); if (s != null) slotAddE(board[side][s], 9, 1); }
-        else if (sub === 8 && board[side][0].occ && hasType(board[side][0].card, 1)) slotAddE(board[side][0], 1, 1);
-        else if (sub === 9) {
-          const s = [0, 1, 2, 3].find((k) => board[side][k].occ && isUb(board[side][k].card));
-          if (s != null) { slotAddE(board[side][s], pickNeededEtype(board[side][s], session.deckEmask[side]), 1); slotAddE(board[side][s], pickNeededEtype(board[side][s], session.deckEmask[side]), 1); }
+          const bs = action.targetSlot != null ? action.targetSlot : [1, 2, 3].find((s) => board[side][s].occ && hasType(board[side][s].card, 3));
+          if (bs != null && board[side][bs]?.occ) {
+            slotAddE(board[side][bs], 3, 1);
+            pushLog(session, side, `「${c.name}」為「${board[side][bs].card.name}」附著了 1 顆[雷]能量`, 'energy');
+          }
+        } else if (sub === 7) {
+          const s = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && board[side][k].card.stage === 2);
+          if (s != null && board[side][s]?.occ) {
+            slotAddE(board[side][s], 9, 1);
+            pushLog(session, side, `「${c.name}」為「${board[side][s].card.name}」附著了 1 顆[無色]能量`, 'energy');
+          }
+        } else if (sub === 8 && board[side][0].occ && hasType(board[side][0].card, 1)) {
+          const drawn = takeDiscardedEnergy(session, side, 1, 1);
+          if (drawn.length > 0) {
+            slotAddE(board[side][0], 1, 1);
+            pushLog(session, side, `「${c.name}」從棄牌區為「${board[side][0].card.name}」附著了 1 顆[火]能量`, 'energy');
+          }
+        } else if (sub === 9) {
+          const s = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && isUb(board[side][k].card));
+          if (s != null && board[side][s]?.occ) {
+            const drawn = takeDiscardedEnergy(session, side, -1, 2);
+            for (const et of drawn) slotAddE(board[side][s], et, 1);
+            if (drawn.length > 0) pushLog(session, side, `「${c.name}」從棄牌區為「${board[side][s].card.name}」附著了 ${drawn.map((t) => `[${ENERGY_ZH[t]}]`).join('')} 能量`, 'energy');
+          }
         } else if (sub === 10) {
-          for (let s = 0; s < 4; s++) if (board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2)) { slotAddE(board[side][s], 3, 2); break; }
+          const s = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && matchesTrnHashes(board[side][k].card, c.trnH1, c.trnH2));
+          if (s != null && board[side][s]?.occ) {
+            const drawn = takeDiscardedEnergy(session, side, 3, 2);
+            if (drawn.length > 0) {
+              slotAddE(board[side][s], 3, drawn.length);
+              pushLog(session, side, `「${c.name}」從棄牌區為「${board[side][s].card.name}」附著了 ${drawn.length} 顆[雷]能量`, 'energy');
+            }
+          }
+        } else if (sub === 11) {
+          // 奧琳博士: up to 3 distinct energy types from discard attached in any way to own Ancient Pokémon
+          const eligible = [0, 1, 2, 3].filter((k) => board[side][k].occ && isAncient(board[side][k].card));
+          const drawn = takeDiscardedEnergy(session, side, -2, 3);
+          if (eligible.length > 0 && drawn.length > 0) {
+            if (side === 0 && !session.autoPromotePlayer && eligible.length >= 2) {
+              session.pendingEnergyPick = {
+                sourceName: c.name,
+                queue: drawn.map((et) => ({ etype: et, count: 1 })),
+                options: eligible
+              };
+            } else {
+              const tgt = eligible[0];
+              for (const et of drawn) slotAddE(board[side][tgt], et, 1);
+              pushLog(session, side, `「${c.name}」從棄牌區為「${board[side][tgt].card.name}」附著了 ${drawn.map((t) => `[${ENERGY_ZH[t]}]`).join('')} 能量`, 'energy');
+            }
+          }
         } else if (sub === 12 || sub === 13) {
           const et = sub === 13 ? 1 : c.abTrnEtype;
           const cnt = sub === 13 ? 2 : c.trnVal;
-          for (let s = 0; s < 4; s++) if (board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2)) { slotAddE(board[side][s], et, cnt); if (sub === 13) break; }
+          if (sub === 12 && c.name.includes('梅麗莎')) {
+            for (let s = 0; s < 4; s++) if (board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2)) slotAddE(board[side][s], et, cnt);
+          } else {
+            const tgt = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((s) => board[side][s].occ && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
+            if (tgt != null && board[side][tgt]?.occ) {
+              slotAddE(board[side][tgt], et, cnt);
+              pushLog(session, side, `「${c.name}」為「${board[side][tgt].card.name}」附著了 ${cnt} 顆[${ENERGY_ZH[et] || '無'}]能量`, 'energy');
+            }
+          }
           if (sub === 13) { endTurnNow = true; pushLog(session, side, '使用「卡奇」附能後直接結束回合', 'turn'); }
         } else if (sub === 14) {
           const mvEt = c.trnVal === 2 ? 250 : 255;
           const srcSlot = action.targetSlot != null ? action.targetSlot : [1, 2, 3].find((s) => board[side][s].occ && board[side][s].energy > 0 && (c.trnVal !== 2 || (eTypeMask(board[side][s].ePack) & 0x0e) !== 0));
-          if (srcSlot && board[side][srcSlot]?.occ) slotMoveTypedE(board[side][srcSlot], board[side][0], mvEt, 1);
+          if (srcSlot && board[side][srcSlot]?.occ) {
+            const allowedTypes = c.trnVal === 2 ? [1, 2, 3] : [0, 1, 2, 3, 4, 5, 6, 7];
+            const presentTypes = allowedTypes.filter((t) => eCnt(board[side][srcSlot].ePack, t) > 0);
+            if (side === 0 && !session.autoPromotePlayer && presentTypes.length >= 2) {
+              const sIdx = srcSlot;
+              session.pendingChoice = {
+                kind: 'dawn_pick_energy_type',
+                sourceName: c.name,
+                label: `「${c.name}」— 請選擇要從「${board[0][sIdx].card.name}」移至戰鬥場的能量類型`,
+                options: presentTypes.map((t) => ({
+                  id: String(t),
+                  label: `移動 [${ENERGY_ZH[t]}] 能量`,
+                  energyKey: ENERGY_KEYS[t]
+                })),
+                onSelect: (sess, choiceId) => {
+                  const chosenT = Number(choiceId);
+                  if (sess.board[0][sIdx]?.occ && sess.board[0][0]?.occ) {
+                    const mv = slotMoveTypedE(sess.board[0][sIdx], sess.board[0][0], chosenT, 1);
+                    if (mv > 0) pushLog(sess, 0, `「${c.name}」將 [${ENERGY_ZH[chosenT]}] 能量從「${sess.board[0][sIdx].card.name}」改附至「${sess.board[0][0].card.name}」`, 'energy');
+                  }
+                }
+              };
+            } else {
+              slotMoveTypedE(board[side][srcSlot], board[side][0], mvEt, 1);
+            }
+          }
         } else if (sub === 15) {
           const mvEt = c.trnVal === 2 ? 255 : c.abTrnEtype;
-          for (let s = 1; s < 4; s++) {
-            if (!board[side][s].occ || board[side][s].energy === 0) continue;
-            if (c.trnVal === 1 && mvEt === 4 && !hasType(board[side][s].card, 4)) continue;
-            slotMoveTypedE(board[side][s], board[side][0], mvEt, 99);
-            if (c.trnVal === 1 && mvEt === 4) break;
+          if (c.trnVal === 1 && mvEt === 4 && action.targetSlot != null && board[side][action.targetSlot]?.occ) {
+            slotMoveTypedE(board[side][action.targetSlot], board[side][0], 4, 99);
+          } else {
+            for (let s = 1; s < 4; s++) {
+              if (!board[side][s].occ || board[side][s].energy === 0) continue;
+              if (c.trnVal === 1 && mvEt === 4 && !hasType(board[side][s].card, 4)) continue;
+              slotMoveTypedE(board[side][s], board[side][0], mvEt, 99);
+              if (c.trnVal === 1 && mvEt === 4) break;
+            }
           }
         } else if (sub === 16) { session.barryDisc = 2; session.barryH1 = c.trnH1; session.barryH2 = c.trnH2; }
       } else if (c.trnKind === 7) {
@@ -2883,6 +3836,7 @@ export function applyPlayAction(session, side, action) {
         session.stadium = newSt;
         session.stadiumName = c.name;
         session.stadiumCardId = c.cardId;
+        session.stadiumUsedThisTurn = false;
       } else if (c.trnKind === 8) {
         if (c.name.includes('窺手鏡')) {
           const names = hands[foe].map((x) => x.name).join('、');
@@ -2898,9 +3852,30 @@ export function applyPlayAction(session, side, action) {
           const n = Math.max(1, board[side].filter((x) => x.occ && hasType(x.card, 5)).length);
           const top = libs[side].slice(-n).reverse().map((x) => x.name);
           pushLog(session, side, top.length ? `查看我方牌庫上方 ${top.length} 張：${top.join('、')}` : '我方牌庫已空', 'trainer');
+        } else if (c.name.includes('洛託姆')) {
+          const topCard = libs[side][libs[side].length - 1];
+          if (topCard && side === 0 && !session.autoPromotePlayer) {
+            pushLog(session, 0, `「${c.name}」查看牌庫上方 1 張：「${topCard.name}」`, 'trainer');
+            session.pendingChoice = {
+              kind: 'rotom_dex_shuffle',
+              sourceName: c.name,
+              label: `「${c.name}」— 牌庫頂為「${topCard.name}」，是否洗勻牌庫？`,
+              options: [
+                { id: 'keep', label: `保持原狀（${topCard.name}）`, cardId: topCard.cardId },
+                { id: 'shuffle', label: '洗勻牌庫' }
+              ],
+              onSelect: (sess, choiceId) => {
+                if (choiceId === 'shuffle') {
+                  shuffleArr(sess.libs[0], sess.rng);
+                  pushLog(sess, 0, `「${c.name}」重洗了我方牌庫`, 'trainer');
+                }
+              }
+            };
+          } else {
+            pushLog(session, side, topCard ? `查看牌庫上方 1 張：${topCard.name}` : '我方牌庫已空', 'trainer');
+          }
         } else {
-          const n = c.name.includes('洛託姆') ? 1 : 3;
-          const top = libs[side].slice(-n).reverse().map((x) => x.name);
+          const top = libs[side].slice(-3).reverse().map((x) => x.name);
           pushLog(session, side, top.length ? `查看牌庫上方 ${top.length} 張：${top.join('、')}` : '我方牌庫已空', 'trainer');
         }
       }
@@ -2949,8 +3924,7 @@ export function applyPlayAction(session, side, action) {
       const pay = Math.max(0, effRetreatCost(session, side));
       const hadTrap = (board[side][0].status & ST_RETREAT_TRAP) !== 0;
       if (pay > 0) {
-        slotRemAnyE(board[side][0], pay, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
-        session.energyDiscarded[side] = 1;
+        discardSlotAnyE(session, side, board[side][0], pay, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
       }
       swapActiveWithBench(board, side, action.benchSlot);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}花費 ${pay} 顆能量撤退「${oldName}」，換上「${newName}」`, 'retreat');
@@ -2969,10 +3943,16 @@ export function applyPlayAction(session, side, action) {
   }
 
   if (checkGameOutcome(session)) return { endedTurn: false };
-  if (session.pendingEnergyPick || session.pendingGust || session.pendingPromoteSide != null) {
+  if (
+    session.pendingHandPick
+    || session.pendingChoice
+    || session.pendingSlotPick
+    || session.pendingEnergyPick
+    || session.pendingGust
+    || session.pendingPromoteSide != null
+  ) {
     if (endTurnNow) session.pendingEndTurnCheckup = true;
-    if (session.pendingEnergyPick) session.phase = 'need_energy_pick';
-    else if (session.pendingGust) session.phase = 'need_gust_pick';
+    resumeAfterInteractivePick(session);
     return { endedTurn: false };
   }
   if (endTurnNow) finishTurnCheckup(session);
@@ -2983,8 +3963,11 @@ function executeAttackAction(session, cur, foe, action) {
   const { board, stadium, turn } = session;
   const healBlocked = healingBlocked(board);
   const atkSlot = board[cur][0];
+  if (!atkSlot?.occ) return;
   const atkC = atkSlot.card;
   const atkIdx = action.atkIdx;
+  const pre = action.preAttackData || null;
+  const manualPlayer = cur === 0 && !session.autoPromotePlayer;
   let ac = atkIdx === 0 ? atkC.a1Cost : atkC.a2Cost;
   let aec = atkIdx === 0 ? atkC.a1Ecost : atkC.a2Ecost;
   let aet = atkIdx === 0 ? atkC.a1EffEtype : atkC.a2EffEtype;
@@ -2999,28 +3982,143 @@ function executeAttackAction(session, cur, foe, action) {
   let copyFailed = false;
   if (ao1 === 20 && (av1 & 0xff) === 6) {
     const cMode = (av1 >>> 8) & 0xff;
-    if (cMode === 1 && !session.rng.flipCoin(session)) copyFailed = true;
+    if (pre?.chosenCopyAtkIdx == null && cMode === 1 && !session.rng.flipCoin(session)) copyFailed = true;
     else {
       let src = null;
       if (cMode === 3) {
         src = board[cur].find((x, s) => s > 0 && x.occ && !isEx(x.card) && x.card.a1Cost !== 255)?.card || null;
       } else if (board[foe][0].occ) src = board[foe][0].card;
       if (!src) copyFailed = true;
-      else if (src.a2Cost !== 255 && (src.a2Dmg >= src.a1Dmg || src.a1Cost === 255)) {
-        ac = src.a2Cost; aec = src.a2Ecost; aet = src.a2EffEtype; af = src.a2Flags; ad = src.a2Dmg;
-        ao1 = src.a2Op1; av1 = src.a2Val1; ao2 = src.a2Op2; av2 = src.a2Val2; aaux = src.a2Aux;
-      } else if (src.a1Cost !== 255) {
-        ac = src.a1Cost; aec = src.a1Ecost; aet = src.a1EffEtype; af = src.a1Flags; ad = src.a1Dmg;
-        ao1 = src.a1Op1; av1 = src.a1Val1; ao2 = src.a1Op2; av2 = src.a1Val2; aaux = src.a1Aux;
-      } else copyFailed = true;
-      if (ao1 === 20 && (av1 & 0xff) === 6) copyFailed = true;
+      else {
+        const can1 = src.a1Cost !== 255 && !(src.a1Op1 === 20 && (src.a1Val1 & 0xff) === 6);
+        const can2 = src.a2Cost !== 255 && !(src.a2Op1 === 20 && (src.a2Val1 & 0xff) === 6);
+        if (manualPlayer && can1 && can2 && pre?.chosenCopyAtkIdx == null) {
+          const n1 = src.card?.attacks?.[0]?.name || '招式 1';
+          const n2 = src.card?.attacks?.[1]?.name || '招式 2';
+          session.pendingEndTurnCheckup = true;
+          session.pendingChoice = {
+            kind: 'copy_attack_pick',
+            sourceName: atkC.name,
+            label: `「${atkC.name}」— 請選擇要複製「${src.name}」的哪個招式`,
+            options: [
+              { id: '0', label: `${n1}${src.a1Dmg ? `（${src.a1Dmg}）` : ''}` },
+              { id: '1', label: `${n2}${src.a2Dmg ? `（${src.a2Dmg}）` : ''}` }
+            ],
+            onSelect: (sess, choiceId) => {
+              executeAttackAction(sess, cur, foe, {
+                ...action,
+                preAttackData: { ...(pre || {}), chosenCopyAtkIdx: Number(choiceId) }
+              });
+            }
+          };
+          return;
+        }
+        const useSecond = pre?.chosenCopyAtkIdx != null
+          ? pre.chosenCopyAtkIdx === 1
+          : (can2 && (src.a2Dmg >= src.a1Dmg || !can1));
+        if (useSecond && can2) {
+          ac = src.a2Cost; aec = src.a2Ecost; aet = src.a2EffEtype; af = src.a2Flags; ad = src.a2Dmg;
+          ao1 = src.a2Op1; av1 = src.a2Val1; ao2 = src.a2Op2; av2 = src.a2Val2; aaux = src.a2Aux;
+        } else if (can1) {
+          ac = src.a1Cost; aec = src.a1Ecost; aet = src.a1EffEtype; af = src.a1Flags; ad = src.a1Dmg;
+          ao1 = src.a1Op1; av1 = src.a1Val1; ao2 = src.a1Op2; av2 = src.a1Val2; aaux = src.a1Aux;
+        } else copyFailed = true;
+      }
     }
   }
 
-  if (af & AF_DISCARD_HAND_2) {
-    for (let k = 0; k < 2 && session.hands[cur].length > 0; k++) recordDiscardCard(session, session.hands[cur].pop(), cur);
-  } else if ((af & AF_DISCARD_HAND_1) && session.hands[cur].length > 0) {
-    recordDiscardCard(session, session.hands[cur].pop(), cur);
+  // Pre-attack human hand discard (AF_DISCARD_HAND_1 / AF_DISCARD_HAND_2)
+  if ((af & (AF_DISCARD_HAND_1 | AF_DISCARD_HAND_2)) && !pre?.handDiscardDone) {
+    const wantD = (af & AF_DISCARD_HAND_2) ? 2 : 1;
+    const actualD = Math.min(wantD, session.hands[cur].length);
+    if (manualPlayer && session.hands[0].length > actualD && actualD > 0) {
+      session.pendingEndTurnCheckup = true;
+      session.pendingHandPick = {
+        kind: 'attack_discard_hand',
+        sourceName: action.name || atkC.name,
+        label: `「${action.name || atkC.name}」— 請選擇 ${actualD} 張手牌丟棄`,
+        makeLabel: (p) => `「${action.name || atkC.name}」— 請選擇 ${p.remaining} 張手牌丟棄`,
+        eligibleUids: session.hands[0].map((x) => x.uid),
+        remaining: actualD,
+        optional: false,
+        selectedCards: [],
+        onComplete: (sess, chosen) => {
+          for (const dc of chosen) recordDiscardCard(sess, dc, 0);
+          executeAttackAction(sess, cur, foe, {
+            ...action,
+            preAttackData: { ...(pre || {}), handDiscardDone: true }
+          });
+        }
+      };
+      return;
+    }
+    for (let k = 0; k < actualD; k++) recordDiscardCard(session, session.hands[cur].pop(), cur);
+  }
+
+  // Pre-attack optional Tool discard from hand (呆呆王:隨地丟棄 op=6 b0=27)
+  if (!copyFailed && ao1 === 6 && (av1 & 0xff) === 27 && manualPlayer && pre?.toolDiscards == null) {
+    const toolUids = session.hands[0].filter((x) => isTool(x)).map((x) => x.uid);
+    if (toolUids.length > 0) {
+      session.pendingEndTurnCheckup = true;
+      session.pendingHandPick = {
+        kind: 'slowking_discard_tools',
+        sourceName: action.name || atkC.name,
+        label: `「${action.name || atkC.name}」— 可從手牌選擇最多 2 張寶可夢道具丟棄（每張 50 傷）`,
+        makeLabel: (p) => `「${action.name || atkC.name}」— 可再選擇 ${p.remaining} 張寶可夢道具丟棄`,
+        eligibleUids: toolUids,
+        remaining: Math.min(2, toolUids.length),
+        optional: true,
+        selectedCards: [],
+        onComplete: (sess, chosen) => {
+          for (const tc of chosen) recordDiscardCard(sess, tc, 0);
+          executeAttackAction(sess, cur, foe, {
+            ...action,
+            preAttackData: { ...(pre || {}), toolDiscards: chosen.length }
+          });
+        }
+      };
+      return;
+    }
+  }
+
+  // Pre-attack optional own Bench discard (暴鯉龍 op=6 b0=28, 蜂女王ex op=7 b0=36)
+  if (!copyFailed && ((ao1 === 6 && (av1 & 0xff) === 28) || (ao1 === 7 && (av1 & 0xff) === 36)) && manualPlayer && pre?.benchDiscards == null) {
+    const isGyara = ao1 === 6;
+    const eligBench = [1, 2, 3].filter((s) => (
+      board[0][s].occ
+      && (isGyara ? hasType(board[0][s].card, 2) : (board[0][s].card.stage === 0 && hasType(board[0][s].card, 0)))
+    ));
+    if (eligBench.length > 0) {
+      session.pendingEndTurnCheckup = true;
+      session.pendingSlotPick = {
+        kind: 'attack_discard_bench',
+        sourceName: action.name || atkC.name,
+        label: isGyara
+          ? `「${action.name || atkC.name}」— 可選擇要丟棄的[水]備戰寶可夢（每隻 +40 傷）`
+          : `「${action.name || atkC.name}」— 是否丟棄 1 隻[草]基礎備戰寶可夢（+70 傷）？`,
+        side: 0,
+        options: eligBench,
+        remaining: isGyara ? eligBench.length : 1,
+        optional: true,
+        selectedSlots: [],
+        onComplete: (sess, selectedSlots) => {
+          let disc = 0;
+          for (const bs of selectedSlots) {
+            if (sess.board[0][bs]?.occ) {
+              if (sess.board[0][bs].energy > 0) recordDiscardedSlotEnergies(sess, 0, sess.board[0][bs]);
+              recordDiscardCard(sess, sess.board[0][bs].card, 0);
+              sess.board[0][bs] = makeEmptySlot();
+              disc++;
+            }
+          }
+          executeAttackAction(sess, cur, foe, {
+            ...action,
+            preAttackData: { ...(pre || {}), benchDiscards: disc }
+          });
+        }
+      };
+      return;
+    }
   }
 
   if (hasSweets(atkC)) { session.sweetsUsedThisTurn = 1; session.sweetsTotal[cur]++; }
@@ -3095,8 +4193,7 @@ function executeAttackAction(session, cur, foe, action) {
       }
       op1Heads = heads;
       if (b2 & 32) {
-        const disc = aet < 8 ? slotRemTypedE(atkSlot, aet, heads) : slotRemAnyE(atkSlot, heads, 0);
-        if (disc > 0) session.energyDiscarded[cur] = 1;
+        const disc = aet < 8 ? discardSlotTypedE(session, cur, atkSlot, aet, heads) : discardSlotAnyE(session, cur, atkSlot, heads, 0);
         rawD = ad + disc * b1;
       } else rawD = b1 * heads;
       pushLog(session, cur, `擲出 ${heads} 次正面！`, 'coin');
@@ -3130,31 +4227,44 @@ function executeAttackAction(session, cur, foe, action) {
     } else if (ao1 === 6) {
       const cnt = evalCountOp6(session, b0, b2, aaux, aet, cur, foe);
       if (b0 === 26) {
-        const disc = slotRemTypedE(atkSlot, 1, 99) + slotRemTypedE(atkSlot, 3, 99);
-        if (disc > 0) session.energyDiscarded[cur] = 1;
+        const disc = discardSlotTypedE(session, cur, atkSlot, 1, 99) + discardSlotTypedE(session, cur, atkSlot, 3, 99);
         rawD = disc * b1;
       } else if (b0 === 27) {
-        let disc = 0;
-        for (let i = session.hands[cur].length - 1; i >= 0 && disc < 2; i--) {
-          if (isTool(session.hands[cur][i])) { session.discTool[cur]++; session.hands[cur].splice(i, 1); disc++; }
+        if (pre?.toolDiscards != null) {
+          rawD = pre.toolDiscards * b1;
+        } else {
+          let disc = 0;
+          for (let i = session.hands[cur].length - 1; i >= 0 && disc < 2; i--) {
+            if (isTool(session.hands[cur][i])) { recordDiscardCard(session, session.hands[cur].splice(i, 1)[0], cur); disc++; }
+          }
+          rawD = disc * b1;
         }
-        rawD = disc * b1;
       } else if (b0 === 28) {
-        let disc = 0;
-        for (let s = 1; s < 4; s++) if (board[cur][s].occ && hasType(board[cur][s].card, 2)) {
-          if (board[cur][s].energy > 0) session.energyDiscarded[cur] = 1;
-          session.discPoke[cur]++; board[cur][s] = makeEmptySlot(); disc++;
+        if (pre?.benchDiscards != null) {
+          rawD = ad + pre.benchDiscards * b1;
+        } else {
+          let disc = 0;
+          for (let s = 1; s < 4; s++) if (board[cur][s].occ && hasType(board[cur][s].card, 2)) {
+            if (board[cur][s].energy > 0) recordDiscardedSlotEnergies(session, cur, board[cur][s]);
+            recordDiscardCard(session, board[cur][s].card, cur);
+            board[cur][s] = makeEmptySlot(); disc++;
+          }
+          rawD = ad + disc * b1;
         }
-        rawD = ad + disc * b1;
       } else if (b0 === 33) rawD = Math.max(0, ad + cnt);
       else rawD = ad + cnt * b1;
     } else if (ao1 === 7) {
       if (b0 === 36) {
-        const bs = [1, 2, 3].find((s) => board[cur][s].occ && board[cur][s].card.stage === 0 && hasType(board[cur][s].card, 0));
-        if (bs) {
-          if (board[cur][bs].energy > 0) session.energyDiscarded[cur] = 1;
-          session.discPoke[cur]++; board[cur][bs] = makeEmptySlot();
-          rawD = ad + b1;
+        if (pre?.benchDiscards != null) {
+          rawD = ad + (pre.benchDiscards > 0 ? b1 : 0);
+        } else {
+          const bs = [1, 2, 3].find((s) => board[cur][s].occ && board[cur][s].card.stage === 0 && hasType(board[cur][s].card, 0));
+          if (bs) {
+            if (board[cur][bs].energy > 0) recordDiscardedSlotEnergies(session, cur, board[cur][bs]);
+            recordDiscardCard(session, board[cur][bs].card, cur);
+            board[cur][bs] = makeEmptySlot();
+            rawD = ad + b1;
+          }
         }
       } else if (b0 === 38) {
         let ok = false;
@@ -3223,22 +4333,85 @@ function executeAttackAction(session, cur, foe, action) {
         }
       } else if (b0 === 11) {
         directActive = false;
-        let ts = 0;
-        for (let s = 1; s < 4; s++) if (board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn) && board[foe][s].energy > board[foe][ts].energy) ts = s;
-        const sd = board[foe][ts].energy * b1;
-        board[foe][ts].hp -= sd;
-        if (ts === 0) totalDmg = sd; else handleBenchKo(session, foe, cur, ts, true);
+        const cand = [0, 1, 2, 3].filter((s) => board[foe][s].occ && (s === 0 || !benchDmgBlocked(board, foe, s, true, stadium, turn)));
+        if (manualPlayer && cand.length >= 2) {
+          session.pendingSlotPick = {
+            kind: 'attack_snipe_energy_scale',
+            sourceName: action.name || atkC.name,
+            label: `「${action.name || atkC.name}」— 請選擇 1 隻對手寶可夢造成其能量數×${b1}點傷害`,
+            side: 1,
+            options: cand,
+            remaining: 1,
+            optional: false,
+            selectedSlots: [],
+            onEachPick: (sess, ts) => {
+              if (!sess.board[1][ts]?.occ) return;
+              const sd = sess.board[1][ts].energy * b1;
+              sess.board[1][ts].hp -= sd;
+              pushLog(sess, 0, `對對手「${sess.board[1][ts].card.name}」造成 ${sd} 點傷害！`, 'attack');
+              if (ts === 0) handleActiveKo(sess, 1, 0, true, extraPt);
+              else handleBenchKo(sess, 1, 0, ts, true);
+            }
+          };
+        } else {
+          let ts = 0;
+          for (let s = 1; s < 4; s++) if (board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn) && board[foe][s].energy > board[foe][ts].energy) ts = s;
+          const sd = board[foe][ts].energy * b1;
+          board[foe][ts].hp -= sd;
+          if (ts === 0) totalDmg = sd; else handleBenchKo(session, foe, cur, ts, true);
+        }
       } else if (b0 === 12) {
         directActive = false;
-        session.delayedSlot[foe] = 0;
-        session.delayedDmg[foe] = b2 === 1 ? 9999 : b1;
+        const cand = [0, 1, 2, 3].filter((s) => board[foe][s].occ);
+        if (manualPlayer && b2 !== 1 && cand.length >= 2) {
+          session.pendingSlotPick = {
+            kind: 'attack_delayed_target',
+            sourceName: action.name || atkC.name,
+            label: `「${action.name || atkC.name}」— 請選擇對手 1 隻寶可夢設定延遲傷害`,
+            side: 1,
+            options: cand,
+            remaining: 1,
+            optional: false,
+            selectedSlots: [],
+            onEachPick: (sess, ts) => {
+              sess.delayedSlot[1] = ts;
+              sess.delayedDmg[1] = b1;
+              pushLog(sess, 0, `鎖定對手「${sess.board[1][ts]?.card?.name || ''}」下回合結算 ${b1} 點傷害！`, 'attack');
+            }
+          };
+        } else {
+          session.delayedSlot[foe] = 0;
+          session.delayedDmg[foe] = b2 === 1 ? 9999 : b1;
+        }
       } else if (b0 === 14) {
         directActive = false;
-        let hits = 0;
-        for (let s = 0; s < 4 && hits < 2; s++) {
-          if (!board[foe][s].occ || (s === 0 && activeExBlocked && !ignEff) || (s > 0 && benchDmgBlocked(board, foe, s, true, stadium, turn))) continue;
-          board[foe][s].hp -= b1; hits++;
-          if (s === 0) totalDmg = b1; else handleBenchKo(session, foe, cur, s, true);
+        const cand = [0, 1, 2, 3].filter((s) => board[foe][s].occ && !(s === 0 && activeExBlocked && !ignEff) && !(s > 0 && benchDmgBlocked(board, foe, s, true, stadium, turn)));
+        if (manualPlayer && cand.length > 2) {
+          session.pendingSlotPick = {
+            kind: 'attack_snipe_two',
+            sourceName: action.name || atkC.name,
+            label: `「${action.name || atkC.name}」— 請選擇 2 隻對手寶可夢各造成 ${b1} 點傷害`,
+            makeLabel: (p) => `「${action.name || atkC.name}」— 請再選擇 ${p.remaining} 隻對手寶可夢`,
+            side: 1,
+            options: cand,
+            remaining: 2,
+            optional: false,
+            selectedSlots: [],
+            onEachPick: (sess, ts) => {
+              if (!sess.board[1][ts]?.occ) return;
+              sess.board[1][ts].hp -= b1;
+              pushLog(sess, 0, `對對手「${sess.board[1][ts].card.name}」造成 ${b1} 點傷害！`, 'attack');
+              if (ts === 0) handleActiveKo(sess, 1, 0, true, extraPt);
+              else handleBenchKo(sess, 1, 0, ts, true);
+            }
+          };
+        } else {
+          let hits = 0;
+          for (const s of cand) {
+            if (hits >= 2) break;
+            board[foe][s].hp -= b1; hits++;
+            if (s === 0) totalDmg = b1; else handleBenchKo(session, foe, cur, s, true);
+          }
         }
       }
     } else if (ao1 === 11 && (b0 === 4 || b0 === 5)) {
@@ -3249,14 +4422,35 @@ function executeAttackAction(session, cur, foe, action) {
       if (heads === 0 && ((af & AF_FLIP_2_BOTH_TAILS_FAIL) || (af & AF_FLIP_3_ALL_TAILS_FAIL))) {
         directActive = false; missFlag = 1;
       } else if (heads > 0 && board[foe][0].energy > 0) {
-        if (slotRemAnyE(board[foe][0], heads, 0) > 0) session.energyDiscarded[foe] = 1;
+        discardSlotAnyE(session, foe, board[foe][0], heads, 0);
       }
     } else if (ao1 === 17 && b0 === 3 && b1 >= 10) {
       directActive = false;
-      const pick = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[foe]);
-      if (pick > 0) {
-        swapActiveWithBench(board, foe, pick);
-        board[foe][0].hp -= b1; totalDmg = b1;
+      const cand = [1, 2, 3].filter((s) => board[foe][s].occ);
+      if (manualPlayer && action.targetSlot == null && cand.length >= 2) {
+        session.pendingSlotPick = {
+          kind: 'attack_gust_hit',
+          sourceName: action.name || atkC.name,
+          label: `「${action.name || atkC.name}」— 請選擇對手備戰區 1 隻寶可夢拉上場並造成 ${b1} 點傷害`,
+          side: 1,
+          options: cand,
+          remaining: 1,
+          optional: false,
+          selectedSlots: [],
+          onEachPick: (sess, ts) => {
+            if (!sess.board[1][ts]?.occ) return;
+            swapActiveWithBench(sess.board, 1, ts);
+            sess.board[1][0].hp -= b1;
+            pushLog(sess, 0, `將對手「${sess.board[1][0].card.name}」拉上場並造成 ${b1} 點傷害！`, 'attack');
+            handleActiveKo(sess, 1, 0, true, extraPt);
+          }
+        };
+      } else {
+        const pick = action.targetSlot > 0 ? action.targetSlot : bestBenchPromote(board[foe]);
+        if (pick > 0) {
+          swapActiveWithBench(board, foe, pick);
+          board[foe][0].hp -= b1; totalDmg = b1;
+        }
       }
     } else if (ao1 === 20) {
       directActive = false;
@@ -3265,9 +4459,12 @@ function executeAttackAction(session, cur, foe, action) {
         const ok = b1 >= 2 ? (session.rng.flipCoin(session) && session.rng.flipCoin(session)) : session.rng.flipCoin(session);
         if (ok && board[foe][0].occ) {
           const bounced = board[foe][0].card;
-          if (board[foe][0].energy > 0) session.energyDiscarded[foe] = 1;
+          if (board[foe][0].energy > 0) recordDiscardedSlotEnergies(session, foe, board[foe][0]);
           board[foe][0] = makeEmptySlot();
-          if (bounced && session.libs[foe].length < 20) session.libs[foe].unshift(bounced);
+          if (bounced && session.libs[foe].length < 20) {
+            session.libs[foe].push(bounced);
+            shuffleArr(session.libs[foe], session.rng);
+          }
           if (countBench(board[foe]) > 0) {
             if (foe === 0 && !session.autoPromotePlayer) session.pendingPromoteSide = 0;
             else { const prom = bestBenchPromote(board[foe]); if (prom > 0) { board[foe][0] = board[foe][prom]; board[foe][prom] = makeEmptySlot(); } }
@@ -3335,7 +4532,8 @@ function executeAttackAction(session, cur, foe, action) {
       if (hasTool(board[foe][0], 6)) applyStatus(board, cur, 0, ST_POISON, stadium, turn, false);
       if (hasTool(board[foe][0], 26) && hasType(board[foe][0].card, 6) && session.hands[cur].length > 0) {
         const ri = session.rng.nextU32() % session.hands[cur].length;
-        session.libs[cur].unshift(session.hands[cur].splice(ri, 1)[0]);
+        session.libs[cur].push(session.hands[cur].splice(ri, 1)[0]);
+        shuffleArr(session.libs[cur], session.rng);
       }
       if (board[foe][0].counter > 0) atkSlot.hp -= board[foe][0].counter;
       if (abActive(board, foe, 0, stadium, turn) && board[foe][0].card.abOp === 13) {
@@ -3375,19 +4573,85 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p0 === 5) board[cur][0].status &= ~ST_SPECIAL_MASK;
       } else if (op === 8) {
         if (p0 === 0 && (p2 === 0 || session.rng.flipCoin(session))) {
-          const s = [1, 2, 3].find((k) => board[foe][k].occ && !benchDmgBlocked(board, foe, k, true, stadium, turn));
-          if (s) { board[foe][s].hp -= p1; handleBenchKo(session, foe, cur, s, true); }
+          const cand = [1, 2, 3].filter((k) => board[foe][k].occ && !benchDmgBlocked(board, foe, k, true, stadium, turn));
+          if (manualPlayer && cand.length >= 2) {
+            session.pendingSlotPick = {
+              kind: 'attack_post_snipe',
+              sourceName: action.name || atkC.name,
+              label: `「${action.name || atkC.name}」— 請選擇對手 1 隻備戰寶可夢造成 ${p1} 點傷害`,
+              side: 1,
+              options: cand,
+              remaining: 1,
+              optional: false,
+              selectedSlots: [],
+              onEachPick: (sess, ts) => {
+                if (sess.board[1][ts]?.occ) {
+                  sess.board[1][ts].hp -= p1;
+                  pushLog(sess, 0, `對對手備戰區「${sess.board[1][ts].card.name}」造成 ${p1} 點傷害！`, 'attack');
+                  handleBenchKo(sess, 1, 0, ts, true);
+                }
+              }
+            };
+          } else if (cand.length > 0) {
+            const s = cand[0];
+            board[foe][s].hp -= p1; handleBenchKo(session, foe, cur, s, true);
+          }
         } else if (p0 === 1 && (p2 !== 1 || board[cur].some((x, s) => s > 0 && x.occ && x.card.nameHash === aaux))) {
           for (let s = 1; s < 4; s++) if (board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn)) { board[foe][s].hp -= p1; handleBenchKo(session, foe, cur, s, true); }
         } else if (p0 === 5) {
-          for (let s = 1; s < 4; s++) if (board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn) && (p2 === 2 ? board[foe][s].energy > 0 : board[foe][s].hp < board[foe][s].maxHp)) {
-            board[foe][s].hp -= p1; handleBenchKo(session, foe, cur, s, true); if (p2 === 1) break;
+          const cand = [1, 2, 3].filter((s) => board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn) && (p2 === 2 ? board[foe][s].energy > 0 : board[foe][s].hp < board[foe][s].maxHp));
+          if (p2 === 1 && manualPlayer && cand.length >= 2) {
+            session.pendingSlotPick = {
+              kind: 'attack_post_snipe_cond',
+              sourceName: action.name || atkC.name,
+              label: `「${action.name || atkC.name}」— 請選擇對手 1 隻符合條件的備戰寶可夢造成 ${p1} 點傷害`,
+              side: 1,
+              options: cand,
+              remaining: 1,
+              optional: false,
+              selectedSlots: [],
+              onEachPick: (sess, ts) => {
+                if (sess.board[1][ts]?.occ) {
+                  sess.board[1][ts].hp -= p1;
+                  handleBenchKo(sess, 1, 0, ts, true);
+                }
+              }
+            };
+          } else {
+            for (const s of cand) {
+              board[foe][s].hp -= p1; handleBenchKo(session, foe, cur, s, true); if (p2 === 1) break;
+            }
           }
         } else if (p0 === 7 || p0 === 13) {
           const ok = effEnergy(board, cur, 0, stadium, turn) >= ac + p2 && (aet >= 8 || effTypedEnergy(board, cur, 0, aet, stadium, turn) >= eCnt(aec, aet) + p2);
           if (ok) {
-            let cnt = 0; const maxT = p0 === 7 ? 2 : 1;
-            for (let s = 1; s < 4 && cnt < maxT; s++) if (board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn)) { board[foe][s].hp -= p1; cnt++; handleBenchKo(session, foe, cur, s, true); }
+            const maxT = p0 === 7 ? 2 : 1;
+            const cand = [1, 2, 3].filter((s) => board[foe][s].occ && !benchDmgBlocked(board, foe, s, true, stadium, turn));
+            if (manualPlayer && cand.length > maxT) {
+              session.pendingSlotPick = {
+                kind: 'attack_post_snipe_multi',
+                sourceName: action.name || atkC.name,
+                label: `「${action.name || atkC.name}」— 請選擇對手 ${maxT} 隻備戰寶可夢造成 ${p1} 點傷害`,
+                makeLabel: (p) => `「${action.name || atkC.name}」— 請再選擇對手 ${p.remaining} 隻備戰寶可夢`,
+                side: 1,
+                options: cand,
+                remaining: maxT,
+                optional: false,
+                selectedSlots: [],
+                onEachPick: (sess, ts) => {
+                  if (sess.board[1][ts]?.occ) {
+                    sess.board[1][ts].hp -= p1;
+                    handleBenchKo(sess, 1, 0, ts, true);
+                  }
+                }
+              };
+            } else {
+              let cnt = 0;
+              for (const s of cand) {
+                if (cnt >= maxT) break;
+                board[foe][s].hp -= p1; cnt++; handleBenchKo(session, foe, cur, s, true);
+              }
+            }
           }
         } else if (p0 === 9) {
           for (let k = 0; k < Math.max(1, p2); k++) {
@@ -3402,8 +4666,30 @@ function executeAttackAction(session, cur, foe, action) {
         const willKo = board[foe][0].occ && board[foe][0].hp <= 0;
         if (!onlyKo || willKo) {
           if (p1 === 0) atkSlot.hp -= p0;
-          else if (p1 === 1 || p1 === 5) { const s = [1, 2, 3].find((k) => board[cur][k].occ); if (s) { board[cur][s].hp -= p0; handleBenchKo(session, cur, foe, s, false); } }
-          else if (p1 === 2) { for (let s = 1; s < 4; s++) if (board[cur][s].occ) { board[cur][s].hp -= p0; handleBenchKo(session, cur, foe, s, false); } }
+          else if (p1 === 1 || p1 === 5) {
+            const cand = [1, 2, 3].filter((k) => board[cur][k].occ);
+            if (manualPlayer && cand.length >= 2) {
+              session.pendingSlotPick = {
+                kind: 'attack_self_bench_recoil',
+                sourceName: action.name || atkC.name,
+                label: `「${action.name || atkC.name}」— 請選擇自己 1 隻備戰寶可夢承受 ${p0} 點反作用力傷害`,
+                side: 0,
+                options: cand,
+                remaining: 1,
+                optional: false,
+                selectedSlots: [],
+                onEachPick: (sess, ts) => {
+                  if (sess.board[0][ts]?.occ) {
+                    sess.board[0][ts].hp -= p0;
+                    handleBenchKo(sess, 0, 1, ts, false);
+                  }
+                }
+              };
+            } else if (cand.length > 0) {
+              const s = cand[0];
+              board[cur][s].hp -= p0; handleBenchKo(session, cur, foe, s, false);
+            }
+          } else if (p1 === 2) { for (let s = 1; s < 4; s++) if (board[cur][s].occ) { board[cur][s].hp -= p0; handleBenchKo(session, cur, foe, s, false); } }
           else if (p1 === 3 && !session.rng.flipCoin(session)) atkSlot.hp -= p0;
           else if (p1 === 4) {
             atkSlot.hp -= 100;
@@ -3412,41 +4698,56 @@ function executeAttackAction(session, cur, foe, action) {
         }
       } else if (op === 10) {
         if (p1 === 0) {
-          let dc = 0;
-          if (aet === 250) dc = slotRemTypedE(atkSlot, 1, 1) + slotRemTypedE(atkSlot, 2, 1) + slotRemTypedE(atkSlot, 3, 1);
-          else if (aet === 251) dc = slotRemTypedE(atkSlot, 2, 1) + slotRemTypedE(atkSlot, 3, 1);
-          else if (aet < 8) dc = slotRemTypedE(atkSlot, aet, p0 >= 99 ? 99 : p0);
-          else if (p0 >= 99) { dc = atkSlot.energy; slotClearE(atkSlot); }
-          else dc = slotRemAnyE(atkSlot, p0, 0);
-          if (dc > 0) session.energyDiscarded[cur] = 1;
-        } else if (p1 === 1 && !session.rng.flipCoin(session)) { if (slotRemAnyE(atkSlot, p0, 0) > 0) session.energyDiscarded[cur] = 1; }
+          if (aet === 250) { discardSlotTypedE(session, cur, atkSlot, 1, 1); discardSlotTypedE(session, cur, atkSlot, 2, 1); discardSlotTypedE(session, cur, atkSlot, 3, 1); }
+          else if (aet === 251) { discardSlotTypedE(session, cur, atkSlot, 2, 1); discardSlotTypedE(session, cur, atkSlot, 3, 1); }
+          else if (aet < 8) discardSlotTypedE(session, cur, atkSlot, aet, p0 >= 99 ? 99 : p0);
+          else if (p0 >= 99) discardSlotAllE(session, cur, atkSlot);
+          else discardSlotAnyE(session, cur, atkSlot, p0, 0);
+        } else if (p1 === 1 && !session.rng.flipCoin(session)) { discardSlotAnyE(session, cur, atkSlot, p0, 0); }
         else if (p1 === 2 || p1 === 3) {
           for (let t = 0; t < (p1 === 3 ? 2 : 1); t++) {
-            if ((session.rng.nextU32() & 1) === 0 && atkSlot.energy > 0) { slotRemAnyE(atkSlot, 1, 0); session.energyDiscarded[cur] = 1; }
-            else if (board[foe][0].energy > 0) { slotRemAnyE(board[foe][0], 1, 0); session.energyDiscarded[foe] = 1; }
+            if ((session.rng.nextU32() & 1) === 0 && atkSlot.energy > 0) discardSlotAnyE(session, cur, atkSlot, 1, 0);
+            else if (board[foe][0].energy > 0) discardSlotAnyE(session, foe, board[foe][0], 1, 0);
           }
         } else if (p1 === 4) {
           let rem = 2;
-          for (let s = 0; s < 4 && rem > 0; s++) if (board[cur][s].occ && board[cur][s].energy > 0) { const tk = slotRemAnyE(board[cur][s], rem, 0); if (tk > 0) { session.energyDiscarded[cur] = 1; rem -= tk; } }
+          for (let s = 0; s < 4 && rem > 0; s++) if (board[cur][s].occ && board[cur][s].energy > 0) { const tk = discardSlotAnyE(session, cur, board[cur][s], rem, 0); if (tk > 0) rem -= tk; }
         } else if (p1 === 5) {
-          if (atkSlot.energy > 0) { slotRemAnyE(atkSlot, 1, 0); session.energyDiscarded[cur] = 1; }
-          if (board[foe][0].energy > 0) { slotRemAnyE(board[foe][0], 1, 0); session.energyDiscarded[foe] = 1; }
+          if (atkSlot.energy > 0) discardSlotAnyE(session, cur, atkSlot, 1, 0);
+          if (board[foe][0].energy > 0) discardSlotAnyE(session, foe, board[foe][0], 1, 0);
         }
       } else if (op === 11 && p0 !== 4 && p0 !== 5 && board[foe][0].occ && board[foe][0].energy > 0 && !hasStatusImmunity(board, foe, 0, stadium, turn)) {
-        let dc = 0;
-        if (p0 === 1) dc = aet < 8 ? slotRemTypedE(board[foe][0], aet, 1) : slotRemAnyE(board[foe][0], 1, 0);
-        else if (p0 === 2 && session.rng.flipCoin(session)) dc = slotRemAnyE(board[foe][0], 1, 0);
-        else if (p0 === 3) for (let k = 0; k < 6 && board[foe][0].energy > 0 && session.rng.flipCoin(session); k++) dc += slotRemAnyE(board[foe][0], 1, 0);
-        else if (p0 === 6) dc = slotRemAnyE(board[foe][0], 2, 0);
-        if (dc > 0) session.energyDiscarded[foe] = 1;
+        if (p0 === 1) { if (aet < 8) discardSlotTypedE(session, foe, board[foe][0], aet, 1); else discardSlotAnyE(session, foe, board[foe][0], 1, 0); }
+        else if (p0 === 2 && session.rng.flipCoin(session)) discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+        else if (p0 === 3) for (let k = 0; k < 6 && board[foe][0].energy > 0 && session.rng.flipCoin(session); k++) discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+        else if (p0 === 6) discardSlotAnyE(session, foe, board[foe][0], 2, 0);
       } else if (op === 12 && !healBlocked) {
         const amtRaw = val & 0xfff, mode = (val >>> 12) & 0xf;
         const h = amtRaw === 999 ? totalDmg : amtRaw;
         if ((mode <= 1 || (mode === 5 && session.rng.flipCoin(session)) || (mode === 6 && board[foe][0].occ && (board[foe][0].status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)))) && h > 0) {
           atkSlot.hp = Math.min(atkSlot.maxHp, atkSlot.hp + h);
         } else if (mode === 2) {
-          const s = [1, 2, 3].find((k) => board[cur][k].occ && board[cur][k].hp < board[cur][k].maxHp);
-          if (s) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h);
+          const cand = [1, 2, 3].filter((k) => board[cur][k].occ && board[cur][k].hp < board[cur][k].maxHp);
+          if (manualPlayer && cand.length >= 2 && h > 0) {
+            session.pendingSlotPick = {
+              kind: 'attack_heal_bench',
+              sourceName: action.name || atkC.name,
+              label: `「${action.name || atkC.name}」— 請選擇 1 隻備戰寶可夢回復 ${h} HP`,
+              side: 0,
+              options: cand,
+              remaining: 1,
+              optional: false,
+              selectedSlots: [],
+              onEachPick: (sess, ts) => {
+                if (sess.board[0][ts]?.occ) {
+                  sess.board[0][ts].hp = Math.min(sess.board[0][ts].maxHp, sess.board[0][ts].hp + h);
+                  pushLog(sess, 0, `為「${sess.board[0][ts].card.name}」回復 ${h} HP`, 'heal');
+                }
+              }
+            };
+          } else if (cand.length > 0 && h > 0) {
+            board[cur][cand[0]].hp = Math.min(board[cur][cand[0]].maxHp, board[cur][cand[0]].hp + h);
+          }
         } else if (mode === 3) { for (let s = 0; s < 4; s++) if (board[cur][s].occ) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h); }
         else if (mode === 4) { for (let s = 1; s < 4; s++) if (board[cur][s].occ) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h); }
       } else if (op === 13) {
@@ -3463,6 +4764,7 @@ function executeAttackAction(session, cur, foe, action) {
           else slotAddE(atkSlot, aet === 255 ? pickNeededEtype(atkSlot, session.deckEmask[cur]) : aet, cnt);
         } else if (p1 === 1 || p1 === 6) {
           if (p1 === 1 || session.rng.flipCoin(session)) {
+            const needLakeTrio = atkEff.includes('艾姆利多') || atkEff.includes('亞克諾姆');
             const needBasic = atkEff.includes('基礎寶可夢');
             const needTyped = aet < 8 && (
               atkEff.includes('備戰區的[')
@@ -3470,13 +4772,16 @@ function executeAttackAction(session, cur, foe, action) {
               || atkEff.includes('備戰區的水寶可夢')
               || atkEff.includes('備戰區的超寶可夢')
             );
-            const eligible = [1, 2, 3].filter((s) => (
+            const scanSlots = needLakeTrio ? [0, 1, 2, 3] : [1, 2, 3];
+            const eligible = scanSlots.filter((s) => (
               board[cur][s].occ
+              && (!needLakeTrio || board[cur][s].card.name.includes('艾姆利多') || board[cur][s].card.name.includes('亞克諾姆'))
               && (!needBasic || board[cur][s].card.stage === 0)
               && (!needTyped || hasType(board[cur][s].card, aet))
             ));
             if (eligible.length > 0) {
-              const etVal = aet === 252
+              const isRandom8 = aet === 252 || (aet === 255 && atkEff.includes('隨機抽出1個'));
+              const etVal = isRandom8
                 ? (session.rng.nextU32() % 8)
                 : (aet === 255 ? pickNeededEtype(board[cur][eligible[0]], session.deckEmask[cur]) : aet);
               if (manualBenchPick && eligible.length >= 2) {
@@ -3579,15 +4884,84 @@ function executeAttackAction(session, cur, foe, action) {
           const eligible = [1, 2, 3].filter((s) => board[cur][s].occ);
           if (eligible.length > 0 && atkSlot.energy > 0) {
             if (manualBenchPick && eligible.length >= 2 && atkSlot.hp > 0) {
-              const dispEt = aet < 8 ? aet : 9;
-              session.pendingEnergyPick = {
-                sourceName: atkC.name,
-                queue: [{ etype: dispEt, count: cnt, fromSlot: 0, moveEtype: aet }],
-                options: eligible
-              };
+              if (cnt >= 99) {
+                // 露奈雅拉:月輪之翼 — expand Active's actual attached energies 1-by-1 so player can split freely across Bench!
+                const eList = decodeSlotEnergyList(atkSlot);
+                const queue = eList
+                  .map((k) => ENERGY_KEYS.indexOf(k))
+                  .filter((et) => et >= 0 && (aet >= 8 || et === aet))
+                  .map((et) => ({ etype: et, count: 1, fromSlot: 0, moveEtype: et < 8 ? et : 255 }));
+                if (queue.length > 0) {
+                  session.pendingEnergyPick = {
+                    sourceName: atkC.name,
+                    queue,
+                    options: eligible
+                  };
+                }
+              } else {
+                const dispEt = aet < 8 ? aet : 9;
+                session.pendingEnergyPick = {
+                  sourceName: atkC.name,
+                  queue: [{ etype: dispEt, count: cnt, fromSlot: 0, moveEtype: aet }],
+                  options: eligible
+                };
+              }
             } else {
               const tgt = pickBestEligible(eligible);
               if (tgt > 0) slotMoveTypedE(atkSlot, board[cur][tgt], aet, cnt);
+            }
+          }
+        } else if (p1 === 9) {
+          // 優雅貓:能量攪拌 — freely redistribute any number of energies among own Pokémon
+          const withE = [0, 1, 2, 3].filter((s) => board[cur][s].occ && board[cur][s].energy > 0);
+          const allOcc = [0, 1, 2, 3].filter((s) => board[cur][s].occ);
+          if (withE.length > 0 && allOcc.length >= 2) {
+            if (manualBenchPick) {
+              const promptMixSource = (sess) => {
+                const srcs = [0, 1, 2, 3].filter((s) => sess.board[0][s].occ && sess.board[0][s].energy > 0);
+                const occ = [0, 1, 2, 3].filter((s) => sess.board[0][s].occ);
+                if (!srcs.length || occ.length < 2) return;
+                sess.pendingSlotPick = {
+                  kind: 'energy_mix_src',
+                  sourceName: atkC.name,
+                  label: `「${atkC.name}」— 選擇要移出 1 顆能量的己方寶可夢（或按跳過結束）`,
+                  side: 0,
+                  options: srcs,
+                  remaining: 1,
+                  optional: true,
+                  selectedSlots: [],
+                  onComplete: (s2, picked) => {
+                    if (!picked.length) return;
+                    const srcSlot = picked[0];
+                    const dsts = [0, 1, 2, 3].filter((s) => s !== srcSlot && s2.board[0][s].occ);
+                    if (!dsts.length) return;
+                    s2.pendingSlotPick = {
+                      kind: 'energy_mix_dst',
+                      sourceName: atkC.name,
+                      label: `「${atkC.name}」— 選擇要接收來自「${s2.board[0][srcSlot].card.name}」能量的目標`,
+                      side: 0,
+                      options: dsts,
+                      remaining: 1,
+                      optional: true,
+                      selectedSlots: [],
+                      onComplete: (s3, dstPicked) => {
+                        if (dstPicked.length) {
+                          const dstSlot = dstPicked[0];
+                          if (s3.board[0][srcSlot]?.occ && s3.board[0][dstSlot]?.occ && s3.board[0][srcSlot].energy > 0) {
+                            slotMoveTypedE(s3.board[0][srcSlot], s3.board[0][dstSlot], 255, 1);
+                            pushLog(s3, 0, `「${atkC.name}」將 1 顆能量從「${s3.board[0][srcSlot].card.name}」改附至「${s3.board[0][dstSlot].card.name}」`, 'energy');
+                          }
+                          promptMixSource(s3);
+                        }
+                      }
+                    };
+                  }
+                };
+              };
+              promptMixSource(session);
+            } else if (board[cur][0].occ) {
+              const donor = [1, 2, 3].find((s) => board[cur][s].occ && board[cur][s].energy > 0);
+              if (donor) slotMoveTypedE(board[cur][donor], board[cur][0], 255, 1);
             }
           }
         }
@@ -3616,18 +4990,74 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p1 === 9) board[foe][0].status |= ST_NO_ABILITY;
         else if (p1 === 10) board[foe][0].status |= ST_NO_ENERGY_ATTACH;
       } else if (op === 16) {
-        const prom = bestBenchPromote(board[cur]);
-        if (prom > 0 && atkSlot.hp > 0) {
+        const benchOpts = [1, 2, 3].filter((s) => board[cur][s].occ);
+        if (benchOpts.length > 0 && atkSlot.hp > 0) {
+          const atkEff16 = atkC.card?.attacks?.[atkIdx]?.effect || '';
+          const isOptional16 = atkEff16.includes('若希望');
           if (p0 === 1) {
             const shC = atkSlot.card;
-            if (atkSlot.energy > 0) session.energyDiscarded[cur] = 1;
-            board[cur][0] = board[cur][prom]; board[cur][prom] = makeEmptySlot(); board[cur][0].status &= ~ST_HAS_ATTACKED;
-            if (session.libs[cur].length < 20) session.libs[cur].unshift(shC);
-          } else swapActiveWithBench(board, cur, prom);
+            if (atkSlot.energy > 0) recordDiscardedSlotEnergies(session, cur, atkSlot);
+            board[cur][0] = makeEmptySlot();
+            if (session.libs[cur].length < 20) {
+              session.libs[cur].push(shC);
+              shuffleArr(session.libs[cur], session.rng);
+            }
+            if (manualPlayer && benchOpts.length >= 2) {
+              session.pendingPromoteSide = 0;
+            } else {
+              const prom = bestBenchPromote(board[cur]);
+              if (prom > 0) { board[cur][0] = board[cur][prom]; board[cur][prom] = makeEmptySlot(); board[cur][0].status &= ~ST_HAS_ATTACKED; }
+            }
+          } else if (manualPlayer && (benchOpts.length >= 2 || isOptional16)) {
+            session.pendingSlotPick = {
+              kind: 'attack_self_switch',
+              sourceName: action.name || atkC.name,
+              label: isOptional16
+                ? `「${action.name || atkC.name}」— 可選擇 1 隻備戰寶可夢互換上場（或跳過）`
+                : `「${action.name || atkC.name}」— 請選擇 1 隻備戰寶可夢互換上場`,
+              side: 0,
+              options: benchOpts,
+              remaining: 1,
+              optional: isOptional16,
+              selectedSlots: [],
+              onEachPick: (sess, ts) => {
+                if (sess.board[0][ts]?.occ) {
+                  swapActiveWithBench(sess.board, 0, ts);
+                  pushLog(sess, 0, `換上了備戰區的「${sess.board[0][0].card.name}」`, 'switch');
+                }
+              }
+            };
+          } else {
+            const prom = bestBenchPromote(board[cur]);
+            if (prom > 0) swapActiveWithBench(board, cur, prom);
+          }
         }
       } else if (op === 17) {
         if (p0 === 1 && board[foe][0].occ && board[foe][0].hp > 0 && !hasStatusImmunity(board, foe, 0, stadium, turn)) board[foe][0].status |= ST_CANT_RETREAT;
-        else if ((p0 === 2 || (p0 === 3 && p1 === 1 && session.rng.flipCoin(session))) && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
+        else if (p0 === 3 && p1 === 1 && session.rng.flipCoin(session) && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
+          const cand = [1, 2, 3].filter((bs) => board[foe][bs].occ);
+          if (manualPlayer && cand.length >= 2) {
+            session.pendingSlotPick = {
+              kind: 'attack_gust_enemy_post',
+              sourceName: action.name || atkC.name,
+              label: `「${action.name || atkC.name}」— 請選擇對手 1 隻備戰寶可夢換上戰鬥場`,
+              side: 1,
+              options: cand,
+              remaining: 1,
+              optional: false,
+              selectedSlots: [],
+              onEachPick: (sess, ts) => {
+                if (sess.board[1][ts]?.occ) {
+                  swapActiveWithBench(sess.board, 1, ts);
+                  pushLog(sess, 0, `將對手「${sess.board[1][0].card.name}」換上戰鬥場！`, 'switch');
+                }
+              }
+            };
+          } else {
+            const pick = bestBenchPromote(board[foe]);
+            if (pick > 0) swapActiveWithBench(board, foe, pick);
+          }
+        } else if (p0 === 2 && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
           if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) > 1) {
             session.pendingGust = { by: 1, cardName: action.name || atkC.name, options: [1, 2, 3].filter((bs) => board[0][bs].occ) };
           } else {
@@ -3639,21 +5069,32 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p0 === 6) { session.itemLock[foe] = 1; session.suppLock[foe] = 1; }
         else if (p0 === 7) session.evoLock[foe] = 1;
         else if (p0 === 8 && (p1 === 0 || session.rng.flipCoin(session))) {
-          const si = session.hands[foe].findIndex((x) => isSupporter(x)); if (si >= 0) session.hands[foe].splice(si, 1);
+          const si = session.hands[foe].findIndex((x) => isSupporter(x)); if (si >= 0) recordDiscardCard(session, session.hands[foe].splice(si, 1)[0], foe);
         } else if (p0 === 10 && session.hands[foe].length > 0 && (p1 !== 1 || session.rng.flipCoin(session))) {
-          session.hands[foe].splice(session.rng.nextU32() % session.hands[foe].length, 1);
+          recordDiscardCard(session, session.hands[foe].splice(session.rng.nextU32() % session.hands[foe].length, 1)[0], foe);
         } else if (p0 === 11) {
           const cnt = p1 === 99 ? (session.rng.flipCoin(session) ? 1 : 0) : p1 === 98 ? [0, 1, 2].filter(() => session.rng.flipCoin(session)).length : p1;
+          let moved = 0;
           for (let k = 0; k < cnt && session.hands[foe].length > 0; k++) {
             const ri = session.rng.nextU32() % session.hands[foe].length;
-            session.libs[foe].unshift(session.hands[foe].splice(ri, 1)[0]);
+            session.libs[foe].push(session.hands[foe].splice(ri, 1)[0]);
+            moved++;
           }
+          if (moved > 0) shuffleArr(session.libs[foe], session.rng);
         } else if (p0 === 12 && session.rng.flipCoin(session) && board[foe][0].occ && board[foe][0].hp > 0 && countBench(board[foe]) > 0) {
           const bounced = board[foe][0].card;
+          if (board[foe][0].energy > 0) recordDiscardedSlotEnergies(session, foe, board[foe][0]);
           board[foe][0] = makeEmptySlot();
-          const prom = bestBenchPromote(board[foe]);
-          if (prom > 0) { board[foe][0] = board[foe][prom]; board[foe][prom] = makeEmptySlot(); }
-          if (session.libs[foe].length < 20) session.libs[foe].unshift(bounced);
+          if (session.libs[foe].length < 20) {
+            session.libs[foe].push(bounced);
+            shuffleArr(session.libs[foe], session.rng);
+          }
+          if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) >= 2) {
+            session.pendingPromoteSide = 0;
+          } else {
+            const prom = bestBenchPromote(board[foe]);
+            if (prom > 0) { board[foe][0] = board[foe][prom]; board[foe][prom] = makeEmptySlot(); }
+          }
         } else if (p0 === 13) {
           const cnt = p1 === 99 ? 1 : p1;
           for (let k = 0; k < cnt && session.libs[foe].length > 0; k++) recordDiscardCard(session, session.libs[foe].pop(), foe);
@@ -3860,15 +5301,14 @@ function finishTurnCheckup(session) {
   beginTurn(session, foe);
 }
 
-export function resolvePromoteChoice(session, benchSlot) {
-  if (session.phase !== 'need_promote' || session.pendingPromoteSide !== 0) return false;
-  if (!session.board[0][benchSlot]?.occ) return false;
-  session.board[0][0] = session.board[0][benchSlot];
-  session.board[0][benchSlot] = makeEmptySlot();
-  session.board[0][0].status &= ~ST_HAS_ATTACKED;
-  session.pendingPromoteSide = null;
-  pushLog(session, 0, `你派出「${session.board[0][0].card.name}」接替出戰`, 'switch');
-  if (checkGameOutcome(session)) return true;
+function resumeAfterInteractivePick(session) {
+  if (checkGameOutcome(session)) return;
+  if (session.pendingHandPick) { session.phase = 'need_hand_pick'; return; }
+  if (session.pendingChoice) { session.phase = 'need_choice'; return; }
+  if (session.pendingSlotPick) { session.phase = 'need_slot_pick'; return; }
+  if (session.pendingEnergyPick) { session.phase = 'need_energy_pick'; return; }
+  if (session.pendingPromoteSide != null) { session.phase = 'need_promote'; return; }
+  if (session.pendingGust) { session.phase = 'need_gust_pick'; return; }
 
   if (session.pendingNextTurnSide != null) {
     const nxt = session.pendingNextTurnSide;
@@ -3877,15 +5317,28 @@ export function resolvePromoteChoice(session, benchSlot) {
     if (session.turn >= 50) {
       session.phase = 'finished'; session.winner = 2;
       pushLog(session, -1, '已達最大回合上限（50 回合），本局以平手結束', 'result');
-      return true;
+      return;
     }
     beginTurn(session, nxt);
-  } else if (session.pendingEndTurnCheckup) {
+    return;
+  }
+  if (session.pendingEndTurnCheckup) {
     session.pendingEndTurnCheckup = false;
     finishTurnCheckup(session);
-  } else {
-    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
+    return;
   }
+  session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
+}
+
+export function resolvePromoteChoice(session, benchSlot) {
+  if (session.phase !== 'need_promote' || session.pendingPromoteSide !== 0) return false;
+  if (!session.board[0][benchSlot]?.occ) return false;
+  session.board[0][0] = session.board[0][benchSlot];
+  session.board[0][benchSlot] = makeEmptySlot();
+  session.board[0][0].status &= ~ST_HAS_ATTACKED;
+  session.pendingPromoteSide = null;
+  pushLog(session, 0, `你派出「${session.board[0][0].card.name}」接替出戰`, 'switch');
+  resumeAfterInteractivePick(session);
   return true;
 }
 
@@ -3894,12 +5347,7 @@ export function resolveGustChoice(session, benchSlot) {
   swapActiveWithBench(session.board, 0, benchSlot);
   pushLog(session, 0, `你選擇讓「${session.board[0][0].card.name}」換上戰鬥場`, 'switch');
   session.pendingGust = null;
-  if (session.pendingEndTurnCheckup) {
-    session.pendingEndTurnCheckup = false;
-    finishTurnCheckup(session);
-  } else {
-    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
-  }
+  resumeAfterInteractivePick(session);
   return true;
 }
 
@@ -3929,21 +5377,87 @@ export function applyPlayerEnergyPick(session, slotIdx) {
   }
 
   session.pendingEnergyPick = null;
-  if (checkGameOutcome(session)) return true;
-  if (session.pendingPromoteSide != null) {
-    session.phase = 'need_promote';
+  resumeAfterInteractivePick(session);
+  return true;
+}
+
+export function applyPlayerHandPick(session, uid) {
+  const pick = session?.pendingHandPick;
+  if (!pick || session.phase !== 'need_hand_pick') return false;
+  const uidNum = Number(uid);
+  if (!Array.isArray(pick.eligibleUids) || !pick.eligibleUids.includes(uidNum)) return false;
+  const hIdx = session.hands[0].findIndex((c) => c.uid === uidNum);
+  if (hIdx < 0) return false;
+
+  const [chosen] = session.hands[0].splice(hIdx, 1);
+  if (!Array.isArray(pick.selectedCards)) pick.selectedCards = [];
+  pick.selectedCards.push(chosen);
+  pick.eligibleUids = pick.eligibleUids.filter((id) => id !== uidNum);
+  pick.remaining = Math.max(0, (pick.remaining ?? 1) - 1);
+  if (typeof pick.makeLabel === 'function') pick.label = pick.makeLabel(pick);
+
+  if (pick.remaining > 0 && pick.eligibleUids.length > 0) {
     return true;
   }
-  if (session.pendingGust) {
-    session.phase = 'need_gust_pick';
+
+  session.pendingHandPick = null;
+  if (typeof pick.onComplete === 'function') pick.onComplete(session, pick.selectedCards, pick);
+  resumeAfterInteractivePick(session);
+  return true;
+}
+
+export function finishPlayerHandPick(session) {
+  const pick = session?.pendingHandPick;
+  if (!pick || session.phase !== 'need_hand_pick' || !pick.optional) return false;
+  session.pendingHandPick = null;
+  if (typeof pick.onComplete === 'function') pick.onComplete(session, pick.selectedCards || [], pick);
+  resumeAfterInteractivePick(session);
+  return true;
+}
+
+export function applyPlayerChoice(session, choiceId) {
+  const pick = session?.pendingChoice;
+  if (!pick || session.phase !== 'need_choice') return false;
+  const cid = String(choiceId);
+  const opt = Array.isArray(pick.options) ? pick.options.find((o) => String(o.id) === cid) : null;
+  if (!opt) return false;
+
+  session.pendingChoice = null;
+  if (typeof pick.onSelect === 'function') pick.onSelect(session, cid, pick);
+  resumeAfterInteractivePick(session);
+  return true;
+}
+
+export function applyPlayerSlotPick(session, side, slotIdx) {
+  const pick = session?.pendingSlotPick;
+  if (!pick || session.phase !== 'need_slot_pick') return false;
+  const sSide = Number(side);
+  const sSlot = Number(slotIdx);
+  if (sSide !== pick.side || !Array.isArray(pick.options) || !pick.options.includes(sSlot)) return false;
+
+  if (!Array.isArray(pick.selectedSlots)) pick.selectedSlots = [];
+  pick.selectedSlots.push(sSlot);
+  if (pick.uniqueSlots !== false) pick.options = pick.options.filter((s) => s !== sSlot);
+  pick.remaining = Math.max(0, (pick.remaining ?? 1) - 1);
+  if (typeof pick.makeLabel === 'function') pick.label = pick.makeLabel(pick);
+  if (typeof pick.onEachPick === 'function') pick.onEachPick(session, sSlot, pick);
+
+  if (pick.remaining > 0 && pick.options.length > 0) {
     return true;
   }
-  if (session.pendingEndTurnCheckup) {
-    session.pendingEndTurnCheckup = false;
-    finishTurnCheckup(session);
-  } else {
-    session.phase = session.cur === 0 ? 'player_turn' : 'ai_turn';
-  }
+
+  session.pendingSlotPick = null;
+  if (typeof pick.onComplete === 'function') pick.onComplete(session, pick.selectedSlots, pick);
+  resumeAfterInteractivePick(session);
+  return true;
+}
+
+export function finishPlayerSlotPick(session) {
+  const pick = session?.pendingSlotPick;
+  if (!pick || session.phase !== 'need_slot_pick' || !pick.optional) return false;
+  session.pendingSlotPick = null;
+  if (typeof pick.onComplete === 'function') pick.onComplete(session, pick.selectedSlots || [], pick);
+  resumeAfterInteractivePick(session);
   return true;
 }
 
@@ -3965,6 +5479,10 @@ export function stepAiTurn(session) {
     || session.phase === 'player_turn'
     || session.phase === 'need_promote'
     || session.phase === 'need_gust_pick'
+    || session.phase === 'need_energy_pick'
+    || session.phase === 'need_hand_pick'
+    || session.phase === 'need_choice'
+    || session.phase === 'need_slot_pick'
   );
   return { doneTurn, action: best };
 }
@@ -4055,7 +5573,7 @@ export function computePlayDropZones(session, dragSpec) {
               zoneType: 'board',
               side: 1,
               slot: s,
-              label: '強制上場',
+              label: act.trnKind === 3 && act.trnSub === 19 ? '移轉能量' : '強制上場',
               tone: 'cyan',
               action: { ...act, targetSlot: s }
             });

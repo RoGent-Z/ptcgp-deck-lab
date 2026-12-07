@@ -73,13 +73,18 @@ import {
 } from './battle.mjs';
 import {
   applyPlayAction,
+  applyPlayerChoice,
   applyPlayerEnergyPick,
+  applyPlayerHandPick,
+  applyPlayerSlotPick,
   autoSetupPlayer,
   computePlayDropZones,
   confirmPlayerSetup,
   createPlaySession,
   ENERGY_KEYS,
   ENERGY_ZH,
+  finishPlayerHandPick,
+  finishPlayerSlotPick,
   getLegalActions,
   getRecommendedAction,
   playerSetupPlaceAtSlot,
@@ -2147,6 +2152,67 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-pick-hand') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_hand_pick') return;
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
+    if (applyPlayerHandPick(s, Number(el.dataset.uid))) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-finish-hand-pick') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_hand_pick') return;
+    uiState.battle.playMenuOpen = false;
+    if (finishPlayerHandPick(s)) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-pick-choice') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_choice') return;
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
+    if (applyPlayerChoice(s, el.dataset.choiceId)) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-pick-slot') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_slot_pick') return;
+    uiState.battle.playMenuOpen = false;
+    uiState.battle.playActiveMenu = false;
+    uiState.battle.playSelectedSlot = null;
+    if (applyPlayerSlotPick(s, Number(el.dataset.side), Number(el.dataset.slot))) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
+  if (action === 'play-finish-slot-pick') {
+    const s = uiState.battle.playSession;
+    if (!s || s.phase !== 'need_slot_pick') return;
+    uiState.battle.playMenuOpen = false;
+    if (finishPlayerSlotPick(s)) {
+      refreshPlayView();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+    }
+    return;
+  }
+
   if (action === 'play-toggle-menu') {
     uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
     refreshPlayView();
@@ -2565,7 +2631,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;

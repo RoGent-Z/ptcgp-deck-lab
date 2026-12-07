@@ -789,12 +789,18 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
 test("interactive play-engine enforces Pocket rules, GTG Lite training, and completes full human-vs-AI duels", async () => {
   const {
     applyPlayAction,
+    applyPlayerChoice,
+    applyPlayerEnergyPick,
+    applyPlayerHandPick,
+    applyPlayerSlotPick,
     autoSetupPlayer,
     computePlayDropZones,
     confirmPlayerSetup,
     createPlaySession,
     decodeSlotEnergyList,
     effRetreatCost,
+    finishPlayerHandPick,
+    finishPlayerSlotPick,
     getLegalActions,
     getRecommendedAction,
     playerSetupPlaceAtSlot,
@@ -900,6 +906,20 @@ test("interactive play-engine enforces Pocket rules, GTG Lite training, and comp
         const pick = s.pendingGust?.options?.[0] ?? [1, 2, 3].find((k) => s.board[0][k].occ);
         assert.ok(pick > 0);
         assert.ok(resolveGustChoice(s, pick));
+      } else if (s.phase === "need_energy_pick") {
+        const pick = s.pendingEnergyPick?.options?.[0];
+        assert.ok(pick != null);
+        assert.ok(applyPlayerEnergyPick(s, pick));
+      } else if (s.phase === "need_hand_pick") {
+        const uid = s.pendingHandPick?.eligibleUids?.[0];
+        assert.ok(uid != null ? applyPlayerHandPick(s, uid) : finishPlayerHandPick(s));
+      } else if (s.phase === "need_choice") {
+        const opt = s.pendingChoice?.options?.[0];
+        assert.ok(opt);
+        assert.ok(applyPlayerChoice(s, opt.id));
+      } else if (s.phase === "need_slot_pick") {
+        const pick = s.pendingSlotPick?.options?.[0];
+        assert.ok(pick != null ? applyPlayerSlotPick(s, s.pendingSlotPick.side, pick) : finishPlayerSlotPick(s));
       } else {
         assert.fail(`Unexpected session phase: ${s.phase}`);
       }
@@ -1269,10 +1289,15 @@ test("human playability parity: uid>=1 for deck slot 0, Gyarados/Milotic/Tools/t
 test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote/gust recovery, popsicle non-duplication, and 10-seed Top-10 fuzz", async () => {
   const {
     applyPlayAction,
+    applyPlayerChoice,
     applyPlayerEnergyPick,
+    applyPlayerHandPick,
+    applyPlayerSlotPick,
     autoSetupPlayer,
     confirmPlayerSetup,
     createPlaySession,
+    finishPlayerHandPick,
+    finishPlayerSlotPick,
     getLegalActions,
     getRecommendedAction,
     resolveGustChoice,
@@ -1493,6 +1518,16 @@ test("PTCGP win-condition tie-break, score cap <=3, no post-win checkup, promote
         const slot = fs.pendingEnergyPick?.options?.[0];
         assert.ok(slot != null, `seed ${i}: need_energy_pick with no eligible slot`);
         assert.equal(applyPlayerEnergyPick(fs, slot), true);
+      } else if (fs.phase === "need_hand_pick") {
+        const uid = fs.pendingHandPick?.eligibleUids?.[0];
+        assert.equal(uid != null ? applyPlayerHandPick(fs, uid) : finishPlayerHandPick(fs), true);
+      } else if (fs.phase === "need_choice") {
+        const opt = fs.pendingChoice?.options?.[0];
+        assert.ok(opt, `seed ${i}: need_choice with no options`);
+        assert.equal(applyPlayerChoice(fs, opt.id), true);
+      } else if (fs.phase === "need_slot_pick") {
+        const slot = fs.pendingSlotPick?.options?.[0];
+        assert.equal(slot != null ? applyPlayerSlotPick(fs, fs.pendingSlotPick.side, slot) : finishPlayerSlotPick(fs), true);
       } else {
         assert.fail(`seed ${i}: unexpected phase ${fs.phase}`);
       }
@@ -1729,4 +1764,315 @@ test("Ho-Oh ex (鳳王ex) manual bench energy attachment (need_energy_pick) lets
   const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
   assert.match(mainSrc, /action === 'play-pick-energy'/, "main.mjs must handle play-pick-energy");
   assert.match(mainSrc, /applyPlayerEnergyPick/, "main.mjs must import and call applyPlayerEnergyPick");
+});
+
+test("v0.0.31 systemic play-engine fidelity: k6_s04 gating, Pokemon Comm/May need_hand_pick, Eevee Bag/Dawn need_choice, Sada/Flute/Elesa/Honey/AreaZero/Lunala, and real discardedEnergies", async () => {
+  const {
+    applyPlayAction,
+    applyPlayerChoice,
+    applyPlayerEnergyPick,
+    applyPlayerHandPick,
+    autoSetupPlayer,
+    confirmPlayerSetup,
+    createPlaySession,
+    decodeSlotEnergyList,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+
+  const mkSlot = (card, extras = {}) => ({
+    occ: true, card, hp: card.hp, maxHp: card.hp, energy: 0, ePack: 0,
+    tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0,
+    shield: 0, shieldEx: 0, counter: 0, retreatTax: 0, costTax: 0, weaken: 0,
+    nextAtkMod: 0, stackBoost: 0, turnPlaced: 1, ...extras
+  });
+  const emptySlot = () => ({
+    occ: false, card: null, hp: 0, maxHp: 0, energy: 0, ePack: 0,
+    tool: 0, tool2: 0, toolName1: "", toolName2: "", status: 0,
+    shield: 0, shieldEx: 0, counter: 0, retreatTax: 0, costTax: 0, weaken: 0,
+    nextAtkMod: 0, stackBoost: 0, turnPlaced: 0
+  });
+  const aiDeck = { cards: Array(20).fill({ id: "A1-001", count: 1 }), energy: ["Grass"] };
+
+  // 1. k6_s04: 新星訓練家 (C1-130, >=3 board types), 琴音 (A4-157, Active damaged), 風露 (B4-152, Active Stage 1)
+  {
+    const deck = {
+      cards: [
+        { id: "A1-001", count: 2 }, // Grass Basic
+        { id: "A1-033", count: 2 }, // Fire Basic
+        { id: "A1-053", count: 2 }, // Water Basic
+        { id: "A1-034", count: 2 }, // Fire Stage 1 (Charmeleon)
+        { id: "C1-130", count: 2 }, // 新星訓練家
+        { id: "A4-157", count: 2 }, // 琴音
+        { id: "B4-152", count: 2 }, // 風露
+        ...Array(6).fill({ id: "P-A-007", count: 1 })
+      ],
+      energy: ["Fire", "Water", "Grass"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 41 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const grass = pool.find((c) => c.cardId === "A1-001");
+    const fire = pool.find((c) => c.cardId === "A1-033");
+    const water = pool.find((c) => c.cardId === "A1-053");
+    const stg1 = pool.find((c) => c.cardId === "A1-034");
+    const nova = pool.find((c) => c.cardId === "C1-130");
+    const lyra = pool.find((c) => c.cardId === "A4-157");
+    const skyla = pool.find((c) => c.cardId === "B4-152");
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.hands[0] = [nova, lyra, skyla];
+    // Only 2 types (Grass + Fire), Active full HP & Basic -> ALL THREE must be blocked!
+    s.board[0] = [mkSlot(grass), mkSlot(fire), emptySlot(), emptySlot()];
+    let legal = getLegalActions(s, 0);
+    assert.equal(legal.some((a) => a.uid === nova.uid), false, "新星訓練家 must be blocked with only 2 types on board");
+    assert.equal(legal.some((a) => a.uid === lyra.uid), false, "琴音 must be blocked when Active is at full HP");
+    assert.equal(legal.some((a) => a.uid === skyla.uid), false, "風露 must be blocked when Active is Basic");
+
+    // Add 3rd type (Water) -> 新星訓練家 legal & switches cleanly!
+    s.board[0][2] = mkSlot(water);
+    legal = getLegalActions(s, 0);
+    const novaAct = legal.find((a) => a.uid === nova.uid);
+    assert.ok(novaAct, "新星訓練家 must be legal with 3 distinct types on board");
+    applyPlayAction(s, 0, { ...novaAct, targetSlot: 2 });
+    assert.equal(s.board[0][0].card.cardId, "A1-053", "新星訓練家 must switch chosen Bench Pokémon to Active");
+
+    // Damage Active -> 琴音 legal!
+    s.supporterUsed = false;
+    s.board[0][0].hp -= 10;
+    assert.ok(getLegalActions(s, 0).some((a) => a.uid === lyra.uid), "琴音 must be legal when Active is damaged");
+
+    // Stage 1 Active -> 風露 legal!
+    s.board[0][0] = mkSlot(stg1);
+    assert.ok(getLegalActions(s, 0).some((a) => a.uid === skyla.uid), "風露 must be legal when Active is Stage 1");
+  }
+
+  // 2. 寶可夢通信 (A2-146) & 小遙 (B1-223) need_hand_pick
+  {
+    const deck = {
+      cards: [
+        { id: "A1-001", count: 2 },
+        { id: "A1-033", count: 2 },
+        { id: "A1-053", count: 2 },
+        { id: "A1-094", count: 2 },
+        { id: "A2-146", count: 2 }, // 寶可夢通信
+        { id: "B1-223", count: 2 }, // 小遙
+        ...Array(8).fill({ id: "P-A-007", count: 1 })
+      ],
+      energy: ["Fire"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 42 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const comm = pool.find((c) => c.cardId === "A2-146");
+    const may = pool.find((c) => c.cardId === "B1-223");
+    const bulba = pool.find((c) => c.cardId === "A1-001");
+    const charm = pool.find((c) => c.cardId === "A1-033");
+    const squirt = pool.find((c) => c.cardId === "A1-053");
+    const pika = pool.find((c) => c.cardId === "A1-094");
+    const prof = pool.find((c) => c.cardId === "P-A-007");
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.board[0] = [mkSlot(bulba), emptySlot(), emptySlot(), emptySlot()];
+    s.hands[0] = [comm, charm, squirt, prof];
+    s.libs[0] = [pika]; // Only Pikachu in deck
+
+    const commAct = getLegalActions(s, 0).find((a) => a.uid === comm.uid);
+    assert.ok(commAct, "寶可夢通信 must be legal with Pokémon in hand");
+    applyPlayAction(s, 0, commAct);
+    assert.equal(s.phase, "need_hand_pick", "寶可夢通信 must pause in need_hand_pick");
+    assert.deepEqual(s.pendingHandPick.eligibleUids.sort((a, b) => a - b), [charm.uid, squirt.uid].sort((a, b) => a - b), "Only Pokémon in hand are eligible");
+    assert.equal(applyPlayerHandPick(s, prof.uid), false, "Non-Pokémon hand card must be rejected");
+    // Choose Charmander (NOT Squirtle) to swap -> must receive Pikachu and put Charmander back into deck!
+    assert.equal(applyPlayerHandPick(s, charm.uid), true);
+    assert.equal(s.phase, "player_turn");
+    assert.ok(s.hands[0].some((c) => c.uid === pika.uid), "寶可夢通信 must draw Pikachu from deck");
+    assert.ok(s.hands[0].some((c) => c.uid === squirt.uid), "Unchosen Squirtle must stay in hand");
+    assert.ok(!s.hands[0].some((c) => c.uid === charm.uid) && s.libs[0].some((c) => c.uid === charm.uid), "Chosen Charmander must be returned to deck, never drawn back immediately");
+
+    // 小遙 playable with 0 Pokémon in hand!
+    s.hands[0] = [may, prof];
+    s.libs[0] = [charm, pika, squirt];
+    const mayAct = getLegalActions(s, 0).find((a) => a.uid === may.uid);
+    assert.ok(mayAct, "小遙 must be playable even when hand has 0 Pokémon");
+    applyPlayAction(s, 0, mayAct);
+    assert.equal(s.phase, "need_hand_pick", "小遙 must pause in need_hand_pick after drawing 2 Pokémon");
+    assert.equal(s.pendingHandPick.remaining, 2);
+    const pick1 = s.pendingHandPick.eligibleUids[0];
+    const pick2 = s.pendingHandPick.eligibleUids[1];
+    assert.equal(applyPlayerHandPick(s, pick1), true);
+    assert.equal(s.phase, "need_hand_pick");
+    assert.equal(applyPlayerHandPick(s, pick2), true);
+    assert.equal(s.phase, "player_turn");
+    assert.equal(s.libs[0].length, 3, "小遙 must return 2 chosen Pokémon back to deck");
+  }
+
+  // 3. 伊布包包 (A3b-066) & 小光 (A2-154) need_choice
+  {
+    const deck = {
+      cards: [
+        { id: "A1-080", count: 2 }, // Vaporeon (Eevee-evo)
+        { id: "A1-033", count: 2 },
+        { id: "A3b-066", count: 2 }, // 伊布包包
+        { id: "A2-154", count: 2 },  // 小光
+        ...Array(12).fill({ id: "P-A-007", count: 1 })
+      ],
+      energy: ["Fire", "Water"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 43 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const vap = pool.find((c) => c.cardId === "A1-080");
+    const charm = pool.find((c) => c.cardId === "A1-033");
+    const bag = pool.find((c) => c.cardId === "A3b-066");
+    const dawn = pool.find((c) => c.cardId === "A2-154");
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.board[0] = [
+      mkSlot(vap, { hp: vap.hp - 30 }), // Damaged Vaporeon!
+      mkSlot(charm, { energy: 2, ePack: (1 << (1 * 4)) | (1 << (2 * 4)) }), // 1 Fire + 1 Water
+      emptySlot(), emptySlot()
+    ];
+    s.hands[0] = [bag, dawn];
+
+    // 伊布包包 lets player choose +10 dmg EVEN when Vaporeon is damaged!
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.uid === bag.uid));
+    assert.equal(s.phase, "need_choice", "伊布包包 must pause in need_choice");
+    assert.deepEqual(s.pendingChoice.options.map((o) => o.id), ["dmg", "heal"]);
+    assert.equal(applyPlayerChoice(s, "dmg"), true);
+    assert.equal(s.eeveeBoost, 10, "Choosing dmg mode on 伊布包包 must grant +10 boost without auto-healing");
+    assert.equal(s.board[0][0].hp, vap.hp - 30);
+
+    // 小光 pauses in need_choice when bench slot has >=2 energy types
+    const dawnAct = getLegalActions(s, 0).find((a) => a.uid === dawn.uid);
+    assert.ok(dawnAct && dawnAct.targetType === "bench_energy");
+    applyPlayAction(s, 0, { ...dawnAct, targetSlot: 1 });
+    assert.equal(s.phase, "need_choice", "小光 must pause in need_choice when bench has Fire + Water");
+    assert.deepEqual(s.pendingChoice.options.map((o) => o.energyKey), ["fire", "water"]);
+    assert.equal(applyPlayerChoice(s, "2"), true); // Pick Water (2)
+    assert.deepEqual(decodeSlotEnergyList(s.board[0][0]), ["water"], "Active must receive chosen Water energy");
+    assert.deepEqual(decodeSlotEnergyList(s.board[0][1]), ["fire"], "Bench must keep Fire energy");
+  }
+
+  // 4. 奧琳博士 (B3a-072), 寶可夢之笛 (A1a-064), 小菊兒 (B3b-066), 甜甜蜜 (C1-119), 第零區 (B3a-074), 露奈雅拉 (C1-066), & real discardedEnergies (火補丁 B1-217)
+  {
+    const deck = {
+      cards: [
+        { id: "B3a-047", count: 2 }, // 轟鳴月 (Ancient)
+        { id: "B3a-055", count: 2 }, // 猛雷鼓 (Ancient)
+        { id: "C1-066", count: 2 },  // 露奈雅拉 (月輪之翼)
+        { id: "A1-033", count: 2 },  // Charmander (Fire)
+        { id: "B3a-072", count: 2 }, // 奧琳博士
+        { id: "A1a-064", count: 2 }, // 寶可夢之笛
+        { id: "B3b-066", count: 2 }, // 小菊兒
+        { id: "C1-119", count: 2 },  // 甜甜蜜
+        { id: "B3a-074", count: 2 }, // 第零區
+        { id: "B1-217", count: 2 }   // 火補丁
+      ],
+      energy: ["Fire", "Water", "Lightning"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 44 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const moon = pool.find((c) => c.cardId === "B3a-047");
+    const bolt = pool.find((c) => c.cardId === "B3a-055");
+    const lunala = pool.find((c) => c.cardId === "C1-066");
+    const charm = pool.find((c) => c.cardId === "A1-033");
+    const sada = pool.find((c) => c.cardId === "B3a-072");
+    const flute = pool.find((c) => c.cardId === "A1a-064");
+    const elesa = pool.find((c) => c.cardId === "B3b-066");
+    const honey = pool.find((c) => c.cardId === "C1-119");
+    const area0 = pool.find((c) => c.cardId === "B3a-074");
+    const patch = pool.find((c) => c.cardId === "B1-217");
+
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.board[0] = [
+      mkSlot(charm, { tool: 1, toolName1: "巨大斗篷", hp: charm.hp - 20 }),
+      mkSlot(moon, { hp: moon.hp - 20 }),
+      mkSlot(bolt),
+      emptySlot()
+    ];
+    s.board[1] = [mkSlot(s.board[1][0].card), emptySlot(), emptySlot(), emptySlot()];
+    const foeBasic = s.libs[1].pop();
+    s.discards[1].push(foeBasic);
+    s.discBasicAny[1] = 1;
+    s.hands[0] = [patch, sada, flute, elesa, honey, area0];
+
+    // Real discardedEnergies gating: 火補丁 & 奧琳博士 blocked when 0 energies discarded!
+    let legal = getLegalActions(s, 0);
+    assert.equal(legal.some((a) => a.uid === patch.uid), false, "火補丁 must be blocked with 0 discarded Fire energy");
+    assert.equal(legal.some((a) => a.uid === sada.uid), false, "奧琳博士 must be blocked with 0 discarded energies");
+
+    // 小菊兒 legal when ONLY player's side has a Tool!
+    assert.ok(legal.some((a) => a.uid === elesa.uid), "小菊兒 must be legal when only own side has a Tool");
+    // 甜甜蜜 must have targetType='ally' with both damaged slots [0, 1]!
+    const honeyAct = legal.find((a) => a.uid === honey.uid);
+    assert.ok(honeyAct && honeyAct.targetType === "ally");
+    assert.deepEqual(honeyAct.targets, [0, 1], "甜甜蜜 must let player pick any damaged ally");
+
+    // 寶可夢之笛: enters need_choice and puts foe discard Basic onto foe Bench!
+    applyPlayAction(s, 0, legal.find((a) => a.uid === flute.uid));
+    assert.equal(s.phase, "need_choice", "寶可夢之笛 must enter need_choice");
+    assert.equal(applyPlayerChoice(s, "0"), true);
+    assert.equal(s.board[1][1].occ, true, "寶可夢之笛 must place chosen discard Basic onto opponent Bench");
+    assert.equal(s.discards[1].length, 0, "寶可夢之笛 must remove card from real opponent discard pile");
+
+    // Populate real discardedEnergies: [Fire:1, Water:1, Lightning:1] -> 火補丁 & 奧琳博士 become legal!
+    s.discardedEnergies[0][1] = 1;
+    s.discardedEnergies[0][2] = 1;
+    s.discardedEnergies[0][3] = 1;
+    s.energyDiscarded[0] = 1;
+    assert.ok(getLegalActions(s, 0).some((a) => a.uid === patch.uid), "火補丁 must become legal with discarded Fire energy");
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.uid === patch.uid));
+    assert.equal(s.discardedEnergies[0][1], 0, "火補丁 must consume 1 discarded Fire energy");
+
+    // 奧琳博士 takes remaining 2 distinct types (Water + Lightning) and enters need_energy_pick across 2 Ancient Pokémon [1, 2]!
+    s.supporterUsed = false;
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.uid === sada.uid));
+    assert.equal(s.phase, "need_energy_pick", "奧琳博士 must enter need_energy_pick with 2 Ancient Pokémon");
+    assert.deepEqual(s.pendingEnergyPick.options, [1, 2]);
+    assert.equal(s.pendingEnergyPick.queue.length, 2);
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(applyPlayerEnergyPick(s, 2), true);
+    assert.equal(s.phase, "player_turn");
+    assert.equal(s.board[0][1].energy, 1);
+    assert.equal(s.board[0][2].energy, 1);
+
+    // 第零區: plays as Stadium and exposes manual `use_stadium` button (does NOT steal Basic automatically on turn start!)
+    const basicInHand = s.libs[0].find((c) => c.isPokemon === 1 && c.stage === 0);
+    s.hands[0] = [area0, basicInHand];
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.uid === area0.uid));
+    assert.equal(s.stadium, 13);
+    const stAct = getLegalActions(s, 0).find((a) => a.kind === "use_stadium");
+    assert.ok(stAct, "Active stadium 第零區 must expose manual use_stadium action");
+    applyPlayAction(s, 0, stAct);
+    assert.equal(s.phase, "need_hand_pick", "第零區 manual use must prompt need_hand_pick for Basic");
+    assert.equal(applyPlayerHandPick(s, basicInHand.uid), true);
+    assert.equal(s.stadiumUsedThisTurn, true);
+    assert.equal(getLegalActions(s, 0).some((a) => a.kind === "use_stadium"), false, "Stadium can only be used once per turn");
+
+    // 露奈雅拉:月輪之翼 (C1-066, cost [P][P]) splits Active energies 1-by-1 across Bench via need_energy_pick!
+    s.board[0][0] = mkSlot(lunala, { energy: 3, ePack: (2 << (4 * 4)) | (1 << (2 * 4)) }); // 2 Psychic + 1 Water
+    s.board[0][1].energy = 0; s.board[0][1].ePack = 0;
+    s.board[0][2].energy = 0; s.board[0][2].ePack = 0;
+    s.board[1][0].hp = 200; s.board[1][0].maxHp = 200;
+    const lunalaAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(lunalaAtk, "Lunala must be able to pay [P][P] for 月輪之翼");
+    applyPlayAction(s, 0, lunalaAtk);
+    assert.equal(s.phase, "need_energy_pick", "露奈雅拉:月輪之翼 must pause in need_energy_pick for 1-by-1 split");
+    assert.equal(s.pendingEnergyPick.queue.length, 3, "Must expand all 3 attached energies into 3 individual picks");
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(applyPlayerEnergyPick(s, 2), true);
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(s.board[0][0].energy, 0, "All Active energy moved to Bench");
+    assert.equal(s.board[0][1].energy, 2, "Bench slot 1 received 2 chosen energies");
+    assert.equal(s.board[0][2].energy, 1, "Bench slot 2 received 1 chosen energy");
+    assert.equal(s.phase, "ai_turn");
+  }
+
+  // 5. Verify main.mjs wires all new v0.0.31 interactive actions
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  for (const actName of ["play-pick-hand", "play-finish-hand-pick", "play-pick-choice", "play-pick-slot", "play-finish-slot-pick"]) {
+    assert.ok(mainSrc.includes(`action === '${actName}'`), `main.mjs must handle ${actName}`);
+  }
 });
