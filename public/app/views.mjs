@@ -192,6 +192,7 @@ export const uiState = {
     playActiveMenu: false,
     playSelectedSlot: null,
     playInspectCardId: null,
+    playCoinDismissedId: null,
     playAbortCtrl: null,
     playAiBusy: false
   },
@@ -1674,6 +1675,17 @@ function resolvePlaySideHudSprites(session, side) {
   return fallbackSlug ? renderPokemonSprites([{ slug: fallbackSlug, name: activeCard.name }], 'sm') : '';
 }
 
+function renderPlayCoinRow(flips, maxShow = 10) {
+  if (!Array.isArray(flips) || !flips.length) return '';
+  const shown = flips.slice(0, maxShow).map((isHead, idx) => (
+    `<span class="ptcgp-coin ${isHead ? 'is-heads' : 'is-tails'}" style="--coin-idx:${idx}" aria-label="${isHead ? '正面' : '反面'}">${isHead ? '正' : '反'}</span>`
+  )).join('');
+  const extra = flips.length > maxShow
+    ? `<span class="ptcgp-coin-more">+${flips.length - maxShow}</span>`
+    : '';
+  return `${shown}${extra}`;
+}
+
 export function renderPlayArenaSection() {
   const s = uiState.battle.playSession;
   if (!s) return '';
@@ -1782,12 +1794,20 @@ export function renderPlayArenaSection() {
         </button>
       `;
     }).join('');
+    const choiceCoinsHtml = Array.isArray(s.pendingChoice.coins) && s.pendingChoice.coins.length
+      ? `
+        <div class="ptcgp-choice-coins">
+          <div class="ptcgp-coin-row">${renderPlayCoinRow(s.pendingChoice.coins)}</div>
+        </div>
+      `
+      : '';
     matOverlayHtml = `
       <div class="ptcgp-mat-overlay is-result is-choice" role="dialog" aria-label="${esc(s.pendingChoice.sourceName || '選擇效果')}">
         <div class="play-prompt-strip ptcgp-choice-card">
           <div class="ptcgp-choice-head">
             <strong>${esc(s.pendingChoice.label || '請選擇效果')}</strong>
           </div>
+          ${choiceCoinsHtml}
           <div class="ptcgp-choice-grid">${choiceOptsHtml}</div>
         </div>
       </div>
@@ -2014,6 +2034,48 @@ export function renderPlayArenaSection() {
     </li>
   `).join('');
 
+  const coinFlip = s.lastCoinFlip;
+  const showCoinBanner = Boolean(
+    coinFlip
+    && Array.isArray(coinFlip.flips)
+    && coinFlip.flips.length > 0
+    && uiState.battle.playCoinDismissedId !== coinFlip.id
+    && s.phase !== 'finished'
+    && !(s.phase === 'need_choice' && Array.isArray(s.pendingChoice?.coins) && s.pendingChoice.coins.length > 0)
+  );
+  const coinBannerHtml = showCoinBanner
+    ? (() => {
+        const total = coinFlip.flips.length;
+        const heads = coinFlip.flips.filter(Boolean).length;
+        const prevHtml = Array.isArray(coinFlip.prevFlips) && coinFlip.prevFlips.length
+          ? `
+            <div class="ptcgp-coin-prev" aria-label="重擲前結果">
+              ${coinFlip.prevFlips.slice(0, 10).map((isHead) => `<span class="ptcgp-coin-mini ${isHead ? 'is-heads' : 'is-tails'}">${isHead ? '正' : '反'}</span>`).join('')}
+              ${coinFlip.prevFlips.length > 10 ? `<span class="ptcgp-coin-more">+${coinFlip.prevFlips.length - 10}</span>` : ''}
+              <span class="ptcgp-coin-arrow" aria-hidden="true">→</span>
+            </div>
+          `
+          : '';
+        return `
+          <div
+            class="ptcgp-coin-banner"
+            role="status"
+            data-action="play-dismiss-coin"
+            data-coin-id="${esc(coinFlip.id)}"
+            title="點擊關閉"
+          >
+            <div class="ptcgp-coin-head">
+              <strong>${esc(coinFlip.sourceName || '投擲硬幣')}</strong>
+              <span class="ptcgp-coin-sum">${heads}/${total} 正面</span>
+              ${coinFlip.rerollBy ? `<span class="ptcgp-coin-reroll-tag">${esc(coinFlip.rerollBy)}重擲</span>` : ''}
+            </div>
+            ${prevHtml}
+            <div class="ptcgp-coin-row">${renderPlayCoinRow(coinFlip.flips)}</div>
+          </div>
+        `;
+      })()
+    : '';
+
   const horizonRibbonLabel = s.phase === 'setup'
     ? (activeReady ? '佈陣就緒' : '請選首發')
     : (s.phase === 'need_energy_pick'
@@ -2188,6 +2250,7 @@ export function renderPlayArenaSection() {
             </div>
           </div>
 
+          ${coinBannerHtml}
           ${activeSheetHtml}
           ${matOverlayHtml}
         </section>

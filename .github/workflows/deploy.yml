@@ -68,6 +68,9 @@ jobs:
             node tools/cards/sync.mjs
           fi
 
+      - name: Build fastsim.wasm (Rust -> wasm32)
+        run: rustup target add wasm32-unknown-unknown && rustc --target wasm32-unknown-unknown --crate-type=cdylib -C opt-level=3 -C lto=fat -C panic=abort tools/battle/fastsim_wasm.rs -o public/battle/fastsim.wasm
+
       - name: Run verification tests before publish
         run: node --test tests/meta.test.mjs tests/workbench.test.mjs tests/frontend.test.mjs tests/cards.test.mjs tests/cloud.test.mjs tests/mobile.test.mjs tests/battle-engine.test.mjs tests/card-mechanics-v3.test.mjs tests/deck-qr.test.mjs
 

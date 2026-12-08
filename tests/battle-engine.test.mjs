@@ -2076,3 +2076,349 @@ test("v0.0.31 systemic play-engine fidelity: k6_s04 gating, Pokemon Comm/May nee
     assert.ok(mainSrc.includes(`action === '${actName}'`), `main.mjs must handle ${actName}`);
   }
 });
+
+test("v0.0.32 coin-flip theater, fixed-count coin loops, Victini/Gholdengo rerolls, and full-catalog rule fixes", async () => {
+  const {
+    applyPlayAction,
+    applyPlayerChoice,
+    applyPlayerEnergyPick,
+    autoSetupPlayer,
+    createPlaySession,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  const emptySlot = () => ({
+    occ: false, card: null, prevCards: [], hp: 0, maxHp: 0, hpAuraBonus: 0,
+    energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", toolCard1: null, toolCard2: null,
+    status: 0, shield: 0, shieldEx: 0, vulnSelf: 0, vulnFoeNext: 0, vulnFoeTurn: -99, counter: 0,
+    weaken: 0, costTax: 0, retreatTax: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0
+  });
+  const mkSlot = (card, extra = {}) => ({
+    ...emptySlot(),
+    occ: true,
+    card,
+    hp: card.hp,
+    maxHp: card.hp,
+    turnPlaced: 1,
+    ...extra
+  });
+  const aiDeck = {
+    cards: [{ id: "A1-033", count: 2 }, { id: "A1-053", count: 2 }, { id: "A1-094", count: 2 }, { id: "P-A-005", count: 2 }, { id: "P-A-007", count: 2 }, { id: "P-A-001", count: 2 }, { id: "A1-225", count: 2 }, { id: "A2-150", count: 2 }, { id: "A2-147", count: 2 }, { id: "A1-001", count: 2 }],
+    energy: ["Fire", "Water"]
+  };
+  const forceCoinSeq = (session, seq) => {
+    let idx = 0;
+    session.rng.flipCoin = (ctx) => {
+      if (ctx?.guaranteedHeads) { ctx.guaranteedHeads = false; return true; }
+      return Boolean(seq[idx++]);
+    };
+  };
+
+  // 1. Fixed-count multi-coin attacks MUST flip all N coins even when coin #1 is tails (Celebi ex, Zapdos ex, Moltres ex)
+  {
+    const deck = {
+      cards: [
+        { id: "A1a-003", count: 2 }, // Celebi ex (op=4 b2=2: flip per attached energy)
+        { id: "A1-104", count: 2 },  // Zapdos ex (op=4 count=4: flip 4 coins)
+        { id: "A1-047", count: 2 },  // Moltres ex (op=13 p1=3: flip 3 coins -> bench Fire)
+        { id: "B3-025", count: 2 },  // Victini (Victory Star)
+        { id: "A1-033", count: 2 },  // Charmander
+        { id: "P-A-007", count: 2 },
+        { id: "P-A-005", count: 2 },
+        { id: "P-A-001", count: 2 },
+        { id: "A1-225", count: 2 },
+        { id: "A2-147", count: 2 }
+      ],
+      energy: ["Grass", "Lightning", "Fire"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 3201 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const celebi = pool.find((c) => c.cardId === "A1a-003");
+    const zapdos = pool.find((c) => c.cardId === "A1-104");
+    const moltres = pool.find((c) => c.cardId === "A1-047");
+    const victini = pool.find((c) => c.cardId === "B3-025");
+    const charm = pool.find((c) => c.cardId === "A1-033");
+
+    // 1a. Celebi ex with 4 Grass energy: [false, true, false, true] -> ALL 4 coins flipped, 2 heads = 100 dmg!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.board[0] = [mkSlot(celebi, { energy: 4, ePack: 4 << (0 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    forceCoinSeq(s, [false, true, false, true]);
+    const celAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(celAtk);
+    applyPlayAction(s, 0, celAtk);
+    assert.deepEqual(s.lastCoinFlip?.flips, [false, true, false, true], "Celebi ex must flip all 4 coins even after early tails");
+    assert.equal(s.board[1][0].hp, 100, "Celebi ex must deal 50 * 2 = 100 damage");
+
+    // 1b. Zapdos ex Thundering Hurricane (a2): [false, false, true, true] -> ALL 4 coins flipped, 2 heads = 100 dmg!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 6; s.sideTurns = [3, 3];
+    s.board[0] = [mkSlot(zapdos, { energy: 3, ePack: 3 << (3 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    forceCoinSeq(s, [false, false, true, true]);
+    const zapAtk = getLegalActions(s, 0).find((a) => a.kind === "attack" && a.atkIdx === 1);
+    assert.ok(zapAtk);
+    applyPlayAction(s, 0, zapAtk);
+    assert.deepEqual(s.lastCoinFlip?.flips, [false, false, true, true], "Zapdos ex must flip all 4 coins");
+    assert.equal(s.board[1][0].hp, 100, "Zapdos ex must deal 50 * 2 = 100 damage");
+
+    // 1c. Moltres ex Inferno Dance + Victini manual reroll: [false, true, false] (1/3 heads) pauses in need_choice, reroll -> [true, true, true] attaches 3 [R]!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 8; s.sideTurns = [4, 4];
+    s.victiniUsed = false;
+    s.board[0] = [
+      mkSlot(moltres, { energy: 1, ePack: 1 << (1 * 4) }),
+      mkSlot(charm, { energy: 0, ePack: 0 }),
+      mkSlot(victini, { energy: 0, ePack: 0 }),
+      emptySlot()
+    ];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    forceCoinSeq(s, [false, true, false, true, true, true]);
+    const molAtk = getLegalActions(s, 0).find((a) => a.kind === "attack" && a.atkIdx === 0);
+    assert.ok(molAtk);
+    applyPlayAction(s, 0, molAtk);
+    assert.equal(s.phase, "need_choice", "Victini must prompt human player even on 1/3 heads");
+    assert.equal(s.pendingChoice?.kind, "victini_reroll");
+    assert.deepEqual(s.pendingChoice?.coins, [false, true, false], "need_choice must expose initial 3-coin batch");
+    assert.equal(applyPlayerChoice(s, "reroll"), true);
+    assert.equal(s.victiniUsed, true, "Victini once-per-turn flag must be consumed after reroll");
+    assert.equal(s.lastCoinFlip?.rerollBy, "勝利之星");
+    assert.deepEqual(s.lastCoinFlip?.prevFlips, [false, true, false]);
+    assert.deepEqual(s.lastCoinFlip?.flips, [true, true, true]);
+    // 2 Fire bench Pokémon (Charmander + Victini) -> enters need_energy_pick with 3 Fire energies!
+    assert.equal(s.phase, "need_energy_pick");
+    assert.equal(s.pendingEnergyPick?.queue?.length, 3);
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(applyPlayerEnergyPick(s, 1), true);
+    assert.equal(s.board[0][1].energy, 3, "Charmander must receive all 3 rerolled Fire energies");
+  }
+
+  // 2. Gholdengo (B4a-051) manual reroll on Misty (A1-220)
+  {
+    const deck = {
+      cards: [
+        { id: "B4a-051", count: 2 }, // Gholdengo (輝煌金幣)
+        { id: "A1-053", count: 2 },  // Squirtle (Water)
+        { id: "A1-220", count: 2 },  // Misty
+        { id: "P-A-007", count: 2 },
+        { id: "P-A-005", count: 2 },
+        { id: "P-A-001", count: 2 },
+        { id: "A1-225", count: 2 },
+        { id: "A2-147", count: 2 },
+        { id: "A1-033", count: 2 },
+        { id: "A1-094", count: 2 }
+      ],
+      energy: ["Water", "Metal"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 3202 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const gholdengo = pool.find((c) => c.cardId === "B4a-051");
+    const squirtle = pool.find((c) => c.cardId === "A1-053");
+    const misty = pool.find((c) => c.cardId === "A1-220");
+
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.supporterUsed = false; s.gholdengoUsed = false;
+    s.board[0] = [mkSlot(squirtle), mkSlot(gholdengo), emptySlot(), emptySlot()];
+    s.hands[0] = [misty];
+    forceCoinSeq(s, [false, true, true, false]);
+    const mistyAct = getLegalActions(s, 0).find((a) => a.uid === misty.uid);
+    assert.ok(mistyAct);
+    applyPlayAction(s, 0, { ...mistyAct, targetSlot: 0 });
+    assert.equal(s.phase, "need_choice", "Gholdengo must prompt reroll when Misty flips tails");
+    assert.equal(s.pendingChoice?.kind, "gholdengo_reroll");
+    assert.equal(applyPlayerChoice(s, "reroll"), true);
+    assert.equal(s.gholdengoUsed, true);
+    assert.equal(s.lastCoinFlip?.rerollBy, "輝煌金幣");
+    assert.deepEqual(s.lastCoinFlip?.flips, [true, true, false]);
+    assert.equal(s.board[0][0].energy, 2, "Misty reroll must attach 2 Water energy");
+    assert.equal(s.phase, "player_turn");
+  }
+
+  // 3. Full-catalog rule fixes: Politoed, Hoothoot, Revavroom, Kommo-o/Espathra negative shield, Memory Light, Elesa, Fan Rotom, Porygon-Z, Silcoon, Zarude, Meloetta
+  {
+    const deck = {
+      cards: [
+        { id: "A4-040", count: 1 },  // Politoed (Bench-only +40 to Poliwhirl evos)
+        { id: "A1-061", count: 1 },  // Poliwrath (evolvesFrom Poliwhirl)
+        { id: "A1-094", count: 1 },  // Pikachu (NOT from Poliwhirl)
+        { id: "A4-140", count: 1 },  // Hoothoot (Sleep-only immunity)
+        { id: "B2b-050", count: 1 }, // Revavroom (discard Metal [7] to draw)
+        { id: "A3-127", count: 1 },  // Kommo-o (vulnSelf +30)
+        { id: "B3a-022", count: 1 }, // Espathra (vulnFoeNext +50)
+        { id: "A4a-068", count: 1 }, // Memory Light (Tool 28)
+        { id: "B3b-066", count: 1 }, // Elesa (returns Tools to owners' hands)
+        { id: "A2-142", count: 1 },  // Fan Rotom (bounce opp Active to HAND even w/ 0 bench)
+        { id: "A2-129", count: 1 },  // Porygon-Z (nextEnergyOverride)
+        { id: "B4-002", count: 2 },  // Silcoon (summon Silcoon/Cascoon Stage 1)
+        { id: "B3-114", count: 1 },  // Zarude (Darkness KO last turn -> +80)
+        { id: "B3-089", count: 1 },  // Meloetta (Fighting team +30 next turn)
+        { id: "A1-033", count: 2 },  // Charmander
+        { id: "A2b-009", count: 1 }, // Charmeleon (Stage 1)
+        { id: "A2-147", count: 1 },  // Giant Cape
+        { id: "A1-174", count: 1 }   // Grimer (Poison Gas)
+      ],
+      energy: ["Water", "Fire", "Metal", "Darkness", "Fighting"]
+    };
+    const s = createPlaySession({ playerDeck: deck, aiDeck, firstPlayer: 0, cardById, seed: 3203 });
+    autoSetupPlayer(s);
+    const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+    const byCid = (cid) => pool.find((c) => c.cardId === cid);
+    const politoed = byCid("A4-040");
+    const poliwrath = byCid("A1-061");
+    const pikachu = byCid("A1-094");
+    const hoothoot = byCid("A4-140");
+    const revavroom = byCid("B2b-050");
+    const kommoo = byCid("A3-127");
+    const espathra = byCid("B3a-022");
+    const memLight = byCid("A4a-068");
+    const elesa = byCid("B3b-066");
+    const fanRotom = byCid("A2-142");
+    const porygonZ = byCid("A2-129");
+    const silcoons = pool.filter((c) => c.cardId === "B4-002");
+    const zarude = byCid("B3-114");
+    const meloetta = byCid("B3-089");
+    const charm = byCid("A1-033");
+    const charmeleon = byCid("A2b-009");
+    const cape = byCid("A2-147");
+    const aiTarget = s.board[1][0].card;
+
+    // 3a. Politoed Bench-only boosts Poliwrath (+40), NOT Pikachu
+    s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+    s.board[0] = [mkSlot(pikachu, { energy: 1, ePack: 1 << (3 * 4) }), mkSlot(politoed), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(aiTarget, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(200 - s.board[1][0].hp, pikachu.a1Dmg + (aiTarget.weakCode === pikachu.typeCode ? 20 : 0), "Politoed must NOT boost Pikachu");
+
+    s.phase = "player_turn"; s.cur = 0; s.turn = 6; s.sideTurns = [3, 3];
+    s.board[0] = [mkSlot(poliwrath, { energy: 3, ePack: 3 << (2 * 4) }), mkSlot(politoed), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(aiTarget, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(200 - s.board[1][0].hp, poliwrath.a1Dmg + 40 + (aiTarget.weakCode === poliwrath.typeCode ? 20 : 0), "Politoed on Bench must boost Poliwrath by +40");
+
+    // 3b. Revavroom (abOp=16 val=7) switches Active Metal [7] Pokémon, NOT Darkness [6] Pokémon
+    s.phase = "player_turn"; s.cur = 0; s.turn = 8; s.sideTurns = [4, 4]; s.abilityUsedMask = 0;
+    s.board[0] = [mkSlot(zarude), mkSlot(revavroom), emptySlot(), emptySlot()];
+    assert.equal(getLegalActions(s, 0).some((a) => a.kind === "ability"), false, "Revavroom cannot switch Darkness Active Pokémon");
+    s.board[0] = [mkSlot(revavroom), mkSlot(charm), emptySlot(), emptySlot()];
+    assert.equal(getLegalActions(s, 0).some((a) => a.kind === "ability"), true, "Revavroom must switch Metal Active Pokémon with Bench");
+
+    // 3c. Memory Light exposes pre-evolution attack from prevCards + Elesa returns Tool to hand!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 8; s.sideTurns = [4, 4]; s.supporterUsed = false;
+    s.board[0] = [mkSlot(charmeleon, { prevCards: [charm], energy: 1, ePack: 1 << (1 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.hands[0] = [memLight, elesa];
+    const mlAct = getLegalActions(s, 0).find((a) => a.uid === memLight.uid);
+    assert.ok(mlAct);
+    applyPlayAction(s, 0, { ...mlAct, targetSlot: 0 });
+    assert.equal(s.board[0][0].toolCard1?.cardId, "A4a-068", "Equipped Tool card object must be stored on slot");
+    const preAtk = getLegalActions(s, 0).find((a) => a.kind === "attack" && a.atkCard?.cardId === "A1-033");
+    assert.ok(preAtk, "Memory Light must expose Charmander pre-evolution attack when energy cost is met");
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.uid === elesa.uid));
+    assert.equal(s.board[0][0].tool, 0, "Elesa must remove equipped Tool");
+    assert.ok(s.hands[0].some((c) => c.cardId === "A4a-068"), "Elesa must return Tool card to owner's hand");
+
+    // 3d. Negative shield persistence: Kommo-o vulnSelf (+30 on opp turn) & Espathra vulnFoeNext (+50 on our next turn)
+    s.phase = "player_turn"; s.cur = 0; s.turn = 10; s.sideTurns = [5, 5];
+    s.board[0] = [mkSlot(espathra, { energy: 3, ePack: 3 << (4 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200, energy: 1, ePack: 1 << (1 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    const espAtk1 = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(espAtk1, "Espathra attack must be legal");
+    applyPlayAction(s, 0, espAtk1);
+    assert.equal(s.board[1][0].vulnFoeNext, 50, "Espathra must keep vulnFoeNext=50 after end of P0 turn");
+    // AI passes turn -> still persists onto P0's next turn!
+    applyPlayAction(s, 1, { kind: "end_turn" });
+    assert.equal(s.board[1][0].vulnFoeNext, 50, "vulnFoeNext must still be 50 on P0's next turn");
+    const hpBeforeEsp2 = s.board[1][0].hp;
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(hpBeforeEsp2 - s.board[1][0].hp, espathra.a1Dmg + 50, "Espathra second hit must get +50 from vulnFoeNext");
+
+    // Kommo-o vulnSelf persists through end of P0's turn so AI gets +30!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 14; s.sideTurns = [7, 7];
+    s.board[0] = [mkSlot(kommoo, { energy: 3, ePack: (1 << (3 * 4)) | (1 << (5 * 4)) | (1 << (1 * 4)) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200, energy: 1, ePack: 1 << (1 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    const komAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(komAtk, "Kommo-o attack must be legal");
+    applyPlayAction(s, 0, komAtk);
+    assert.equal(s.board[0][0].vulnSelf, 30, "Kommo-o vulnSelf=30 must persist into opponent's turn");
+
+    // 3e. Porygon-Z sets nextEnergyOverride[foe], overriding AI's Energy Zone on next turn!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 16; s.sideTurns = [8, 8];
+    s.board[0] = [mkSlot(porygonZ, { energy: 3, ePack: 3 << (1 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    s.nextEnergyOverride = [255, 255];
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(s.phase, "ai_turn");
+    assert.ok(s.turnEnergyType >= 0 && s.turnEnergyType < 8, "Porygon-Z must override AI's next Energy Zone type cleanly");
+
+    // 3f. Silcoon summons Stage-1 Silcoon from deck onto Bench!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 18; s.sideTurns = [9, 9];
+    s.board[0] = [mkSlot(silcoons[0], { energy: 1, ePack: 1 << (0 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    s.libs[0] = [silcoons[1]];
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(s.board[0][1].occ, true, "Silcoon must summon Stage-1 Silcoon from deck onto Bench");
+    assert.equal(s.board[0][1].card.cardId, "B4-002");
+
+    // 3g. Zarude Darkness KO mask + Meloetta Fighting nextTeamBoostType
+    s.phase = "player_turn"; s.cur = 0; s.turn = 20; s.sideTurns = [10, 10];
+    s.board[0] = [mkSlot(zarude, { energy: 2, ePack: 2 << (6 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    s.koLastTurn[0] = 1;
+    s.koLastTurnTypeMask[0] = 1 << 1; // Fire KO'd (NOT Darkness)
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(200 - s.board[1][0].hp, 40, "Zarude must NOT get +80 when a Fire Pokémon (not Darkness) was KO'd");
+    s.phase = "player_turn"; s.cur = 0; s.turn = 22; s.sideTurns = [11, 11];
+    s.board[1][0].hp = 200;
+    s.koLastTurn[0] = 1;
+    s.koLastTurnTypeMask[0] = 1 << 6; // Darkness KO'd!
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(200 - s.board[1][0].hp, 120, "Zarude MUST get +80 (total 120) when a [D] Pokémon was KO'd last turn");
+
+    // Meloetta Fighting team boost persists onto P0's next turn and applies ONLY to [F]
+    s.phase = "player_turn"; s.cur = 0; s.turn = 24; s.sideTurns = [12, 12];
+    s.board[0] = [mkSlot(meloetta, { energy: 2, ePack: 2 << (5 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    const melAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(melAtk, "Meloetta attack must be legal with 2 Fighting energy");
+    applyPlayAction(s, 0, melAtk);
+    assert.equal(s.nextTeamBoost[0], 30, "Meloetta must set nextTeamBoost[0]=30");
+    assert.equal(s.nextTeamBoostType[0], 5, "Meloetta must restrict nextTeamBoostType[0] to Fighting (5)");
+    applyPlayAction(s, 1, { kind: "end_turn" });
+    const hpBeforeMel2 = s.board[1][0].hp;
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.equal(hpBeforeMel2 - s.board[1][0].hp, 60, "Meloetta Fighting attack on next turn must receive +30 (total 60)");
+
+    // 3h. Hoothoot (A4-140) Sleep-only immunity: abOp=17 abVal=8 blocks Sleep while still allowing Poison
+    s.phase = "player_turn"; s.cur = 0; s.turn = 26; s.sideTurns = [13, 13];
+    const grimer = byCid("A1-174");
+    s.board[0] = [mkSlot(grimer, { energy: 1, ePack: 1 << (6 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(hoothoot, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    assert.equal(hoothoot.abOp, 17);
+    assert.equal(hoothoot.abVal, 8);
+    const grimerAtk = getLegalActions(s, 0).find((a) => a.kind === "attack");
+    assert.ok(grimerAtk);
+    applyPlayAction(s, 0, grimerAtk);
+    assert.ok((s.board[1][0].status & 1) !== 0, "Hoothoot Sleep-only immunity must NOT block Poison (ST_POISON=1)");
+
+    // 3i. Fan Rotom bounces opponent Active to HAND even with 0 Bench -> wins the game!
+    s.phase = "player_turn"; s.cur = 0; s.turn = 28; s.sideTurns = [14, 14];
+    s.points = [0, 0];
+    s.board[0] = [mkSlot(fanRotom, { energy: 2, ePack: 2 << (1 * 4) }), emptySlot(), emptySlot(), emptySlot()];
+    s.board[1] = [mkSlot(charm, { hp: 200, maxHp: 200 }), emptySlot(), emptySlot(), emptySlot()];
+    s.hands[1] = [];
+    forceCoinSeq(s, [true]);
+    applyPlayAction(s, 0, getLegalActions(s, 0).find((a) => a.kind === "attack"));
+    assert.ok(s.hands[1].some((c) => c.cardId === "A1-033"), "Fan Rotom must return opponent Active to opponent HAND (not deck)");
+    assert.equal(s.phase, "finished", "Fan Rotom bouncing sole opponent Active must win the game immediately");
+    assert.equal(s.winner, 0);
+  }
+
+  // 4. Verify main.mjs wires play-dismiss-coin + playCoinDismissedId reset + pointerdown exclusion
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  assert.ok(mainSrc.includes("action === 'play-dismiss-coin'"), "main.mjs must handle play-dismiss-coin");
+  assert.ok(mainSrc.includes("playCoinDismissedId = Number(el.dataset.coinId"), "main.mjs must store dismissed coin id");
+  assert.ok(mainSrc.includes('[data-action="play-dismiss-coin"]'), "main.mjs pointerdown must ignore play-dismiss-coin");
+});

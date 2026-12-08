@@ -814,6 +814,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playInspectCardId = null;
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
+  uiState.battle.playCoinDismissedId = null;
   uiState.battle.playSession = createPlaySession({
     playerDeck,
     aiDeck,
@@ -964,6 +965,7 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playInspectCardId = null;
+    uiState.battle.playCoinDismissedId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = '__draft__';
@@ -1485,6 +1487,7 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playInspectCardId = null;
+    uiState.battle.playCoinDismissedId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     uiState.battle.playPlayerDeckId = id;
@@ -2213,6 +2216,12 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-dismiss-coin') {
+    uiState.battle.playCoinDismissedId = Number(el.dataset.coinId || 0);
+    refreshPlayView();
+    return;
+  }
+
   if (action === 'play-toggle-menu') {
     uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
     refreshPlayView();
@@ -2313,6 +2322,7 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playInspectCardId = null;
+    uiState.battle.playCoinDismissedId = null;
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     syncPtCgpFullscreenClass();
@@ -2631,7 +2641,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;

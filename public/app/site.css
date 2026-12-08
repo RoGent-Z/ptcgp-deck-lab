@@ -3328,6 +3328,175 @@ body.is-ptcgp-fullscreen .route-stage {
   background: #f4f4f2;
   display: block;
 }
+.ptcgp-choice-coins {
+  padding: 8px;
+  border-radius: 0;
+  background: #f4f4f2;
+  border: 1.5px solid #141414;
+  display: grid;
+  gap: 6px;
+  justify-items: center;
+}
+
+/* 瑞士紅白精靈球 × 寶可夢像素擲硬幣劇場（100% 不透明・零模糊・階段翻轉） */
+@keyframes ptcgpCoinFlip {
+  0%   { transform: translateY(-10px) scaleX(0.15); }
+  35%  { transform: translateY(-14px) scaleX(1); }
+  65%  { transform: translateY(-4px) scaleX(0.2); }
+  100% { transform: translateY(0) scaleX(1); }
+}
+.ptcgp-coin-banner {
+  position: absolute;
+  top: 38px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 24;
+  width: max-content;
+  min-width: 196px;
+  max-width: min(350px, calc(100% - 20px));
+  padding: 7px 10px;
+  border-radius: 2px;
+  border: 2.5px solid #141414;
+  border-top: 5px solid #d62828;
+  background: #ffffff;
+  color: #141414;
+  box-shadow: 4px 4px 0 #141414;
+  display: grid;
+  gap: 6px;
+  cursor: pointer;
+  transition: box-shadow 0.08s ease;
+}
+.ptcgp-coin-banner:hover {
+  box-shadow: 4px 4px 0 #d62828;
+}
+.ptcgp-coin-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.76rem;
+  font-weight: 900;
+  color: #141414;
+}
+.ptcgp-coin-head strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ptcgp-coin-head-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+.ptcgp-coin-sum {
+  font-family: var(--font-num);
+  background: #141414;
+  color: #ffffff;
+  padding: 1px 6px;
+  font-size: 0.74rem;
+  font-weight: 900;
+  border-radius: 0;
+  flex-shrink: 0;
+}
+.ptcgp-coin-reroll-tag {
+  background: #d62828;
+  color: #ffffff;
+  border: 1.5px solid #141414;
+  border-radius: 0;
+  padding: 1px 5px;
+  font-size: 0.66rem;
+  font-weight: 900;
+  flex-shrink: 0;
+}
+.ptcgp-coin-prev {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 0.68rem;
+  font-weight: 800;
+  color: #52524d;
+  padding-bottom: 4px;
+  border-bottom: 1px solid #d2d2cc;
+}
+.ptcgp-coin-prev .ptcgp-coin-mini,
+.ptcgp-coin-prev .is-heads,
+.ptcgp-coin-prev .is-tails {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 0;
+  border: 1.5px solid #141414;
+  font-size: 0.6rem;
+  font-weight: 900;
+  text-decoration: line-through;
+}
+.ptcgp-coin-prev .is-heads {
+  background: #fff0f0;
+  color: #ad1c1c;
+}
+.ptcgp-coin-prev .is-tails {
+  background: #eaeae6;
+  color: #52524d;
+}
+.ptcgp-coin-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.ptcgp-coin {
+  width: 32px;
+  height: 32px;
+  border-radius: 2px;
+  border: 2px solid #141414;
+  box-shadow: 2px 2px 0 #141414;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.68rem;
+  font-weight: 900;
+  line-height: 1;
+  position: relative;
+  flex-shrink: 0;
+  animation: ptcgpCoinFlip 0.42s steps(6, end) both;
+  animation-delay: calc(var(--coin-idx, 0) * 75ms);
+}
+.ptcgp-coin.is-heads {
+  background-color: #ffffff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32' shape-rendering='crispEdges'%3E%3Crect width='32' height='14' fill='%23d62828'/%3E%3Crect y='14' width='32' height='4' fill='%23141414'/%3E%3Crect y='18' width='32' height='14' fill='%23f4f4f2'/%3E%3Crect x='6' y='6' width='20' height='20' fill='%23ffffff' stroke='%23141414' stroke-width='2'/%3E%3C/svg%3E");
+  background-size: 100% 100%;
+  background-repeat: no-repeat;
+  color: #d62828;
+}
+.ptcgp-coin.is-tails {
+  background-color: #2c2c29;
+  background-image: repeating-linear-gradient(45deg, #2c2c29 0px, #2c2c29 3px, #141414 3px, #141414 6px);
+  color: #eaeae6;
+  border-color: #141414;
+  box-shadow: inset 1.5px 1.5px 0 #52524d, 2px 2px 0 #141414;
+}
+.ptcgp-coin-more {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  padding: 0 6px;
+  border-radius: 0;
+  border: 2px solid #141414;
+  background: #f4f4f2;
+  color: #141414;
+  font-family: var(--font-num);
+  font-size: 0.72rem;
+  font-weight: 900;
+  box-shadow: 2px 2px 0 #141414;
+}
 
 .ptcgp-mat-overlay.is-banner {
   position: absolute;
@@ -5427,6 +5596,9 @@ button.ptcgp-pile:active {
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner {
     top: 44px;
     width: min(90%, 420px);
+  }
+  body:not(.is-ptcgp-mobile-play) .ptcgp-coin-banner {
+    top: 44px;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner > .play-prompt-strip {
     padding: 8px 14px;

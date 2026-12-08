@@ -65,18 +65,79 @@ export function normKey(s) {
     .toLowerCase()
     .replace(/[’‘`]/g, "'")
     .replace(/\u00a0/g, ' ')
-    .replace(/\s+/g, ' ');
+    .replace(/\s+/g, ' ')
+    .replace(/^(galarian|alolan|hisuian|paldean)([a-z])/i, '$1 $2');
 }
 
-export function nameHash16(nameEn) {
-  const k = normKey(nameEn);
-  if (!k) return 0;
+function fnv1aHash16(k) {
   let h = 2166136261 >>> 0;
   for (let i = 0; i < k.length; i++) {
     h ^= k.charCodeAt(i);
     h = Math.imul(h, 16777619) >>> 0;
   }
   return (h % 65534) + 1;
+}
+
+// Hardcoded H_* constants shared across play-engine.mjs, fastsim_wasm.rs, and gpu-sim.mjs.
+// Pinned FIRST so they ALWAYS keep their exact FNV-1a 16-bit values with 0 collisions.
+const PINNED_HASH_NAMES = [
+  ['Arceus', 1861],
+  ['Arceus ex', 7482],
+  ['Latias', 49426],
+  ['Regirock', 28242],
+  ['Regice', 49745],
+  ['Registeel', 4900],
+  ['Uxie', 56213],
+  ['Azelf', 51274],
+  ['Tandemaus', 30786],
+  ['Maushold', 61523],
+  ['Wishiwashi', 39722],
+  ['Wishiwashi ex', 30145],
+  ['Poochyena', 39334],
+  ['Sweet Honey', 64227],
+  ['Raboot', 29145],
+  ['Unown', 30635],
+  ['Pikachu ex', 10636],
+  ['Volbeat', 46637]
+];
+
+const NAME_HASH_TABLE = new Map();
+const USED_HASHES = new Set();
+
+function registerNameHash(nameEn, expectedHash = null) {
+  const k = normKey(nameEn);
+  if (!k) return 0;
+  if (NAME_HASH_TABLE.has(k)) {
+    const existing = NAME_HASH_TABLE.get(k);
+    if (expectedHash !== null && existing !== expectedHash) {
+      throw Error(`Pinned hash mismatch for "${k}": got ${existing}, expected ${expectedHash}`);
+    }
+    return existing;
+  }
+  let h = fnv1aHash16(k);
+  if (expectedHash !== null) {
+    if (h !== expectedHash) {
+      throw Error(`Pinned FNV-1a mismatch for "${k}": got ${h}, expected ${expectedHash}`);
+    }
+    if (USED_HASHES.has(h)) {
+      throw Error(`Pinned hash collision for "${k}" at ${h}`);
+    }
+  } else {
+    while (USED_HASHES.has(h)) {
+      h = (h % 65534) + 1;
+    }
+  }
+  NAME_HASH_TABLE.set(k, h);
+  USED_HASHES.add(h);
+  return h;
+}
+
+for (const [pinnedName, expected] of PINNED_HASH_NAMES) {
+  registerNameHash(pinnedName, expected);
+}
+
+export function nameHash16(nameEn) {
+  return registerNameHash(nameEn);
 }
 
 function packHashes(names = []) {
@@ -522,7 +583,10 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
   } else if ((m = eff.match(/If this Pokémon has a Pokémon Tool attached, this attack does (\d+) more damage/i))) {
     pushOp(7, 17 | (Number(m[1]) << 8));
   } else if ((m = eff.match(/If any of your (?:\[([A-Z])\] )?Pokémon were Knocked Out by damage from an attack during your opponent's last turn, this attack does (\d+) more damage/i))) {
-    pushOp(7, 18 | (Number(m[2]) << 8));
+    const tf = m[1] ? parseEnergyTypeLetter(m[1]) : 255;
+    if (tf !== 255) setEffEtype(tf);
+    const tfFlag = tf !== 255 ? (tf + 1) : 0;
+    pushOp(7, 18 | (Number(m[2]) << 8) | (tfFlag << 16));
     if (/is now Paralyzed/i.test(eff)) flags |= AF.ONLY_IF_KO_LAST_TURN_EFF;
   } else if ((m = eff.match(/If you played a Supporter card from your hand during this turn, this attack does (\d+) more damage/i))) {
     pushOp(7, 19 | (Number(m[1]) << 8));
@@ -591,8 +655,10 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
   } else if ((m = eff.match(/If (Quick-Grow Extract|Volbeat) is in your discard pile, this attack does (\d+) more damage/i))) {
     pushOp(7, 39 | (Number(m[2]) << 8) | ((m[1] === 'Volbeat' ? 1 : 0) << 16));
     aux = nameHash16(m[1]);
-  } else if ((m = eff.match(/If (?:this Pokémon has|your Pokémon in play have) (\d+) or more different types of Energy attached, this attack does (\d+) more damage/i))) {
-    pushOp(7, 40 | (Number(m[2]) << 8) | (Number(m[1]) << 16));
+  } else if ((m = eff.match(/If (this Pokémon has|your Pokémon in play have) (\d+) or more different types of Energy attached, this attack does (\d+) more damage/i))) {
+    const allInPlay = /your Pokémon in play/i.test(m[1]);
+    const extra = allInPlay ? (20 + Number(m[2])) : Number(m[2]);
+    pushOp(7, 40 | (Number(m[3]) << 8) | (extra << 16));
   } else if ((m = eff.match(/If this Pokémon has any \[([A-Z])\] Energy attached, this attack does (\d+) more damage/i))) {
     pushOp(7, 40 | (Number(m[2]) << 8) | ((10 + parseEnergyTypeLetter(m[1])) << 16));
   }
@@ -727,10 +793,14 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(12, Number(m[1]) | (6 << 12));
   } else if ((m = eff.match(/Flip a coin\. If heads, heal (\d+) damage from this Pokémon/i))) {
     pushOp(12, Number(m[1]) | (5 << 12));
-  } else if ((m = eff.match(/Heal (\d+) damage from each of your Benched/i))) {
-    pushOp(12, Number(m[1]) | (4 << 12));
-  } else if ((m = eff.match(/Heal (\d+) damage from each of your (?:\[[A-Z]\] )?Pokémon/i))) {
-    pushOp(12, Number(m[1]) | (3 << 12));
+  } else if ((m = eff.match(/Heal (\d+) damage from each of your Benched (Basic )?Pokémon/i))) {
+    const basicOnly = m[2] ? 2 : 0;
+    pushOp(12, Number(m[1]) | (4 << 12) | (basicOnly << 16));
+  } else if ((m = eff.match(/Heal (\d+) damage from each of your (?:\[([A-Z])\] )?Pokémon/i))) {
+    const tf = m[2] ? parseEnergyTypeLetter(m[2]) : 255;
+    if (tf !== 255) setEffEtype(tf);
+    const filterMode = tf !== 255 ? 1 : 0;
+    pushOp(12, Number(m[1]) | (3 << 12) | (filterMode << 16));
   } else if ((m = eff.match(/Heal (\d+) damage from 1 of your Benched Pokémon/i))) {
     pushOp(12, Number(m[1]) | (2 << 12));
   } else if ((m = eff.match(/Heal (\d+) damage from 1 of your Pokémon/i))) {
@@ -747,9 +817,10 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     if (m[2]) setEffEtype(parseEnergyTypeLetter(m[2]));
     const cnt = /all/i.test(m[1]) ? 99 : Number(m[1]);
     pushOp(13, cnt | (8 << 8));
-  } else if ((m = eff.match(/Flip 3 coins\. Take an amount of \[([A-Z])\] Energy from your Energy Zone equal to the number of heads and attach it to your Benched/i))) {
+  } else if ((m = eff.match(/Flip 3 coins\. Take an amount of \[([A-Z])\] Energy from your Energy Zone equal to the number of heads and attach it to your Benched (?:\[([A-Z])\] )?Pokémon/i))) {
     setEffEtype(parseEnergyTypeLetter(m[1]));
-    pushOp(13, 3 | (3 << 8));
+    const tgtFilt = m[2] ? 1 : 0;
+    pushOp(13, 3 | (3 << 8) | (tgtFilt << 16));
   } else if ((m = eff.match(/Flip 3 coins\. For each heads, produce a \[([A-Z])\] Energy from your Energy Zone and attach it to this Pokémon/i))) {
     setEffEtype(parseEnergyTypeLetter(m[1]));
     pushOp(13, 3 | (4 << 8));
@@ -771,7 +842,7 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
   } else if (/Take a \[W\] and a \[L\] Energy from your Energy Zone and attach them to this Pokémon/i.test(eff)) {
     setEffEtype(251);
     pushOp(13, 2 | (0 << 8));
-  } else if ((m = eff.match(/Take (a|an|\d+|a random) (.*?)Energy.*?from your Energy Zone and attach it to (this Pokémon|1 of your Benched|Mesprit or Azelf)/i))) {
+  } else if ((m = eff.match(/Take (a random|an|a|\d+) (.*?)Energy.*?from your Energy Zone and attach it to (this Pokémon|1 of your Benched(?: (?:Basic|\[([A-Z])\]))? Pokémon|Mesprit or Azelf)/i))) {
     if (/random/i.test(m[1])) {
       setEffEtype(252); // random 0..7 (Sableye)
     } else {
@@ -779,8 +850,20 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
       if (em) setEffEtype(parseEnergyTypeLetter(em[1]));
     }
     const cnt = (m[1] === 'a' || m[1] === 'an' || /random/i.test(m[1])) ? 1 : Number(m[1]);
-    const mode = /this Pokémon/i.test(m[3]) ? 0 : 1;
-    pushOp(13, cnt | (mode << 8));
+    const tgtStr = m[3];
+    const mode = /this Pokémon/i.test(tgtStr) ? 0 : 1;
+    let tgtFilt = 0;
+    if (mode === 1) {
+      if (/Mesprit or Azelf/i.test(tgtStr)) {
+        tgtFilt = 3;
+        aux = nameHash16('Mesprit');
+      } else if (/\bBasic\b/i.test(tgtStr)) {
+        tgtFilt = 2;
+      } else if (m[4]) {
+        tgtFilt = 1; // Benched [effEtype] Pokémon
+      }
+    }
+    pushOp(13, cnt | (mode << 8) | (tgtFilt << 16));
   }
 
   // E7. Defensive Shields / Counter / Vulnerability / Trap (op=14)
@@ -832,14 +915,20 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
   } else if (/they can't take any Energy from their Energy Zone to attach to their Active Pokémon/i.test(eff)) {
     pushOp(15, 0 | (10 << 8));
   } else if (/Change the type of (?:a random Energy attached to your opponent's Active|the next Energy that will be generated for your opponent)/i.test(eff)) {
-    pushOp(15, 0 | (11 << 8));
+    const nextZone = /next Energy that will be generated/i.test(eff) ? 1 : 0;
+    pushOp(15, nextZone | (11 << 8));
   }
 
   // E9. Self Switch / Shuffle Self into Deck (op=16)
   if (/(?:You may )?[Ss]huffle this Pokémon(?: and all attached cards)? into your deck/i.test(eff)) {
-    pushOp(16, 1);
-  } else if (/(?:You may )?[Ss]witch this Pokémon with 1 of your Benched/i.test(eff)) {
-    pushOp(16, 0);
+    const opt = /^You may /i.test(eff) ? 1 : 0;
+    pushOp(16, 1 | (0 << 8) | (opt << 16));
+  } else if ((m = eff.match(/(You may )?[Ss]witch this Pokémon with 1 of your Benched (?:\[([A-Z])\] )?Pokémon/i))) {
+    const opt = m[1] ? 1 : 0;
+    const tf = m[2] ? parseEnergyTypeLetter(m[2]) : 255;
+    if (tf !== 255) setEffEtype(tf);
+    const typeFilt = tf !== 255 ? 1 : 0;
+    pushOp(16, 0 | (typeFilt << 8) | (opt << 16));
   }
 
   // E10. Opponent Lock / Disruption / Switch / Mill / Devolve (op=17)
@@ -876,13 +965,14 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
 
   if (/Flip 3 coins\. For each heads, a card is chosen at random from your opponent's hand.*shuffles it into their deck/i.test(eff)) {
     pushOp(17, 11 | (98 << 8));
-  } else if (/Flip a coin\. If heads, (?:your opponent reveals|look at) a random card from your opponent's hand and shuffles? it into their deck/i.test(eff)) {
+  } else if (/Flip a coin\. If heads, (?:your opponent reveals|look at) a random card from (?:your opponent's|their) hand and shuffles? it into their deck/i.test(eff)) {
     pushOp(17, 11 | (99 << 8));
   } else if (/(?:reveals a random card|look at a random card|Choose a card you find there)[^.]*shuffles? it into (?:their|your opponent's) deck/i.test(eff)) {
     pushOp(17, 11 | (1 << 8));
   }
   if (/Flip a coin\. If heads, (?:your opponent shuffles their Active Pokémon into their deck|put your opponent's Active Pokémon into their hand)/i.test(eff)) {
-    pushOp(17, 12);
+    const toHand = /into their hand/i.test(eff) ? 1 : 0;
+    pushOp(17, 12 | (toHand << 8));
   }
   if (/Flip a coin until you get tails\. For each heads, discard the top card of your opponent's deck/i.test(eff)) {
     pushOp(17, 13 | (99 << 8));
@@ -894,7 +984,8 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(17, 14 | ((Number(m[1] || 1)) << 8));
   }
   if (/Discard a Stadium in play|If your opponent has a Stadium in play, discard it/i.test(eff)) {
-    pushOp(17, 16);
+    const oppOnly = /If your opponent has a Stadium in play/i.test(eff) ? 1 : 0;
+    pushOp(17, 16 | (oppOnly << 8));
   }
   if (/devolve it by putting the highest Stage Evolution card on it into your opponent's hand/i.test(eff)) {
     pushOp(17, 17);
@@ -918,10 +1009,38 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(18, 7);
   } else if (/Put a random Item card from your discard pile into your hand/i.test(eff)) {
     pushOp(18, 8);
-  } else if ((m = eff.match(/Put (\d+) random .*? from your deck onto your Bench/i))) {
-    pushOp(18, 3 | (Number(m[1]) << 8));
-  } else if (/Put (?:a|1) random .*? from your deck into your hand/i.test(eff)) {
-    pushOp(18, 2);
+  } else if ((m = eff.match(/Put (\d+) random (.*?) from your deck onto your Bench/i))) {
+    const cnt = Number(m[1]);
+    const spec = m[2].trim();
+    let filt = 0;
+    if (/^Basic Pokémon$/i.test(spec)) {
+      filt = 0;
+    } else if (/Wishiwashi or Wishiwashi ex/i.test(spec)) {
+      filt = 2;
+      aux = nameHash16('Wishiwashi');
+    } else if (/Tandemaus and Maushold/i.test(spec)) {
+      filt = 3;
+      aux = nameHash16('Tandemaus');
+    } else if (/Silcoon and Cascoon/i.test(spec)) {
+      filt = 4;
+      aux = nameHash16('Silcoon');
+    } else {
+      filt = 1;
+      aux = nameHash16(spec);
+    }
+    pushOp(18, 3 | (cnt << 8) | (filt << 16));
+  } else if ((m = eff.match(/Put (?:a|1) random (.*?) from your deck into your hand/i))) {
+    const spec = m[1].trim();
+    let filt = 0;
+    let tm;
+    if ((tm = spec.match(/^\[([A-Z])\] Pokémon$/i))) {
+      filt = 1;
+      setEffEtype(parseEnergyTypeLetter(tm[1]));
+    } else if ((tm = spec.match(/^card that evolves from (.+)$/i))) {
+      filt = 2;
+      aux = nameHash16(tm[1].trim());
+    }
+    pushOp(18, 2 | (filt << 8));
   }
 
   // E12. Next-turn Self Attack Modifiers (op=19)
@@ -933,8 +1052,11 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(19, 2);
   } else if ((m = eff.match(/Until this Pokémon leaves the Active Spot, this Pokémon's .*? attack does \+(\d+) damage\. This effect stacks/i))) {
     pushOp(19, 6 | (Number(m[1]) << 8));
-  } else if ((m = eff.match(/During your next turn, attacks used by your (?:\[[A-Z]\] )?Pokémon do \+(\d+) damage/i))) {
-    pushOp(19, 5 | (Number(m[1]) << 8));
+  } else if ((m = eff.match(/During your next turn, attacks used by your (?:\[([A-Z])\] )?Pokémon do \+(\d+) damage/i))) {
+    const tf = m[1] ? parseEnergyTypeLetter(m[1]) : 255;
+    if (tf !== 255) setEffEtype(tf);
+    const typeFilt = tf !== 255 ? 1 : 0;
+    pushOp(19, 5 | (Number(m[2]) << 8) | (typeFilt << 16));
   } else if ((m = eff.match(/During your next turn, this Pokémon's .*? does -(\d+) damage/i))) {
     pushOp(19, 7 | (Number(m[1]) << 8));
   } else if ((m = eff.match(/During your next turn, this Pokémon's .*? attack does \+(\d+) damage/i))) {
@@ -1026,7 +1148,7 @@ function compileAbilityCore(eff, title = '') {
   else if (/During your first turn, this Pokémon has no Retreat Cost/i.test(eff)) abCond = 10;
   else if (/if you have any Unown in play with an Ability other than/i.test(eff)) abCond = 11;
   else if (/If this Pokémon has any Energy attached, it has no Retreat Cost/i.test(eff)) abCond = 12;
-  else if (/evolves from Poliwhirl/i.test(eff)) { abCond = 13; abAux = nameHash16('Poliwhirl'); }
+  else if (/evolves? from Poliwhirl/i.test(eff)) { abCond = 13; abAux = nameHash16('Poliwhirl'); }
 
   let m;
 
@@ -1267,7 +1389,8 @@ function compileAbilityCore(eff, title = '') {
   if (/Each of your Pokémon that has any (?:\[([A-Z])\] )?Energy attached recovers from all Special Conditions/i.test(eff)) {
     return { abOp: 17, abCond: 0, abVal: 2, abAux: 0 };
   }
-  if (/can't be affected by any Special Conditions|can't be Asleep/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 1, abAux: 0 };
+  if (/can't be affected by any Special Conditions/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 1, abAux: 0 };
+  if (/can't be Asleep/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 8, abAux: 0 };
   if (/takes \+10 damage from being Poisoned/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 3, abAux: 0 };
   if (/your opponent can't use any Supporter cards from their hand/i.test(eff)) return { abOp: 17, abCond: 1, abVal: 4, abAux: 0 };
   if (/your opponent can't play any Stadium cards from their hand/i.test(eff)) return { abOp: 17, abCond: 1, abVal: 5, abAux: 0 };
@@ -1508,8 +1631,8 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'sophocles': return mk(4, 4, 30, ['Alolan Golem', 'Vikavolt', 'Togedemaru']);
     case 'hau': return mk(4, 4, 30, ['Decidueye ex', 'Incineroar ex', 'Primarina ex']);
     case 'nemona': return mk(4, 5, 80, ['Pawmot']); // Pawmot +80 vs ex
-    case "clemont's backpack": return mk(4, 4, 20, ['Magneton', 'Heliolisk']);
-    case 'lorelei': return mk(4, 4, 30, ['Dewgong', 'Cloyster', 'Lapras']);
+    case "clemont's backpack": return mk(4, 4, 20, ['Magneton', 'Heliolisk'], 1); // cond=1: Active & Bench
+    case 'lorelei': return mk(4, 4, 30, ['Dewgong', 'Cloyster', 'Lapras'], 1); // cond=1: Active & Bench
     case 'blue': return mk(4, 6, 10); // all own -10 next turn
     case 'adaman': return mk(4, 6, 20, [], TYPE_CODE.m + 1); // all own [M] -20
     case 'beast wall': return mk(4, 7, 20); // if opp 0 pts -> all own UB -20
@@ -1538,7 +1661,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'professor sada': return mk(6, 11, 3); // 3 from discard to Ancient
     case 'brock': return mk(6, 12, 1, ['Golem', 'Onix']); // +1 [F] from Zone to named
     case 'kiawe': return mk(6, 13, 2, ['Alolan Marowak', 'Turtonator']); // +2 [R] AND END TURN!
-    case 'fantina': return mk(6, 12, 1, ['Drifblim', 'Mismagius']); // +1 [P] to each named
+    case 'fantina': return mk(6, 12, 1, ['Drifblim', 'Mismagius'], 1); // +1 [P] to EACH named (cond=1: all matching)
     case 'rika': return mk(6, 12, 2, ['Whiscash', 'Paldean Clodsire']); // +2 [F] to named
     case 'dawn': return mk(6, 14, 1); // move 1 energy Bench -> Active
     case 'elemental switch': return mk(6, 14, 2); // move 1 [R]/[W]/[L] Bench -> Active
@@ -1573,6 +1696,19 @@ for (const entry of dbArr) {
   const m = String(o.id || '').trim().replace(/\s+/g, '-').match(/^([A-Za-z0-9-]+)-(\d+)$/);
   const cid = m ? `${m[1]}-${m[2].padStart(3, '0')}` : o.id;
   dbById.set(cid, { kind, ...o });
+}
+
+// Pre-register all canonical card & evolution names in deterministic sorted order
+// AFTER PINNED_HASH_NAMES so all 18 hardcoded H_* stay identical while resolving ALL 15 collisions.
+const preRegNames = new Set(['Mesprit', 'Silcoon', 'Cascoon', 'Poliwhirl']);
+for (const c of cards) {
+  const d = dbById.get(c.id);
+  const nameEn = c.limitName || c.nameEn || d?.name || c.name || '';
+  if (nameEn) preRegNames.add(normKey(nameEn));
+  if (c.evolvesFrom) preRegNames.add(normKey(c.evolvesFrom));
+}
+for (const k of [...preRegNames].sort()) {
+  registerNameHash(k);
 }
 
 // Build evolution parent map across all 4,577 cards for strict evo_group resolution
@@ -1769,6 +1905,25 @@ for (const c of cards) {
   cardMap[c.id] = idx;
 }
 
+// Strict 0-collision assertion across all registered canonical names
+{
+  const rev = new Map();
+  for (const [k, h] of NAME_HASH_TABLE.entries()) {
+    if (h < 1 || h > 65534) {
+      throw Error(`Invalid 16-bit hash ${h} for "${k}"`);
+    }
+    if (rev.has(h)) {
+      throw Error(`nameHash16 COLLISION detected: "${rev.get(h)}" vs "${k}" (hash ${h})`);
+    }
+    rev.set(h, k);
+  }
+  for (const [pinnedName, expected] of PINNED_HASH_NAMES) {
+    if (nameHash16(pinnedName) !== expected) {
+      throw Error(`Pinned H_* constant broken for "${pinnedName}": got ${nameHash16(pinnedName)}, expected ${expected}`);
+    }
+  }
+}
+
 const outDoc = {
   version: 4,
   stride: 28,
@@ -1778,7 +1933,9 @@ const outDoc = {
     uniqueAttackEffects: seenAtks.size,
     uniqueAbilityEffects: seenAbs.size,
     uniqueTrainers: seenTrns.size,
-    unimplemented: 0
+    unimplemented: 0,
+    uniqueCanonicalNames: NAME_HASH_TABLE.size,
+    hashCollisions: 0
   },
   specialHashes: {
     arceus: nameHash16('Arceus'),
@@ -1789,6 +1946,7 @@ const outDoc = {
     registeel: nameHash16('Registeel'),
     uxie: nameHash16('Uxie'),
     azelf: nameHash16('Azelf'),
+    mesprit: nameHash16('Mesprit'),
     tandemaus: nameHash16('Tandemaus'),
     maushold: nameHash16('Maushold'),
     wishiwashi: nameHash16('Wishiwashi'),
@@ -1796,7 +1954,12 @@ const outDoc = {
     poochyena: nameHash16('Poochyena'),
     sweetHoney: nameHash16('Sweet Honey'),
     raboot: nameHash16('Raboot'),
-    unown: nameHash16('Unown')
+    unown: nameHash16('Unown'),
+    pikachuEx: nameHash16('Pikachu ex'),
+    volbeat: nameHash16('Volbeat'),
+    silcoon: nameHash16('Silcoon'),
+    cascoon: nameHash16('Cascoon'),
+    poliwhirl: nameHash16('Poliwhirl')
   },
   templates,
   cards: cardMap

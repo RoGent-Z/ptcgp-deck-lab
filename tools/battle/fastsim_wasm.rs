@@ -34,6 +34,10 @@ const H_RABOOT: u16 = 29145;
 const H_UNOWN: u16 = 30635;
 const H_PIKACHU_EX: u16 = 10636;
 const H_VOLBEAT: u16 = 46637;
+const H_MESPRIT: u16 = 3814;
+const H_SILCOON: u16 = 38335;
+const H_CASCOON: u16 = 25922;
+const H_POLIWHIRL: u16 = 4322;
 
 // Attack flags (16-bit)
 const AF_IGNORE_WEAKNESS: u16 = 1 << 0;
@@ -212,14 +216,19 @@ impl CompactCard {
 struct Slot {
     occ: bool,
     card: CompactCard,
+    has_prev: bool,
+    prev_card: CompactCard,
     hp: i16,
     max_hp: i16,
     energy: u8,
     e_pack: u32, // 8x4-bit nibbles for colored types 0..7; Colorless [C] = energy - sum(nibbles)
     tool: u8,
     tool2: u8,
+    tool_card: CompactCard,
+    tool2_card: CompactCard,
     status: u32,
-    shield: i16,       // + reduces dmg taken, - increases dmg taken (Kommo-o/Hariyama/Espathra)
+    shield: i16,       // + reduces dmg taken, - increases dmg taken (Kommo-o/Lucario/Hariyama; cleared start of owner's turn)
+    vuln_foe: u32,     // low 16 = active Espathra dmg vuln this turn, high 16 = pending for next turn
     shield_ex: i16,    // reduces dmg taken from ex only (Aegislash -80, Cheren -100)
     counter: i16,      // deals `counter` to attacker when damaged
     weaken: i16,       // reduces outgoing attack dmg
@@ -267,6 +276,61 @@ impl Rng32 {
             return true;
         }
         (self.next_u32() & 1u32) == 1u32
+    }
+    #[inline(always)]
+    fn flip_one_reroll(&mut self, guaranteed_heads: &mut bool, reroll_avail: &mut bool) -> bool {
+        let mut h = self.flip_coin(guaranteed_heads);
+        if !h && *reroll_avail {
+            *reroll_avail = false;
+            h = self.flip_coin(guaranteed_heads);
+        }
+        h
+    }
+    #[inline(always)]
+    fn flip_n_reroll(&mut self, guaranteed_heads: &mut bool, reroll_avail: &mut bool, n: i32) -> i32 {
+        let cnt = n.clamp(0, 12);
+        let mut heads = 0i32;
+        for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        if *reroll_avail && cnt > 0 && heads * 2 < cnt {
+            *reroll_avail = false;
+            heads = 0;
+            for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        }
+        heads
+    }
+    #[inline(always)]
+    fn flip_any_heads_reroll(&mut self, guaranteed_heads: &mut bool, reroll_avail: &mut bool, n: i32) -> i32 {
+        let cnt = n.clamp(1, 6);
+        let mut heads = 0i32;
+        for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        if *reroll_avail && heads == 0 {
+            *reroll_avail = false;
+            for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        }
+        heads
+    }
+    #[inline(always)]
+    fn flip_all_heads_reroll(&mut self, guaranteed_heads: &mut bool, reroll_avail: &mut bool, n: i32) -> bool {
+        let cnt = n.clamp(1, 6);
+        let mut heads = 0i32;
+        for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        if *reroll_avail && heads < cnt {
+            *reroll_avail = false;
+            heads = 0;
+            for _ in 0..cnt { if self.flip_coin(guaranteed_heads) { heads += 1; } }
+        }
+        heads == cnt
+    }
+    #[inline(always)]
+    fn flip_until_tails_reroll(&mut self, guaranteed_heads: &mut bool, reroll_avail: &mut bool, max_f: i32) -> i32 {
+        let lim = max_f.clamp(1, 10);
+        let mut heads = 0i32;
+        for _ in 0..lim { if self.flip_coin(guaranteed_heads) { heads += 1; } else { break; } }
+        if *reroll_avail && heads == 0 {
+            *reroll_avail = false;
+            for _ in 0..lim { if self.flip_coin(guaranteed_heads) { heads += 1; } else { break; } }
+        }
+        heads
     }
 }
 
@@ -552,11 +616,12 @@ fn ab_active(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, turn: u8) 
         10 => turn <= 2,
         11 => {
             for k in 0..4 {
-                if k != s && board[p][k].occ && board[p][k].card.name_hash == H_UNOWN { return true; }
+                if k != s && board[p][k].occ && board[p][k].card.name_hash == H_UNOWN && board[p][k].card.ab_op != sl.card.ab_op { return true; }
             }
             false
         }
         12 => sl.energy > 0,
+        13 => s > 0, // Politoed A4-040: Bench-only!
         _ => true,
     }
 }
@@ -593,8 +658,25 @@ fn e_distinct_types(e_pack: u32) -> i32 {
 }
 
 #[inline(always)]
+fn slot_ab18_e_cnt(sl: &Slot) -> i32 {
+    if !sl.occ || sl.card.ab_op != 18 || sl.card.ab_val != 99 || (sl.status & ST_NO_ABILITY) != 0 { return 0; }
+    if sl.card.ab_trn_etype < 8 { e_cnt(sl.e_pack, sl.card.ab_trn_etype as u32) } else { sl.energy as i32 }
+}
+
+#[inline(always)]
+fn sync_slot_ab18_hp(sl: &mut Slot, prev_e: i32) {
+    let new_e = slot_ab18_e_cnt(sl);
+    if new_e != prev_e {
+        let delta = ((new_e - prev_e) * 30) as i16;
+        sl.max_hp = (sl.max_hp + delta).max(10);
+        if sl.hp > 0 { sl.hp = (sl.hp + delta).clamp(10, sl.max_hp); }
+    }
+}
+
+#[inline(always)]
 fn slot_add_e(sl: &mut Slot, etype: u32, n: i32) {
     if n <= 0 { return; }
+    let prev_e = slot_ab18_e_cnt(sl);
     sl.energy = sl.energy.saturating_add(n.min(255) as u8);
     if etype < 8 {
         let sh = etype * 4;
@@ -602,17 +684,21 @@ fn slot_add_e(sl: &mut Slot, etype: u32, n: i32) {
         let nxt = (cur + n).min(15) as u32;
         sl.e_pack = (sl.e_pack & !(15u32 << sh)) | (nxt << sh);
     }
+    sync_slot_ab18_hp(sl, prev_e);
 }
 
 #[inline(always)]
 fn slot_clear_e(sl: &mut Slot) {
+    let prev_e = slot_ab18_e_cnt(sl);
     sl.energy = 0;
     sl.e_pack = 0;
+    sync_slot_ab18_hp(sl, prev_e);
 }
 
 #[inline(always)]
 fn slot_rem_typed_e(sl: &mut Slot, etype: u32, n: i32) -> i32 {
     if etype >= 8 || n <= 0 || sl.energy == 0 { return 0; }
+    let prev_e = slot_ab18_e_cnt(sl);
     let sh = etype * 4;
     let have = ((sl.e_pack >> sh) & 15) as i32;
     let take = have.min(n).min(sl.energy as i32);
@@ -620,12 +706,166 @@ fn slot_rem_typed_e(sl: &mut Slot, etype: u32, n: i32) -> i32 {
     let nxt = (have - take) as u32;
     sl.e_pack = (sl.e_pack & !(15u32 << sh)) | (nxt << sh);
     sl.energy = sl.energy.saturating_sub(take as u8);
+    sync_slot_ab18_hp(sl, prev_e);
     take
+}
+
+#[inline(always)]
+fn record_disc_e(disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], p: usize, etype: u32, n: i32) {
+    if n <= 0 { return; }
+    if etype < 8 {
+        let sh = etype * 4;
+        let cur = ((disc_e_pack[p] >> sh) & 15) as i32;
+        let nxt = (cur + n).min(15) as u32;
+        disc_e_pack[p] = (disc_e_pack[p] & !(15u32 << sh)) | (nxt << sh);
+    } else {
+        disc_e_c[p] = disc_e_c[p].saturating_add(n.min(255) as u8);
+    }
+}
+
+#[inline(always)]
+fn record_disc_slot_all_e(disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], p: usize, sl: &Slot) {
+    if sl.energy == 0 { return; }
+    let mut typed = 0i32;
+    for t in 0..8u32 {
+        let c = e_cnt(sl.e_pack, t);
+        if c > 0 { record_disc_e(disc_e_pack, disc_e_c, p, t, c); typed += c; }
+    }
+    let rem_c = (sl.energy as i32 - typed).max(0);
+    if rem_c > 0 { record_disc_e(disc_e_pack, disc_e_c, p, 9, rem_c); }
+}
+
+#[inline(always)]
+fn consume_disc_e(disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], p: usize, etype: u32, n: i32) -> i32 {
+    if n <= 0 { return 0; }
+    if etype < 8 {
+        let sh = etype * 4;
+        let have = ((disc_e_pack[p] >> sh) & 15) as i32;
+        let take = have.min(n);
+        if take <= 0 { return 0; }
+        disc_e_pack[p] = (disc_e_pack[p] & !(15u32 << sh)) | (((have - take) as u32) << sh);
+        take
+    } else {
+        let take = (disc_e_c[p] as i32).min(n);
+        disc_e_c[p] = disc_e_c[p].saturating_sub(take as u8);
+        take
+    }
+}
+
+#[inline(always)]
+fn disc_e_total(disc_e_pack: &[u32; 2], disc_e_c: &[u8; 2], p: usize) -> i32 {
+    e_sum_typed(disc_e_pack[p]) + (disc_e_c[p] as i32)
+}
+
+#[inline(always)]
+fn slot_rem_typed_e_disc(sl: &mut Slot, etype: u32, n: i32, disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], owner: usize) -> i32 {
+    let tk = slot_rem_typed_e(sl, etype, n);
+    if tk > 0 { record_disc_e(disc_e_pack, disc_e_c, owner, etype, tk); }
+    tk
+}
+
+#[inline(never)]
+fn slot_rem_any_e_disc(sl: &mut Slot, n: i32, keep_ecost: u32, disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], owner: usize) -> i32 {
+    if n <= 0 || sl.energy == 0 { return 0; }
+    let prev_e = slot_ab18_e_cnt(sl);
+    let mut rem = n.min(sl.energy as i32);
+    let mut removed = 0i32;
+    let c_surp = (sl.energy as i32 - e_sum_typed(sl.e_pack)).max(0);
+    if c_surp > 0 {
+        let tk = rem.min(c_surp);
+        sl.energy = sl.energy.saturating_sub(tk as u8);
+        record_disc_e(disc_e_pack, disc_e_c, owner, 9, tk);
+        rem -= tk;
+        removed += tk;
+    }
+    if rem > 0 {
+        for t in 0..8u32 {
+            if rem <= 0 { break; }
+            let have = e_cnt(sl.e_pack, t);
+            let keep = e_cnt(keep_ecost, t);
+            if have > keep {
+                let tk = slot_rem_typed_e_disc(sl, t, (have - keep).min(rem), disc_e_pack, disc_e_c, owner);
+                rem -= tk;
+                removed += tk;
+            }
+        }
+    }
+    if rem > 0 {
+        for t in 0..8u32 {
+            if rem <= 0 { break; }
+            let tk = slot_rem_typed_e_disc(sl, t, rem, disc_e_pack, disc_e_c, owner);
+            rem -= tk;
+            removed += tk;
+        }
+    }
+    sync_slot_ab18_hp(sl, prev_e);
+    removed
+}
+
+#[inline(never)]
+fn slot_rem_rand_e_disc(sl: &mut Slot, n: i32, rng: &mut Rng32, disc_e_pack: &mut [u32; 2], disc_e_c: &mut [u8; 2], owner: usize) -> i32 {
+    if n <= 0 || sl.energy == 0 { return 0; }
+    let mut removed = 0i32;
+    for _ in 0..n {
+        let tot = sl.energy as i32;
+        if tot <= 0 { break; }
+        let mut pick = (rng.next_u32() as i32).rem_euclid(tot);
+        let mut done = false;
+        for t in 0..8u32 {
+            let c = e_cnt(sl.e_pack, t);
+            if pick < c {
+                slot_rem_typed_e_disc(sl, t, 1, disc_e_pack, disc_e_c, owner);
+                removed += 1;
+                done = true;
+                break;
+            }
+            pick -= c;
+        }
+        if !done {
+            let prev_e = slot_ab18_e_cnt(sl);
+            sl.energy = sl.energy.saturating_sub(1);
+            record_disc_e(disc_e_pack, disc_e_c, owner, 9, 1);
+            sync_slot_ab18_hp(sl, prev_e);
+            removed += 1;
+        }
+    }
+    removed
+}
+
+#[inline(never)]
+fn sync_team_hp(board: &mut [[Slot; 4]; 2], p: usize, stadium: u8, turn: u8) {
+    let mut lilli_cnt: i16 = 0;
+    for k in 0..4 {
+        if ab_active(board, p, k, stadium, turn) && board[p][k].card.ab_op == 18 && board[p][k].card.ab_val == 20 {
+            lilli_cnt += 1;
+        }
+    }
+    for s in 0..4 {
+        if !board[p][s].occ { continue; }
+        let c = board[p][s].card;
+        let mut tgt_max = c.hp;
+        if stadium == 3 && c.stage == 0 { tgt_max += 20; }
+        tgt_max += tool_hp_bonus(board[p][s].tool, &c) + tool_hp_bonus(board[p][s].tool2, &c);
+        if c.has_type(0) { tgt_max += lilli_cnt * 20; }
+        if ab_active(board, p, s, stadium, turn) && c.ab_op == 18 && c.ab_val == 99 {
+            let cnt = if c.ab_trn_etype < 8 { e_cnt(board[p][s].e_pack, c.ab_trn_etype as u32) } else { board[p][s].energy as i32 };
+            tgt_max += (cnt as i16) * 30;
+        }
+        let old_max = board[p][s].max_hp;
+        if tgt_max != old_max {
+            let delta = tgt_max - old_max;
+            board[p][s].max_hp = tgt_max.max(10);
+            if board[p][s].hp > 0 {
+                board[p][s].hp = (board[p][s].hp + delta).clamp(10, board[p][s].max_hp);
+            }
+        }
+    }
 }
 
 #[inline(never)]
 fn slot_rem_any_e(sl: &mut Slot, n: i32, keep_ecost: u32) -> i32 {
     if n <= 0 || sl.energy == 0 { return 0; }
+    let prev_e = slot_ab18_e_cnt(sl);
     let mut rem = n.min(sl.energy as i32);
     let mut removed = 0i32;
     // 1. Remove Colorless surplus first
@@ -658,6 +898,7 @@ fn slot_rem_any_e(sl: &mut Slot, n: i32, keep_ecost: u32) -> i32 {
             removed += tk;
         }
     }
+    sync_slot_ab18_hp(sl, prev_e);
     removed
 }
 
@@ -853,6 +1094,39 @@ fn best_bench_promote(side: &[Slot; 4]) -> usize {
 }
 
 #[inline(always)]
+fn best_bench_filtered(side: &[Slot; 4], filt: i32, etype: u8, aux: u16) -> usize {
+    let mut best = 4usize;
+    let mut best_sc = -99999i32;
+    for s in 1..4 {
+        if !side[s].occ { continue; }
+        let c = side[s].card;
+        let ok = match filt {
+            1 => etype >= 10 || c.has_type(etype),
+            2 => c.stage == 0,
+            3 => c.name_hash == H_MESPRIT || c.name_hash == H_AZELF || (aux != 0 && c.name_hash == aux),
+            4 => c.is_ub(),
+            _ => true,
+        };
+        if ok {
+            let sc = (side[s].hp as i32) + (side[s].energy as i32) * 35 + (c.power_q >> 4);
+            if sc > best_sc { best_sc = sc; best = s; }
+        }
+    }
+    best
+}
+
+#[inline(never)]
+fn shuffle_deck(libs: &mut [[CompactCard; 20]; 2], lib_len: &[usize; 2], p: usize, rng: &mut Rng32) {
+    let n = lib_len[p];
+    if n > 1 {
+        for i in (1..n).rev() {
+            let j = (rng.next_u32() as usize) % (i + 1);
+            libs[p].swap(i, j);
+        }
+    }
+}
+
+#[inline(always)]
 fn draw_one(libs: &mut [[CompactCard; 20]; 2], lib_len: &mut [usize; 2], hands: &mut [[CompactCard; 12]; 2], hand_len: &mut [usize; 2], p: usize) -> i32 {
     if lib_len[p] > 0 && hand_len[p] < 12 {
         lib_len[p] -= 1;
@@ -923,6 +1197,8 @@ fn search_deck_to_hand(
             10 => c.matches_trn_hashes(h1, h2),
             11 => c.is_pokemon == 1 && c.is_team_rocket(),
             12 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(4),
+            13 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(h1 as u8),
+            14 => c.is_pokemon == 1 && !c.is_fossil() && c.evolves_from_hash == (h1 as u16),
             _ => false,
         };
         if ok {
@@ -943,14 +1219,14 @@ fn search_deck_to_hand(
 }
 
 #[inline(always)]
-fn has_status_immunity(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, turn: u8) -> bool {
+fn has_status_immunity(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, turn: u8, by_attack: bool) -> bool {
     let sl = board[p][s];
     if !sl.occ { return true; }
     if sl.has_tool(12) && sl.card.has_type(7) { return true; } // Steel Apron [M]
-    if sl.has_tool(15) { return true; } // Clear Veil blocks attack effects
+    if by_attack && sl.has_tool(15) { return true; } // Clear Veil blocks attack effects only
     if ab_active(board, p, s, stadium, turn) {
-        if sl.card.ab_op == 17 && sl.card.ab_val == 1 { return true; } // Arceus ex / Hoothoot
-        if sl.card.ab_op == 11 && ((sl.card.ab_val >> 8) & 0xff) == 7 { return true; } // Regice effect immune
+        if sl.card.ab_op == 17 && sl.card.ab_val == 1 { return true; } // Arceus ex all-status immunity
+        if by_attack && sl.card.ab_op == 11 && ((sl.card.ab_val >> 8) & 0xff) == 7 { return true; } // Regice attack-effect immune
     }
     if sl.energy > 0 {
         for k in 0..4 {
@@ -964,10 +1240,40 @@ fn has_status_immunity(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, 
 }
 
 #[inline(never)]
-fn apply_status(board: &mut [[Slot; 4]; 2], p: usize, s: usize, mask: u32, stadium: u8, turn: u8, by_attack: bool) -> u8 {
+fn cure_status_immunity_team(board: &mut [[Slot; 4]; 2], p: usize, stadium: u8, turn: u8) {
+    for s in 0..4 {
+        if !board[p][s].occ || (board[p][s].status & ST_SPECIAL_MASK) == 0 { continue; }
+        if has_status_immunity(board, p, s, stadium, turn, false) {
+            board[p][s].status &= !ST_SPECIAL_MASK;
+        } else if ab_active(board, p, s, stadium, turn) && board[p][s].card.ab_op == 17 && board[p][s].card.ab_val == 8 {
+            board[p][s].status &= !(ST_SLEEP | ST_DEEP_SLEEP);
+        }
+    }
+}
+
+#[inline(always)]
+fn cure_one_random_status(sl: &mut Slot, rng: &mut Rng32) {
+    let mut masks = [0u32; 3];
+    let mut n = 0usize;
+    if (sl.status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) != 0 { masks[n] = ST_POISON | ST_TOXIC20 | ST_TOXIC40; n += 1; }
+    if (sl.status & ST_BURN) != 0 { masks[n] = ST_BURN; n += 1; }
+    if (sl.status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE)) != 0 { masks[n] = ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE; n += 1; }
+    if n > 0 {
+        let pick = (rng.next_u32() as usize) % n;
+        sl.status &= !masks[pick];
+    }
+}
+
+#[inline(never)]
+fn apply_status(board: &mut [[Slot; 4]; 2], p: usize, s: usize, mut mask: u32, stadium: u8, turn: u8, by_attack: bool) -> u8 {
     if !board[p][s].occ { return 0; }
-    if has_status_immunity(board, p, s, stadium, turn) { return 0; }
+    if has_status_immunity(board, p, s, stadium, turn, by_attack) { return 0; }
     if by_attack && (board[p][s].status & ST_INVULN) != 0 { return 0; }
+    // Hoothoot A4-140 (ab_op=17, ab_val=8): Sleep/Deep-Sleep-only immunity!
+    if ab_active(board, p, s, stadium, turn) && board[p][s].card.ab_op == 17 && board[p][s].card.ab_val == 8 {
+        mask &= !(ST_SLEEP | ST_DEEP_SLEEP);
+        if mask == 0 { return 0; }
+    }
     let sl = &mut board[p][s];
     if (mask & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE)) != 0 {
         sl.status &= !(ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE);
@@ -1002,12 +1308,16 @@ fn calc_passive_dmg_mods(
     atk_flags: u16,
     raw_d: i16,
     dmg_boost: i16,
+    dmg_boost_fire: i16,
     dmg_boost_ex: i16,
+    dmg_boost_ex_f: i16,
     named_boost: i16,
     named_boost_h1: i32,
     named_boost_h2: i32,
+    named_flags: u8,
     eevee_boost: i16,
     next_team_boost: i16,
+    next_team_boost_type: u8,
     points_cur: u8,
     stadium: u8,
     team_shield_def: i16,
@@ -1021,9 +1331,20 @@ fn calc_passive_dmg_mods(
     let ign_weak = (atk_flags & AF_IGNORE_WEAKNESS) != 0 || (def_slot.occ && (def_slot.status & ST_NO_WEAKNESS) != 0);
     let ign_eff = (atk_flags & AF_IGNORE_EFFECTS) != 0;
 
-    let mut add: i16 = dmg_boost + next_team_boost + atk_slot.next_atk_mod + atk_slot.stack_boost;
-    if def_slot.occ && def_c.is_ex() { add += dmg_boost_ex; }
-    if named_boost > 0 && atk_c.matches_trn_hashes(named_boost_h1, named_boost_h2) { add += named_boost; }
+    let mut add: i16 = dmg_boost + atk_slot.next_atk_mod + atk_slot.stack_boost;
+    if next_team_boost > 0 && (next_team_boost_type == 255 || atk_c.has_type(next_team_boost_type)) {
+        add += next_team_boost;
+    }
+    if dmg_boost_fire > 0 && atk_c.has_type(1) { add += dmg_boost_fire; }
+    if def_slot.occ && def_c.is_ex() {
+        add += dmg_boost_ex;
+        if dmg_boost_ex_f > 0 && atk_c.has_type(5) { add += dmg_boost_ex_f; }
+    }
+    if named_boost > 0 && atk_c.matches_trn_hashes(named_boost_h1, named_boost_h2) {
+        if (named_flags & 2) == 0 || (def_slot.occ && def_c.is_ex()) {
+            add += named_boost;
+        }
+    }
     if eevee_boost > 0 && atk_c.is_eevee_evo() { add += eevee_boost; }
 
     // Tools on attacker
@@ -1072,8 +1393,9 @@ fn calc_passive_dmg_mods(
     // Damage reductions on defender (bypassed if AF_IGNORE_EFFECTS!)
     let mut red: i16 = atk_slot.weaken;
     if def_slot.occ && !ign_eff {
-        // Note: def_slot.shield can be negative (Kommo-o +30 / Hariyama +50 / Espathra +50 -> increases dmg!)
-        red += def_slot.shield;
+        // def_slot.shield: + reduces dmg, - increases dmg (Kommo-o/Lucario/Hariyama)
+        // def_slot.vuln_foe low 16: Espathra next-turn +50 dmg taken
+        red += def_slot.shield - ((def_slot.vuln_foe & 0xffff) as i16);
         if atk_c.is_ex() { red += def_slot.shield_ex; }
         if team_shield_def > 0 {
             let ok = team_shield_def_type == 255
@@ -1226,7 +1548,7 @@ fn eval_cond_op7(
     atk_ecost: u32,
     atk_eff_etype: u8,
     supporter_used: bool,
-    ko_last_turn: &[u8; 2],
+    ko_last_turn: &[u16; 2],
     points: &[u8; 2],
     hand_len: &[usize; 2],
     sweets_used_last: &[u8; 2],
@@ -1264,10 +1586,10 @@ fn eval_cond_op7(
         12 => foe_s.occ && foe_s.card.is_ex(),
         13 => foe_s.occ && foe_s.card.stage == 0,
         14 => foe_s.occ && foe_s.card.stage > 0,
-        15 => foe_s.occ && foe_s.card.ab_op != 0,
+        15 => foe_s.occ && foe_s.card.ab_op != 0 && (foe_s.status & ST_NO_ABILITY) == 0 && !(foe_s.card.stage == 0 && basic_ab_blocked(board)),
         16 => foe_s.occ && foe_s.tool_count() > 0,
         17 => act.tool_count() > 0,
-        18 => ko_last_turn[cur] != 0,
+        18 => if extra > 0 { (ko_last_turn[cur] & (1u16 << ((extra - 1) as u16))) != 0 } else { ko_last_turn[cur] != 0 },
         19 => supporter_used,
         20 => foe_s.occ && foe_s.hp > act.hp,
         21 => foe_s.occ && foe_s.hp < act.hp,
@@ -1275,7 +1597,7 @@ fn eval_cond_op7(
         23 => act.card.stage > 0 && act.turn_placed == turn,
         24 => (act.status & ST_HAS_ATTACKED) == 0,
         25 => stadium != 0,
-        26 => (act.energy as i32) + (if foe_s.occ { foe_s.energy as i32 } else { 0 }) >= extra,
+        26 => eff_energy(board, cur, 0, stadium, turn) + (if foe_s.occ { eff_energy(board, foe, 0, stadium, turn) } else { 0 }) >= extra,
         27 => {
             let mut tot = 0i32;
             for s in 0..4 {
@@ -1286,8 +1608,8 @@ fn eval_cond_op7(
             }
             tot >= extra
         }
-        28 => foe_s.occ && act.energy > foe_s.energy,
-        29 => foe_s.occ && act.energy == foe_s.energy,
+        28 => foe_s.occ && eff_energy(board, cur, 0, stadium, turn) > eff_energy(board, foe, 0, stadium, turn),
+        29 => foe_s.occ && eff_energy(board, cur, 0, stadium, turn) == eff_energy(board, foe, 0, stadium, turn),
         30 => foe_s.occ && (e_type_mask(act.e_pack) & e_type_mask(foe_s.e_pack)) != 0,
         31 => match extra {
             0 => hand_len[cur] == 1 || hand_len[cur] == 3 || hand_len[cur] == 5,
@@ -1331,12 +1653,16 @@ fn eval_cond_op7(
         38 => false, // evaluated live on attack (discards top card)
         39 => if extra == 1 { disc_volbeat[cur] != 0 } else { disc_quick_grow[cur] != 0 },
         40 => {
-            if extra >= 10 {
-                e_cnt(act.e_pack, (extra - 10) as u32) > 0
-            } else {
+            if extra >= 20 {
+                // Grafaiai (20 + N): distinct energy types across ALL own Pokémon in play
                 let mut m = 0u32;
                 for s in 0..4 { if board[cur][s].occ { m |= e_type_mask(board[cur][s].e_pack); } }
-                (m.count_ones() as i32) >= extra
+                (m.count_ones() as i32) >= (extra - 20)
+            } else if extra >= 10 {
+                e_cnt(act.e_pack, (extra - 10) as u32) > 0
+            } else {
+                // Altaria (1..9): distinct energy types on THIS Pokémon (Active)
+                e_distinct_types(act.e_pack) >= extra
             }
         }
         _ => false,
@@ -1395,10 +1721,10 @@ fn eval_count_op6(
             }
             n
         }
-        7 => if board[foe][0].occ { board[foe][0].energy as i32 } else { 0 },
+        7 => if board[foe][0].occ { eff_energy(board, foe, 0, stadium, turn) } else { 0 },
         8 => {
             let mut n = 0;
-            for s in 0..4 { if board[foe][s].occ { n += board[foe][s].energy as i32; } }
+            for s in 0..4 { if board[foe][s].occ { n += eff_energy(board, foe, s, stadium, turn); } }
             n
         }
         9 => if board[foe][0].occ { board[foe][0].card.retreat as i32 } else { 0 },
@@ -1422,7 +1748,10 @@ fn eval_count_op6(
         }
         20 => {
             let mut n = 0;
-            for s in 0..4 { if board[foe][s].occ && board[foe][s].card.ab_op != 0 { n += 1; } }
+            let blk_b = basic_ab_blocked(board);
+            for s in 0..4 {
+                if board[foe][s].occ && board[foe][s].card.ab_op != 0 && (board[foe][s].status & ST_NO_ABILITY) == 0 && !(board[foe][s].card.stage == 0 && blk_b) { n += 1; }
+            }
             n
         }
         21 => {
@@ -1508,7 +1837,7 @@ fn eval_live_attack_dmg_v3(
     libs: &[[CompactCard; 20]; 2],
     lib_len: &[usize; 2],
     supporter_used: bool,
-    ko_last_turn: &[u8; 2],
+    ko_last_turn: &[u16; 2],
     points: &[u8; 2],
     pts_last_turn: &[u8; 2],
     ko_count: &[u8; 2],
@@ -1604,37 +1933,127 @@ fn eval_live_attack_dmg_v3(
     }
 }
 
+#[derive(Default)]
+struct DiscState {
+    cards: [[CompactCard; 20]; 2],
+    len: [usize; 2],
+    e_pack: [u32; 2],
+    e_c: [u8; 2],
+    poke: [u8; 2],
+    poke_p: [u8; 2],
+    item: [u8; 2],
+    supp: [u8; 2],
+    tool: [u8; 2],
+    basic_w: [u8; 2],
+    basic_any: [u8; 2],
+    quick_grow: [u8; 2],
+    volbeat: [u8; 2],
+}
+
+#[inline(always)]
+fn check_winner_tiebreak(points: &[u8; 2], board: &[[Slot; 4]; 2]) -> u8 {
+    let p0_pts = points[0] >= 3;
+    let p0_wipe = !board[1][0].occ;
+    let p1_pts = points[1] >= 3;
+    let p1_wipe = !board[0][0].occ;
+    let p0_won = p0_pts || p0_wipe;
+    let p1_won = p1_pts || p1_wipe;
+    if p0_won && p1_won {
+        let c0 = (p0_pts as u8) + (p0_wipe as u8);
+        let c1 = (p1_pts as u8) + (p1_wipe as u8);
+        if c0 > c1 { return 1; }
+        if c1 > c0 { return 0; }
+        return 2;
+    }
+    if p0_won { return 1; }
+    if p1_won { return 0; }
+    255
+}
+
 #[inline(never)]
-fn record_discard_card(
-    c: &CompactCard,
-    p: usize,
-    disc_poke: &mut [u8; 2],
-    disc_poke_p: &mut [u8; 2],
-    disc_item: &mut [u8; 2],
-    disc_supp: &mut [u8; 2],
-    disc_tool: &mut [u8; 2],
-    disc_basic_w: &mut [u8; 2],
-    disc_basic_any: &mut [u8; 2],
-    disc_quick_grow: &mut [u8; 2],
-    disc_volbeat: &mut [u8; 2],
-) {
+fn record_discard_card(c: &CompactCard, p: usize, ds: &mut DiscState) {
+    if ds.len[p] < 20 {
+        ds.cards[p][ds.len[p]] = *c;
+        ds.len[p] += 1;
+    }
     if c.is_pokemon == 1 && !c.is_fossil() {
-        disc_poke[p] = disc_poke[p].saturating_add(1);
-        if c.has_type(4) { disc_poke_p[p] = disc_poke_p[p].saturating_add(1); }
+        ds.poke[p] = ds.poke[p].saturating_add(1);
+        if c.has_type(4) { ds.poke_p[p] = ds.poke_p[p].saturating_add(1); }
         if c.stage == 0 {
-            disc_basic_any[p] = disc_basic_any[p].saturating_add(1);
-            if c.has_type(2) { disc_basic_w[p] = disc_basic_w[p].saturating_add(1); }
+            ds.basic_any[p] = ds.basic_any[p].saturating_add(1);
+            if c.has_type(2) { ds.basic_w[p] = ds.basic_w[p].saturating_add(1); }
         }
-        if c.name_hash == H_VOLBEAT { disc_volbeat[p] = 1; } // Volbeat tracked by canonical hash
+        if c.name_hash == H_VOLBEAT { ds.volbeat[p] = 1; }
     } else if c.is_pokemon == 0 {
         if c.is_item() {
-            disc_item[p] = disc_item[p].saturating_add(1);
-            if c.trn_kind == 6 && c.trn_sub == 2 && c.trn_val == 0 { disc_quick_grow[p] = 1; }
+            ds.item[p] = ds.item[p].saturating_add(1);
+            if c.trn_kind == 6 && c.trn_sub == 2 && c.trn_val == 0 { ds.quick_grow[p] = 1; }
         } else if c.is_supporter() {
-            disc_supp[p] = disc_supp[p].saturating_add(1);
+            ds.supp[p] = ds.supp[p].saturating_add(1);
         } else if c.is_tool() {
-            disc_tool[p] = disc_tool[p].saturating_add(1);
+            ds.tool[p] = ds.tool[p].saturating_add(1);
         }
+    }
+}
+
+#[inline(never)]
+fn has_discard_match(ds: &DiscState, p: usize, mode: u8, exclude_hash: u16) -> bool {
+    // mode: 0=Basic non-fossil, 1=Basic [W], 2=Any [W] poke, 3=Item (excl hash), 4=Tool, 5=Supporter
+    for i in 0..ds.len[p] {
+        let c = ds.cards[p][i];
+        let ok = match mode {
+            0 => c.is_pokemon == 1 && c.stage == 0 && !c.is_fossil(),
+            1 => c.is_pokemon == 1 && c.stage == 0 && !c.is_fossil() && c.has_type(2),
+            2 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(2),
+            3 => c.is_pokemon == 0 && c.is_item() && (exclude_hash == 0 || c.name_hash != exclude_hash),
+            4 => c.is_pokemon == 0 && c.is_tool(),
+            5 => c.is_pokemon == 0 && c.is_supporter(),
+            _ => false,
+        };
+        if ok { return true; }
+    }
+    false
+}
+
+#[inline(never)]
+fn recover_discard_card(ds: &mut DiscState, p: usize, mode: u8, exclude_hash: u16, rng: &mut Rng32) -> Option<CompactCard> {
+    let mut match_pos = 20usize;
+    let mut matches = 0u32;
+    for i in 0..ds.len[p] {
+        let c = ds.cards[p][i];
+        let ok = match mode {
+            0 => c.is_pokemon == 1 && c.stage == 0 && !c.is_fossil(),
+            1 => c.is_pokemon == 1 && c.stage == 0 && !c.is_fossil() && c.has_type(2),
+            2 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(2),
+            3 => c.is_pokemon == 0 && c.is_item() && (exclude_hash == 0 || c.name_hash != exclude_hash),
+            4 => c.is_pokemon == 0 && c.is_tool(),
+            5 => c.is_pokemon == 0 && c.is_supporter(),
+            _ => false,
+        };
+        if ok {
+            matches += 1;
+            if (rng.next_u32() % matches) == 0 { match_pos = i; }
+        }
+    }
+    if match_pos < ds.len[p] {
+        let found = ds.cards[p][match_pos];
+        ds.len[p] -= 1;
+        ds.cards[p][match_pos] = ds.cards[p][ds.len[p]];
+        if found.is_pokemon == 1 && !found.is_fossil() {
+            ds.poke[p] = ds.poke[p].saturating_sub(1);
+            if found.has_type(4) { ds.poke_p[p] = ds.poke_p[p].saturating_sub(1); }
+            if found.stage == 0 {
+                ds.basic_any[p] = ds.basic_any[p].saturating_sub(1);
+                if found.has_type(2) { ds.basic_w[p] = ds.basic_w[p].saturating_sub(1); }
+            }
+        } else if found.is_pokemon == 0 {
+            if found.is_item() { ds.item[p] = ds.item[p].saturating_sub(1); }
+            else if found.is_supporter() { ds.supp[p] = ds.supp[p].saturating_sub(1); }
+            else if found.is_tool() { ds.tool[p] = ds.tool[p].saturating_sub(1); }
+        }
+        Some(found)
+    } else {
+        None
     }
 }
 
@@ -1650,21 +2069,17 @@ fn handle_active_ko(
     points: &mut [u8; 2],
     pts_last_turn: &mut [u8; 2],
     ko_count: &mut [u8; 2],
-    ko_last_turn: &mut [u8; 2],
+    ko_last_turn: &mut [u16; 2],
     libs: &mut [[CompactCard; 20]; 2],
     lib_len: &mut [usize; 2],
     hands: &mut [[CompactCard; 12]; 2],
     hand_len: &mut [usize; 2],
-    energy_discarded: &mut [u8; 2],
-    disc_poke: &mut [u8; 2],
-    disc_poke_p: &mut [u8; 2],
-    disc_basic_w: &mut [u8; 2],
-    disc_basic_any: &mut [u8; 2],
+    ds: &mut DiscState,
     rng: &mut Rng32,
 ) -> (bool, i16, bool) {
     // Returns (was_ko, attacker_recoil, attacker_insta_ko_cursola)
     if !board[victim][0].occ || board[victim][0].hp > 0 { return (false, 0, false); }
-    let v_slot = board[victim][0];
+    let mut v_slot = board[victim][0];
     let v_card = v_slot.card;
 
     // 1. Survive at 10 HP: Hala (ST_SURVIVE_10) or Conkeldurr Guts (ab_op=13, mode=8)
@@ -1691,14 +2106,12 @@ fn handle_active_ko(
         let amt = (v_card.ab_val & 0xff) as i16;
         let mode = (v_card.ab_val >> 8) & 0xff;
         if mode == 6 {
-            // Dusknoir B1-105 / Glimmora: coin heads -> 0 points!
             let mut dh = false;
             if rng.flip_coin(&mut dh) { zero_pts = true; }
         } else if by_attack {
             match mode {
-                3 => { rec_dmg = amt; } // Pyukumuku 50 / TR Electrode 70
+                3 => { rec_dmg = amt; }
                 4 => {
-                    // Spiritomb B2: 10 to ALL opp
                     for s in 0..4 {
                         if board[winner][s].occ && !bench_dmg_blocked(board, winner, s, false, stadium, turn) {
                             board[winner][s].hp -= 10;
@@ -1709,10 +2122,12 @@ fn handle_active_ko(
                     // Passimian ex: move all [F] energy to 1 Bench
                     let prom = best_bench_promote(&board[victim]);
                     let f_cnt = e_cnt(v_slot.e_pack, 5);
-                    if prom < 4 && f_cnt > 0 { slot_add_e(&mut board[victim][prom], 5, f_cnt); }
+                    if prom < 4 && f_cnt > 0 {
+                        slot_rem_typed_e(&mut v_slot, 5, f_cnt);
+                        slot_add_e(&mut board[victim][prom], 5, f_cnt);
+                    }
                 }
                 7 => {
-                    // Galarian Cursola: flip coin -> KO attacker!
                     let mut dh = false;
                     if rng.flip_coin(&mut dh) { cursola_ko = true; }
                 }
@@ -1726,30 +2141,35 @@ fn handle_active_ko(
         let mut left = e_cnt(v_slot.e_pack, 3).min(2);
         for s in 1..4 {
             if left <= 0 { break; }
-            if board[victim][s].occ { slot_add_e(&mut board[victim][s], 3, 1); left -= 1; }
+            if board[victim][s].occ {
+                slot_rem_typed_e(&mut v_slot, 3, 1);
+                slot_add_e(&mut board[victim][s], 3, 1);
+                left -= 1;
+            }
         }
     }
     let had_lucky_egg = by_attack && v_slot.has_tool(23);
     let had_rescue_scarf = by_attack && v_slot.has_tool(27);
-    if v_slot.energy > 0 { energy_discarded[victim] = 1; }
+    record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, victim, &v_slot);
 
     let gained = if zero_pts { 0 } else { v_card.prize.saturating_add(extra_point) };
     points[winner] = points[winner].saturating_add(gained);
     pts_last_turn[winner] = pts_last_turn[winner].saturating_add(gained);
     ko_count[victim] = ko_count[victim].saturating_add(1);
-    if by_attack { ko_last_turn[victim] = 1; }
+    if by_attack {
+        ko_last_turn[victim] |= 1u16 << 15;
+        if v_card.type_code < 10 { ko_last_turn[victim] |= 1u16 << v_card.type_code; }
+        if v_card.type2_code < 10 { ko_last_turn[victim] |= 1u16 << v_card.type2_code; }
+    }
 
     if had_rescue_scarf && hand_len[victim] < 12 {
         hands[victim][hand_len[victim]] = v_card;
         hand_len[victim] += 1;
     } else if !v_card.is_fossil() {
-        disc_poke[victim] = disc_poke[victim].saturating_add(1);
-        if v_card.has_type(4) { disc_poke_p[victim] = disc_poke_p[victim].saturating_add(1); }
-        if v_card.stage == 0 {
-            disc_basic_any[victim] = disc_basic_any[victim].saturating_add(1);
-            if v_card.has_type(2) { disc_basic_w[victim] = disc_basic_w[victim].saturating_add(1); }
-        }
+        record_discard_card(&v_card, victim, ds);
     }
+    if v_slot.tool != 0 { record_discard_card(&v_slot.tool_card, victim, ds); }
+    if v_slot.tool2 != 0 { record_discard_card(&v_slot.tool2_card, victim, ds); }
 
     // Attacker Lucky Mittens (tool 24): draw 1 on KO
     if by_attack && board[winner][0].occ && board[winner][0].has_tool(24) {
@@ -1760,12 +2180,14 @@ fn handle_active_ko(
         board[winner][0].status |= ST_INVULN;
     }
 
-    board[victim][0].occ = false;
+    board[victim][0] = Slot::default();
     let prom = best_bench_promote(&board[victim]);
     if prom < 4 {
         board[victim].swap(0, prom);
         board[victim][0].status &= !ST_HAS_ATTACKED;
     }
+    sync_team_hp(board, victim, stadium, turn);
+    cure_status_immunity_team(board, victim, stadium, turn);
     if had_lucky_egg {
         while hand_len[victim] < 5 && lib_len[victim] > 0 {
             draw_one(libs, lib_len, hands, hand_len, victim);
@@ -1786,16 +2208,12 @@ fn handle_bench_ko(
     points: &mut [u8; 2],
     pts_last_turn: &mut [u8; 2],
     ko_count: &mut [u8; 2],
-    ko_last_turn: &mut [u8; 2],
+    ko_last_turn: &mut [u16; 2],
     libs: &mut [[CompactCard; 20]; 2],
     lib_len: &mut [usize; 2],
     hands: &mut [[CompactCard; 12]; 2],
     hand_len: &mut [usize; 2],
-    energy_discarded: &mut [u8; 2],
-    disc_poke: &mut [u8; 2],
-    disc_poke_p: &mut [u8; 2],
-    disc_basic_w: &mut [u8; 2],
-    disc_basic_any: &mut [u8; 2],
+    ds: &mut DiscState,
     rng: &mut Rng32,
 ) -> bool {
     if !board[victim][slot_s].occ || board[victim][slot_s].hp > 0 { return false; }
@@ -1806,23 +2224,24 @@ fn handle_bench_ko(
         let mut dh = false;
         if rng.flip_coin(&mut dh) { zero_pts = true; }
     }
-    if v_slot.energy > 0 { energy_discarded[victim] = 1; }
+    record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, victim, &v_slot);
     let gained = if zero_pts { 0 } else { v_card.prize };
     points[winner] = points[winner].saturating_add(gained);
     pts_last_turn[winner] = pts_last_turn[winner].saturating_add(gained);
     ko_count[victim] = ko_count[victim].saturating_add(1);
-    if by_attack { ko_last_turn[victim] = 1; }
+    if by_attack {
+        ko_last_turn[victim] |= 1u16 << 15;
+        if v_card.type_code < 10 { ko_last_turn[victim] |= 1u16 << v_card.type_code; }
+        if v_card.type2_code < 10 { ko_last_turn[victim] |= 1u16 << v_card.type2_code; }
+    }
     if by_attack && v_slot.has_tool(27) && hand_len[victim] < 12 {
         hands[victim][hand_len[victim]] = v_card;
         hand_len[victim] += 1;
     } else if !v_card.is_fossil() {
-        disc_poke[victim] = disc_poke[victim].saturating_add(1);
-        if v_card.has_type(4) { disc_poke_p[victim] = disc_poke_p[victim].saturating_add(1); }
-        if v_card.stage == 0 {
-            disc_basic_any[victim] = disc_basic_any[victim].saturating_add(1);
-            if v_card.has_type(2) { disc_basic_w[victim] = disc_basic_w[victim].saturating_add(1); }
-        }
+        record_discard_card(&v_card, victim, ds);
     }
+    if v_slot.tool != 0 { record_discard_card(&v_slot.tool_card, victim, ds); }
+    if v_slot.tool2 != 0 { record_discard_card(&v_slot.tool2_card, victim, ds); }
     if by_attack && board[winner][0].occ && board[winner][0].has_tool(24) {
         draw_one(libs, lib_len, hands, hand_len, winner);
     }
@@ -1831,8 +2250,221 @@ fn handle_bench_ko(
             draw_one(libs, lib_len, hands, hand_len, victim);
         }
     }
-    board[victim][slot_s].occ = false;
+    board[victim][slot_s] = Slot::default();
+    sync_team_hp(board, victim, stadium, turn);
     true
+}
+
+#[inline(never)]
+fn exec_on_evolve_ab5(
+    c: &CompactCard,
+    cur: usize,
+    foe: usize,
+    slot_s: usize,
+    stadium: u8,
+    turn: u8,
+    heal_blocked: bool,
+    guaranteed_heads: &mut bool,
+    board: &mut [[Slot; 4]; 2],
+    points: &mut [u8; 2],
+    pts_last_turn: &mut [u8; 2],
+    ko_count: &mut [u8; 2],
+    ko_last_turn: &mut [u16; 2],
+    libs: &mut [[CompactCard; 20]; 2],
+    lib_len: &mut [usize; 2],
+    hands: &mut [[CompactCard; 12]; 2],
+    hand_len: &mut [usize; 2],
+    ds: &mut DiscState,
+    rng: &mut Rng32,
+) -> i32 {
+    if c.ab_op != 5 { return 0; }
+    match c.ab_val {
+        1 => {
+            if board[cur][0].occ && board[cur][0].card.has_type(1) {
+                slot_add_e(&mut board[cur][0], c.ab_trn_etype as u32, 1);
+                cure_status_immunity_team(board, cur, stadium, turn);
+            }
+        }
+        2 => {
+            draw_one(libs, lib_len, hands, hand_len, cur);
+            draw_one(libs, lib_len, hands, hand_len, cur);
+        }
+        3 => {
+            for bs in 1..4 {
+                if !board[cur][bs].occ {
+                    for li in 0..lib_len[cur] {
+                        if libs[cur][li].is_pokemon == 1 && libs[cur][li].stage == 1 && libs[cur][li].evo_group == c.evo_group {
+                            let clone_c = libs[cur][li];
+                            lib_len[cur] -= 1;
+                            libs[cur][li] = libs[cur][lib_len[cur]];
+                            board[cur][bs] = Slot { occ: true, card: clone_c, hp: clone_c.hp, max_hp: clone_c.hp, turn_placed: turn, ..Slot::default() };
+                            sync_team_hp(board, cur, stadium, turn);
+                            break;
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        4 | 5 => {
+            let d_amt = if c.ab_val == 5 { 30 } else { 20 };
+            if board[foe][0].occ {
+                board[foe][0].hp -= d_amt;
+                handle_active_ko(foe, cur, false, 0, stadium, turn, board, points, pts_last_turn, ko_count, ko_last_turn, libs, lib_len, hands, hand_len, ds, rng);
+            }
+        }
+        6 => {
+            shuffle_hand_into_deck(libs, lib_len, hands, hand_len, foe, rng);
+            let want = (3usize.saturating_sub(points[foe] as usize)).max(1);
+            for _ in 0..want { draw_one(libs, lib_len, hands, hand_len, foe); }
+        }
+        7 => {
+            // Galarian Perrserker: recover up to 2 random Tools from discard
+            for _ in 0..2 {
+                if hand_len[cur] >= 12 { break; }
+                if let Some(tc) = recover_discard_card(ds, cur, 4, 0, rng) {
+                    hands[cur][hand_len[cur]] = tc;
+                    hand_len[cur] += 1;
+                } else { break; }
+            }
+        }
+        8 => { if board[foe][0].occ && rng.flip_coin(guaranteed_heads) { apply_status(board, foe, 0, ST_PARALYZE, stadium, turn, false); } }
+        9 => {
+            // Raticate: look at top 4, take all Items, shuffle remaining back into deck
+            let lim = 4usize.min(lib_len[cur]);
+            let mut kept = [CompactCard::default(); 4];
+            let mut kn = 0usize;
+            for _ in 0..lim {
+                lib_len[cur] -= 1;
+                let top = libs[cur][lib_len[cur]];
+                if top.is_item() && hand_len[cur] < 12 {
+                    hands[cur][hand_len[cur]] = top;
+                    hand_len[cur] += 1;
+                } else {
+                    kept[kn] = top;
+                    kn += 1;
+                }
+            }
+            for k in 0..kn {
+                if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = kept[k]; lib_len[cur] += 1; }
+            }
+            shuffle_deck(libs, lib_len, cur, rng);
+        }
+        10 => {
+            if board[foe][0].occ && board[foe][0].energy > 0 {
+                slot_rem_rand_e_disc(&mut board[foe][0], 1, rng, &mut ds.e_pack, &mut ds.e_c, foe);
+            }
+        }
+        11 => {
+            // Delcatty: recover 1 Supporter from discard
+            if hand_len[cur] < 12 {
+                if let Some(sc) = recover_discard_card(ds, cur, 5, 0, rng) {
+                    hands[cur][hand_len[cur]] = sc;
+                    hand_len[cur] += 1;
+                }
+            }
+        }
+        12 => {
+            if !heal_blocked {
+                for s in 0..4 {
+                    if board[cur][s].occ && board[cur][s].card.has_type(2) && board[cur][s].hp < board[cur][s].max_hp {
+                        board[cur][s].hp = (board[cur][s].hp + 60).min(board[cur][s].max_hp); break;
+                    }
+                }
+            }
+        }
+        13 => { apply_status(board, foe, 0, ST_POISON | ST_BURN, stadium, turn, false); }
+        14 => {
+            if board[foe][0].occ && board[foe][0].energy > 0 {
+                let mut src_f = board[foe][0];
+                let mut dst_c = board[cur][slot_s];
+                slot_move_typed_e(&mut src_f, &mut dst_c, 255, 1);
+                board[foe][0] = src_f;
+                board[cur][slot_s] = dst_c;
+                cure_status_immunity_team(board, cur, stadium, turn);
+            }
+        }
+        15 => { board[cur][slot_s].status |= ST_INVULN; }
+        _ => {}
+    }
+    c.ab_val
+}
+
+#[inline(never)]
+fn apply_active_snipe_hit(
+    board: &mut [[Slot; 4]; 2],
+    cur: usize,
+    foe: usize,
+    base_d: i16,
+    ign_eff: bool,
+    active_ex_blocked: bool,
+    named_bench_add: i16,
+    stadium: u8,
+    team_shield_def: i16,
+    team_shield_def_type: u8,
+    turn: u8,
+    rng: &mut Rng32,
+) -> (i16, bool) {
+    if !board[foe][0].occ || base_d <= 0 { return (0, false); }
+    let atk_c = board[cur][0].card;
+    let def_slot = board[foe][0];
+    let def_c = def_slot.card;
+    let invuln = !ign_eff && (def_slot.status & ST_INVULN) != 0;
+    let imm_basic = !ign_eff && (def_slot.status & ST_IMMUNE_BASIC) != 0 && atk_c.stage == 0;
+    let disguise = !ign_eff && ab_active(board, foe, 0, stadium, turn) && def_c.ab_op == 21 && def_c.ab_val == 1 && (def_slot.status & ST_DISGUISE_USED) == 0;
+    let dodge = !ign_eff && ab_active(board, foe, 0, stadium, turn) && def_c.ab_op == 21 && def_c.ab_val == 2 && { let mut dh = false; rng.flip_coin(&mut dh) };
+    if invuln || (!ign_eff && active_ex_blocked) || imm_basic || disguise || dodge {
+        if disguise { board[foe][0].status |= ST_DISGUISE_USED; }
+        return (0, false);
+    }
+    let mut red: i16 = board[cur][0].weaken;
+    if !ign_eff {
+        red += def_slot.shield - ((def_slot.vuln_foe & 0xffff) as i16);
+        if atk_c.is_ex() { red += def_slot.shield_ex; }
+        if team_shield_def > 0 {
+            let ok = team_shield_def_type == 255 || (team_shield_def_type == 254 && def_c.is_ub()) || def_c.has_type(team_shield_def_type);
+            if ok { red += team_shield_def; }
+        }
+        if def_slot.has_tool(10) && def_c.stage == 0 { red += 20; }
+        if def_slot.has_tool(11) && def_c.retreat >= 3 { red += 20; }
+        if def_slot.has_tool(12) && def_c.has_type(7) { red += 10; }
+        if def_slot.has_tool(13) && def_c.has_type(7) { red += 50; }
+        let mut metal_team_applied = false;
+        for k in 0..4 {
+            if !ab_active(board, foe, k, stadium, turn) { continue; }
+            let dc = board[foe][k].card;
+            if dc.ab_op == 11 {
+                let amt = (dc.ab_val & 0xff) as i16;
+                let mode = (dc.ab_val >> 8) & 0xff;
+                let tf = ((dc.ab_val >> 16) & 0xff) as u8;
+                match mode {
+                    0 | 8 => { if k == 0 { red += amt; } }
+                    1 => {
+                        if tf == 7 {
+                            if def_c.has_type(7) && !metal_team_applied { red += amt; metal_team_applied = true; }
+                        } else if tf == 255 || def_c.has_type(tf) { red += amt; }
+                    }
+                    2 => { if k == 0 { red += amt; } }
+                    3 => { if k == 0 && (atk_c.has_type(1) || atk_c.has_type(2)) { red += amt; } }
+                    4 => { if k == 0 && atk_c.has_type(5) { red += amt; } }
+                    _ => {}
+                }
+            }
+        }
+    }
+    let mut d_final = (base_d + named_bench_add - red).max(0);
+    if !ign_eff && ab_active(board, foe, 0, stadium, turn) && def_c.ab_op == 11 && ((def_c.ab_val >> 8) & 0xff) == 5 {
+        let mut dh = false;
+        if rng.flip_coin(&mut dh) { d_final = (d_final - (def_c.ab_val & 0xff) as i16).max(0); }
+    }
+    if !ign_eff && (def_slot.status & ST_IMMUNE_LE40) != 0 && d_final <= 40 { d_final = 0; }
+    if d_final > 0 {
+        board[foe][0].hp -= d_final;
+        board[foe][0].status |= ST_DAMAGED_LAST;
+        (d_final, true)
+    } else {
+        (0, false)
+    }
 }
 
 #[inline(always)]
@@ -1857,28 +2489,22 @@ fn simulate_i32_impl<const RECORD: bool>(
     let mut points = [0u8, 0u8];
     let mut pts_last_turn = [0u8, 0u8];
     let mut ko_count = [0u8, 0u8];
-    let mut ko_last_turn = [0u8, 0u8];
+    let mut ko_last_turn = [0u16, 0u16];
     let mut item_lock = [0u8, 0u8];
     let mut supp_lock = [0u8, 0u8];
     let mut evo_lock = [0u8, 0u8];
     let mut team_shield = [0i16, 0i16];
     let mut team_shield_type = [255u8, 255u8];
     let mut next_team_boost = [0i16, 0i16];
+    let mut next_team_boost_type = [255u8, 255u8];
+    let mut next_zone_scramble = [false, false];
     let mut sweets_used_last = [0u8, 0u8];
     let mut sweets_total = [0u8, 0u8];
-    let mut energy_discarded = [0u8, 0u8];
-    let mut disc_poke = [0u8, 0u8];
-    let mut disc_poke_p = [0u8, 0u8];
-    let mut disc_item = [0u8, 0u8];
-    let mut disc_supp = [0u8, 0u8];
-    let mut disc_tool = [0u8, 0u8];
-    let mut disc_basic_w = [0u8, 0u8];
-    let mut disc_basic_any = [0u8, 0u8];
-    let mut disc_quick_grow = [0u8, 0u8];
-    let mut disc_volbeat = [0u8, 0u8];
+    let mut ds = DiscState::default();
     let mut delayed_slot = [4u8, 4u8];
     let mut delayed_dmg = [0i16, 0i16];
     let mut stadium: u8 = 0;
+    let mut stadium_owner: u8 = 255;
 
     let mut feat_sum = [0.0f32; FEATURES];
     let mut feat_cnt = 0u32;
@@ -1958,22 +2584,29 @@ fn simulate_i32_impl<const RECORD: bool>(
         let had_cant_a1 = board[cur][0].occ && (board[cur][0].status & ST_CANT_USE_A1) != 0;
         let had_cant_a2 = board[cur][0].occ && (board[cur][0].status & ST_CANT_USE_A2) != 0;
         let cur_team_boost = next_team_boost[cur];
+        let cur_team_boost_type = next_team_boost_type[cur];
         next_team_boost[cur] = 0;
+        next_team_boost_type[cur] = 255;
 
-        // Expire protective buffs from opponent's turn
+        // Expire protective buffs & self-vuln (Kommo-o/Lucario/Hariyama) from opponent's turn; promote Espathra vuln_foe on foe!
         team_shield[cur] = 0;
         team_shield_type[cur] = 255;
         for s in 0..4 {
             if board[cur][s].occ {
-                if board[cur][s].shield > 0 { board[cur][s].shield = 0; } // positive shields expire; keep Espathra negative debuff until end of foe turn
+                board[cur][s].shield = 0;
                 board[cur][s].shield_ex = 0;
                 board[cur][s].counter = 0;
                 board[cur][s].status &= !(ST_INVULN | ST_NO_WEAKNESS | ST_IMMUNE_BASIC | ST_IMMUNE_LE40 | ST_SURVIVE_10 | ST_RETREAT_TRAP);
+            }
+            if board[foe][s].occ {
+                board[foe][s].vuln_foe >>= 16;
             }
         }
         // Reset points earned this turn tracker for cur
         pts_last_turn[cur] = 0;
         let mut sweets_used_this_turn = 0u8;
+        let mut gholdengo_used = false;
+        let mut guaranteed_heads = false;
 
         // Start-of-turn draw
         let drawn_id = draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
@@ -1988,15 +2621,39 @@ fn simulate_i32_impl<const RECORD: bool>(
             }
         }
 
+        // Helper check for Gholdengo B4a Luxury Coin (usable on Stadiums 10..12 AND Trainers!)
+        let mut has_gholdengo_st = false;
+        if !gholdengo_used {
+            for s in 0..4 {
+                if ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 15 && board[cur][s].card.ab_val == (12 | (1 << 8)) {
+                    has_gholdengo_st = true; break;
+                }
+            }
+        }
+
         // Once-per-turn Active Stadium effects (Fragrant Forest=9, Mesagoza=10, Abandoned Station=11, Arcade=12, Area Zero=13, Kid's Room=14)
         match stadium {
             9 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 9, 0, 0, &mut rng); }
-            10 => { let mut dh = false; if rng.flip_coin(&mut dh) { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng); } }
-            11 => { let mut dh = false; if rng.flip_coin(&mut dh) { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } }
-            12 => {
+            10 => {
                 let mut dh = false;
-                if rng.flip_coin(&mut dh) && rng.flip_coin(&mut dh) && rng.flip_coin(&mut dh) {
-                    while hand_len[cur] < 7 && lib_len[cur] > 0 { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
+                let prev_gh = has_gholdengo_st;
+                if rng.flip_one_reroll(&mut dh, &mut has_gholdengo_st) { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng); }
+                if prev_gh && !has_gholdengo_st { gholdengo_used = true; }
+            }
+            11 => {
+                let mut dh = false;
+                let prev_gh = has_gholdengo_st;
+                if rng.flip_one_reroll(&mut dh, &mut has_gholdengo_st) { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
+                if prev_gh && !has_gholdengo_st { gholdengo_used = true; }
+            }
+            12 => {
+                if hand_len[cur] < 7 && lib_len[cur] > 0 {
+                    let mut dh = false;
+                    let prev_gh = has_gholdengo_st;
+                    if rng.flip_all_heads_reroll(&mut dh, &mut has_gholdengo_st, 3) {
+                        while hand_len[cur] < 7 && lib_len[cur] > 0 { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
+                    }
+                    if prev_gh && !has_gholdengo_st { gholdengo_used = true; }
                 }
             }
             13 => {
@@ -2007,6 +2664,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                             hand_len[cur] -= 1;
                             hands[cur][hi] = hands[cur][hand_len[cur]];
                             if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = b; lib_len[cur] += 1; }
+                            shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                             draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
                             break;
                         }
@@ -2020,6 +2678,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let put_b = hands[cur][hand_len[cur] - 1];
                     hand_len[cur] -= 1;
                     if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = put_b; lib_len[cur] += 1; }
+                    shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                     search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 6, 0, 0, &mut rng);
                 }
             }
@@ -2028,7 +2687,12 @@ fn simulate_i32_impl<const RECORD: bool>(
 
         let mut energy_attached = turn == 1;
         let turn_etype: u8 = if turn >= 2 {
-            let mut et = pick_deck_etype(deck_emask[cur], &mut rng);
+            let mut et = if next_zone_scramble[cur] {
+                next_zone_scramble[cur] = false;
+                (rng.next_u32() & 7) as u8 // Porygon-Z Buggy Beam: next generated Energy changed to random type!
+            } else {
+                pick_deck_etype(deck_emask[cur], &mut rng)
+            };
             // Rainbow Cave (stadium == 1): once per turn re-roll Energy Zone if multi-color rolled unneeded type
             if stadium == 1 && deck_emask[cur].count_ones() >= 2 {
                 let mut et_wanted = false;
@@ -2057,10 +2721,13 @@ fn simulate_i32_impl<const RECORD: bool>(
         let mut retreated = false;
         let mut ability_used_mask: u8 = 0;
         let mut dmg_boost: i16 = 0;
+        let mut dmg_boost_fire: i16 = 0;
         let mut dmg_boost_ex: i16 = 0;
+        let mut dmg_boost_ex_f: i16 = 0;
         let mut named_boost: i16 = 0;
         let mut named_boost_h1: i32 = 0;
         let mut named_boost_h2: i32 = 0;
+        let mut named_flags: u8 = 0;
         let mut eevee_boost: i16 = 0;
         let mut retreat_discount: i32 = 0;
         let mut barry_disc: i32 = 0;
@@ -2069,8 +2736,6 @@ fn simulate_i32_impl<const RECORD: bool>(
         let mut iris_active = false;
         let mut iris_h1: i32 = 0;
         let mut drayden_bonus: i32 = 0;
-        let mut guaranteed_heads = false;
-        let mut gholdengo_used = false;
 
         let opp_gengar_lock = board[foe][0].occ && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 17 && board[foe][0].card.ab_val == 4;
         let opp_stad_lock = board[foe][0].occ && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 17 && board[foe][0].card.ab_val == 5;
@@ -2145,9 +2810,12 @@ fn simulate_i32_impl<const RECORD: bool>(
 
             // 3. Active Once-Per-Turn Abilities (ab_op: 3, 4, 8, 12(mode=2), 14, 16, 19)
             for s in 0..4 {
-                if !ab_active(&board, cur, s, stadium, turn) || (ability_used_mask & (1u8 << s)) != 0 { continue; }
+                if !ab_active(&board, cur, s, stadium, turn) { continue; }
                 let ab_op = board[cur][s].card.ab_op;
                 let ab_val = board[cur][s].card.ab_val;
+                // Dusknoir (ab_op=14, mode=5) & Vaporeon (ab_op=16, val=3) are UNLIMITED per turn!
+                let unlimited_ab = (ab_op == 14 && ((ab_val >> 8) & 0xff) == 5) || (ab_op == 16 && ab_val == 3);
+                if !unlimited_ab && (ability_used_mask & (1u8 << s)) != 0 { continue; }
                 let mut valid = false;
                 let mut extra_sc = 0i32;
                 let mut f1 = 6usize;
@@ -2156,7 +2824,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     3 => {
                         match ab_val {
                             1 => { valid = true; extra_sc = w[15] >> 1; }
-                            2 => { valid = board[cur][s].hp > 20 && (energy_discarded[cur] > 0 || points[foe] > 0 || turn >= 4); extra_sc = w[15] >> 1; }
+                            2 => { valid = board[cur][s].hp > 20 && e_cnt(ds.e_pack[cur], 1) > 0; extra_sc = w[15] >> 1; }
                             3 => { valid = board[cur][s].hp > 30; extra_sc = w[15]; }
                             4 => {
                                 // Giratina ex: ENDS TURN! Only use if we can't attack profitably this turn (or Turn 1)!
@@ -2171,7 +2839,8 @@ fn simulate_i32_impl<const RECORD: bool>(
                     }
                     4 => {
                         if ab_val == 2 {
-                            valid = board[cur][0].occ && (energy_discarded[cur] > 0 || points[foe] > 0 || turn >= 3);
+                            // Dragonair B4-117: Active must be Dragon type (8) + real discarded energy!
+                            valid = board[cur][0].occ && board[cur][0].card.has_type(8) && disc_e_total(&ds.e_pack, &ds.e_c, cur) > 0;
                             extra_sc = w[14] >> 1;
                         } else if ab_val == 3 {
                             // Leafeon ex: attach [G] to any [G] Pokémon
@@ -2188,8 +2857,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                         if board[foe][0].occ { valid = true; extra_sc = (w[21] * 35) / 100; f1 = 21; v1 = 0.35; }
                     }
                     12 => {
-                        if ((ab_val >> 8) & 0xff) == 2 && e_cnt(board[cur][s].e_pack, 1) > 0 && turn >= 2 {
-                            // Skeledirge: discard 1 [R] energy for +50 dmg this turn
+                        if ((ab_val >> 8) & 0xff) == 2 && e_cnt(board[cur][s].e_pack, 1) > 0 && turn >= 2
+                            && board[cur][0].occ && board[cur][0].card.has_type(1) {
+                            // Skeledirge: discard 1 [R] energy for +50 dmg to [R] attacks this turn
                             valid = true; extra_sc = w[10] >> 1; f1 = 10; v1 = 0.5;
                         }
                     }
@@ -2200,20 +2870,49 @@ fn simulate_i32_impl<const RECORD: bool>(
                             extra_sc = w[20] >> 1;
                         } else if !heal_blocked {
                             match mode {
-                                0 | 1 | 2 => {
+                                0 => {
                                     if board[cur][0].occ && board[cur][0].hp < board[cur][0].max_hp {
                                         valid = true; extra_sc = w[20] >> 1; f1 = 20; v1 = 0.5;
                                     }
                                 }
+                                1 => {
+                                    for k in 0..4 {
+                                        if board[cur][k].occ && board[cur][k].hp < board[cur][k].max_hp {
+                                            valid = true; extra_sc = w[20] >> 1; f1 = 20; v1 = 0.5; break;
+                                        }
+                                    }
+                                }
+                                2 => {
+                                    let tf = ((ab_val >> 16) & 0xff) as u8;
+                                    for k in 0..4 {
+                                        if board[cur][k].occ && (tf == 255 || board[cur][k].card.has_type(tf)) && board[cur][k].hp < board[cur][k].max_hp {
+                                            valid = true; extra_sc = w[20] >> 1; f1 = 20; v1 = 0.5; break;
+                                        }
+                                    }
+                                }
                                 3 => {
-                                    // Arboliva: heal 60 from damaged ex w/ energy, discard 1 energy
-                                    if board[cur][0].occ && board[cur][0].card.is_ex() && board[cur][0].energy > 0 && board[cur][0].max_hp - board[cur][0].hp >= 40 {
+                                    // Arboliva: heal 60 from any damaged ex w/ energy, discard 1 random energy
+                                    for k in 0..4 {
+                                        if board[cur][k].occ && board[cur][k].card.is_ex() && board[cur][k].energy > 0 && board[cur][k].max_hp - board[cur][k].hp >= 40 {
+                                            valid = true; extra_sc = w[20] >> 1; break;
+                                        }
+                                    }
+                                }
+                                4 => {
+                                    if s > 0 && board[cur][0].occ && board[cur][0].hp < board[cur][0].max_hp && board[cur][s].hp > 30 {
                                         valid = true; extra_sc = w[20] >> 1;
                                     }
                                 }
-                                4 | 5 => {
-                                    if board[cur][0].occ && board[cur][0].hp < board[cur][0].max_hp && board[cur][s].hp > 30 {
-                                        valid = true; extra_sc = w[20] >> 1;
+                                5 => {
+                                    // Dusknoir: move all damage from any other damaged ally to Dusknoir (self-KO legal if safe!)
+                                    let safe_self_ko = points[foe] + board[cur][s].card.prize < 3 && (s > 0 || count_bench(&board[cur]) > 0);
+                                    for k in 0..4 {
+                                        if k != s && board[cur][k].occ && board[cur][k].hp < board[cur][k].max_hp {
+                                            let miss = board[cur][k].max_hp - board[cur][k].hp;
+                                            if board[cur][s].hp > miss || (safe_self_ko && k == 0 && miss >= 60) {
+                                                valid = true; extra_sc = w[20] >> 1; break;
+                                            }
+                                        }
                                     }
                                 }
                                 _ => {}
@@ -2222,8 +2921,33 @@ fn simulate_i32_impl<const RECORD: bool>(
                     }
                     16 => {
                         match ab_val {
-                            1 | 5 | 6 | 7 => {
-                                if count_bench(&board[cur]) > 0 {
+                            1 => {
+                                // Solgaleo ex: Bench-only, switches ITSELF (`s`) with Active
+                                if s > 0 && board[cur][0].occ && (board[cur][0].hp < board[cur][0].max_hp / 2 || (board[cur][s].energy >= board[cur][0].energy && board[cur][s].card.power_q > board[cur][0].card.power_q)) {
+                                    valid = true; extra_sc = w[18] >> 1;
+                                }
+                            }
+                            5 => {
+                                // Celesteela: Active Ultra Beast <-> Benched Ultra Beast
+                                if board[cur][0].occ && board[cur][0].card.is_ub() {
+                                    let best_ub = best_bench_filtered(&board[cur], 4, 255, 0);
+                                    if best_ub < 4 && (board[cur][0].hp < board[cur][0].max_hp / 2 || (board[cur][best_ub].energy > board[cur][0].energy && board[cur][best_ub].card.power_q > board[cur][0].card.power_q)) {
+                                        valid = true; extra_sc = w[18] >> 1;
+                                    }
+                                }
+                            }
+                            6 => {
+                                // Greninja ex: Active [W] <-> any Bench
+                                if board[cur][0].occ && board[cur][0].card.has_type(2) && count_bench(&board[cur]) > 0 {
+                                    let best_b_s = best_bench_promote(&board[cur]);
+                                    if best_b_s < 4 && (board[cur][0].hp < board[cur][0].max_hp / 2 || (board[cur][best_b_s].energy > board[cur][0].energy && board[cur][best_b_s].card.power_q > board[cur][0].card.power_q)) {
+                                        valid = true; extra_sc = w[18] >> 1;
+                                    }
+                                }
+                            }
+                            7 => {
+                                // Revavroom: Active [M] <-> any Bench
+                                if board[cur][0].occ && board[cur][0].card.has_type(7) && count_bench(&board[cur]) > 0 {
                                     let best_b_s = best_bench_promote(&board[cur]);
                                     if best_b_s < 4 && (board[cur][0].hp < board[cur][0].max_hp / 2 || (board[cur][best_b_s].energy > board[cur][0].energy && board[cur][best_b_s].card.power_q > board[cur][0].card.power_q)) {
                                         valid = true; extra_sc = w[18] >> 1;
@@ -2237,7 +2961,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 if board[cur][0].occ && has_be { valid = true; extra_sc = w[14]; }
                             }
                             3 => {
-                                // Vaporeon: move 1 [W] energy from Benched [W] to Active [W]
+                                // Vaporeon: move 1 [W] energy from Benched [W] to Active [W] (unlimited/turn)
                                 let mut has_be = false;
                                 for bs in 1..4 { if board[cur][bs].occ && board[cur][bs].card.has_type(2) && e_cnt(board[cur][bs].e_pack, 2) > 0 { has_be = true; break; } }
                                 if board[cur][0].occ && board[cur][0].card.has_type(2) && has_be { valid = true; extra_sc = w[14]; }
@@ -2267,7 +2991,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                             4 => { valid = board[foe][0].occ && board[foe][0].card.stage == 0 && count_bench(&board[foe]) > 0; extra_sc = w[19] >> 1; }
                             6 | 7 | 8 | 10 => { valid = hand_len[cur] < 12 && (ab_val == 10 || lib_len[cur] > 0); extra_sc = w[8]; }
                             9 => { valid = hand_len[cur] >= 2 && lib_len[cur] > 0; extra_sc = w[8] >> 1; }
-                            11..=16 => { valid = board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn); extra_sc = w[12] >> 1; }
+                            11..=16 => { valid = board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, false); extra_sc = w[12] >> 1; }
                             17 => { valid = lib_len[foe] > 0; extra_sc = w[19] >> 2; }
                             18 => { valid = board[foe][0].occ && board[foe][0].tool_count() > 0; extra_sc = w[19] >> 1; }
                             19 => { valid = hand_len[foe] > 0; extra_sc = w[8] >> 1; }
@@ -2310,8 +3034,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                             3 => { playable = hand_len[foe] > 0 && hand_len[foe] + 1 >= hand_len[cur]; }
                             5 => {
                                 let mut hp = false; for k in 0..hand_len[cur] { if k != hi && hands[cur][k].is_pokemon == 1 { hp = true; break; } }
-                                let mut dp = false; for k in 0..lib_len[cur] { if libs[cur][k].is_pokemon == 1 { dp = true; break; } }
-                                playable = hp && dp;
+                                let mut dp = false; for k in 0..lib_len[cur] { if libs[cur][k].is_pokemon == 1 && !libs[cur][k].is_fossil() { dp = true; break; } }
+                                // Pokémon Communication (v1) needs hand poke + deck poke; May (v2) works with 0 hand pokes!
+                                playable = dp && (c.trn_val == 2 || hp);
                             }
                             6 => {
                                 let mut ok = false;
@@ -2339,9 +3064,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 let mut ok = false; for k in 0..lib_len[cur] { if libs[cur][k].matches_trn_hashes(c.trn_h1, c.trn_h2) { ok = true; break; } }
                                 playable = ok;
                             }
-                            20 => { playable = if c.trn_val == 1 { disc_basic_any[cur] > 0 } else { disc_basic_w[cur] > 0 }; }
-                            21 => { playable = disc_item[foe] > 0; }
+                            20 => {
+                                let dmode = if c.trn_val == 1 { 0 } else if c.trn_val == 2 { 1 } else { 2 };
+                                playable = has_discard_match(&ds, cur, dmode, 0);
+                            }
+                            21 => { playable = has_discard_match(&ds, foe, 3, c.name_hash); }
                             22 => { playable = hand_len[cur] >= 3 && lib_len[cur] > 0; } // Maintenance needs 2 other cards
+                            23 => { playable = lib_len[foe] > 0; } // Penny copies opp deck Supporter
                             _ => { playable = lib_len[cur] > 0; }
                         }
                         let inv = 5120 / (5 + hand_len[cur] as i32);
@@ -2413,15 +3142,21 @@ fn simulate_i32_impl<const RECORD: bool>(
                             5 => { playable = hand_len[foe] > 3; }
                             6 => { playable = hand_len[foe] > (3usize.saturating_sub(points[foe] as usize).max(1)); }
                             7 => { playable = hand_len[foe] > 4; }
-                            8 | 9 => { playable = hand_len[foe] > 0; }
+                            8 => { playable = hand_len[foe] > 0; }
+                            9 => { playable = hand_len[foe] > 0 || hand_len[cur] > 1; }
                             10 => {
                                 let mut ht = false;
                                 for s in 0..4 { if board[foe][s].occ && board[foe][s].tool_count() > 0 { ht = true; break; } }
+                                if !ht && c.trn_val == 2 {
+                                    for s in 0..4 { if board[cur][s].occ && board[cur][s].tool_count() > 0 { ht = true; break; } }
+                                }
                                 playable = ht;
                             }
                             11 => {
                                 let mut ht = stadium != 0;
-                                for s in 0..4 { if board[foe][s].occ && board[foe][s].tool_count() > 0 { ht = true; break; } }
+                                for pp in 0..2 {
+                                    for s in 0..4 { if board[pp][s].occ && board[pp][s].tool_count() > 0 { ht = true; break; } }
+                                }
                                 playable = ht;
                             }
                             12 => {
@@ -2441,9 +3176,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 for s in 0..4 { if board[foe][s].occ && board[foe][s].card.ab_op != 0 && board[foe][s].energy > 0 { ok = true; break; } }
                                 playable = ok;
                             }
-                            15 => { playable = board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn); }
+                            15 => { playable = board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, false); }
                             16 => { playable = board[foe][0].occ; }
-                            17 => { playable = disc_basic_any[foe] > 0 && count_bench(&board[foe]) < 3; }
+                            17 => { playable = has_discard_match(&ds, foe, 0, 0) && count_bench(&board[foe]) < 3; }
                             18 => { playable = count_bench(&board[foe]) < 3 && hand_len[foe] > 0; }
                             19 => {
                                 let mut be = false;
@@ -2451,19 +3186,24 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 playable = board[cur][0].occ && board[cur][0].card.has_psychic() && be;
                             }
                             20 => {
-                                // Bounce own active to hand (only if bench exists & active damaged & matches target!)
-                                if count_bench(&board[cur]) == 0 || !board[cur][0].occ || board[cur][0].hp >= board[cur][0].max_hp || board[cur][0].hp > 60 {
-                                    playable = false;
-                                } else {
-                                    let ac = board[cur][0].card;
-                                    playable = match c.trn_val {
-                                        1 => ac.matches_trn_hashes(c.trn_h1, c.trn_h2),
-                                        2 => ac.has_type(9),
-                                        3 => ac.has_type(2) && !ac.is_ex(),
-                                        4 => ac.is_future(),
+                                // v1 (Koga/Budding): Active only; v2 (Ilima)/v3 (Parasol Lady)/v4 (Prof. Turo): Active OR Bench!
+                                let mut ok = false;
+                                let max_s = if c.trn_val == 1 { 1 } else { 4 };
+                                for s in 0..max_s {
+                                    if !board[cur][s].occ { continue; }
+                                    if s == 0 && count_bench(&board[cur]) == 0 { continue; }
+                                    if board[cur][s].hp >= board[cur][s].max_hp || board[cur][s].hp > 60 { continue; }
+                                    let sc = board[cur][s].card;
+                                    let m = match c.trn_val {
+                                        1 => sc.matches_trn_hashes(c.trn_h1, c.trn_h2),
+                                        2 => sc.has_type(9),
+                                        3 => sc.has_type(2) && !sc.is_ex(),
+                                        4 => sc.is_future(),
                                         _ => false,
                                     };
+                                    if m { ok = true; break; }
                                 }
+                                playable = ok;
                             }
                             _ => { playable = false; }
                         }
@@ -2542,7 +3282,28 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 sc += w[4] + ((w[13] * 45) + (w[15] * 35)) / 100; f1 = 4; v1 = 1.0;
                             }
                             2 => {
-                                playable = turn >= 2 && evo_lock[cur] == 0 && lib_len[cur] > 0;
+                                // Quick-Grow Extract (v=0): [G], turn>=2, turn_placed<turn; Wallace (v=50): [W], max_hp<=50, T1 & same-turn ALLOWED!
+                                let tf = (c.trn_cond.saturating_sub(1)) as u8;
+                                let is_wallace = c.trn_val > 0;
+                                let max_hp_lim = if is_wallace { c.trn_val as i16 } else { 999 };
+                                let mut ok = false;
+                                if evo_lock[cur] == 0 && lib_len[cur] > 0 && (is_wallace || turn >= 2) {
+                                    for s in 0..4 {
+                                        if !board[cur][s].occ || (s == 0 && opp_aero_lock) { continue; }
+                                        if !is_wallace && board[cur][s].turn_placed >= turn { continue; }
+                                        let bc = board[cur][s].card;
+                                        if !bc.has_type(tf) || board[cur][s].max_hp > max_hp_lim { continue; }
+                                        for li in 0..lib_len[cur] {
+                                            let evc = libs[cur][li];
+                                            let evo_ok = evc.evo_group == 0 || bc.evo_group == 0 || bc.evo_group == evc.evo_group;
+                                            if evc.is_pokemon == 1 && evc.stage == bc.stage + 1 && evo_ok && evc.has_type(tf) {
+                                                ok = true; break;
+                                            }
+                                        }
+                                        if ok { break; }
+                                    }
+                                }
+                                playable = ok;
                                 sc += w[4]; f1 = 4; v1 = 0.8;
                             }
                             3 => {
@@ -2553,6 +3314,19 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 playable = count_bench(&board[cur]) > 0 && board[cur][0].occ && match c.trn_val {
                                     1 => board[cur][0].hp < board[cur][0].max_hp,
                                     2 => board[cur][0].card.stage == 1,
+                                    3 => {
+                                        // Rising Star (C1-130): >= 3 distinct Pokémon types on own board!
+                                        let mut tmask = 0u32;
+                                        for s in 0..4 {
+                                            if board[cur][s].occ {
+                                                let tc1 = board[cur][s].card.type_code;
+                                                let tc2 = board[cur][s].card.type2_code;
+                                                if tc1 < 10 { tmask |= 1u32 << tc1; }
+                                                if tc2 < 10 { tmask |= 1u32 << tc2; }
+                                            }
+                                        }
+                                        tmask.count_ones() >= 3
+                                    }
                                     _ => true,
                                 };
                                 sc += w[18] >> 1; f1 = 18; v1 = 0.5;
@@ -2571,23 +3345,23 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 playable = ok;
                                 sc += ((w[13] * 45) + (w[15] * 35)) / 100; f1 = 15; v1 = 0.5;
                             }
-                            8 => { playable = board[cur][0].occ && board[cur][0].card.has_type(1) && (energy_discarded[cur] > 0 || points[foe] > 0 || turn >= 5); sc += w[15] >> 1; }
+                            8 => { playable = board[cur][0].occ && board[cur][0].card.has_type(1) && e_cnt(ds.e_pack[cur], 1) > 0; sc += w[15] >> 1; }
                             9 => {
                                 let mut hub = false;
                                 for s in 0..4 { if board[cur][s].occ && board[cur][s].card.is_ub() { hub = true; break; } }
-                                playable = points[foe] >= 1 && hub && (energy_discarded[cur] > 0 || turn >= 4);
+                                playable = points[foe] >= 1 && hub && disc_e_total(&ds.e_pack, &ds.e_c, cur) > 0;
                                 sc += w[15];
                             }
                             10 => {
                                 let mut hn = false;
                                 for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { hn = true; break; } }
-                                playable = hn && (energy_discarded[cur] > 0 || points[foe] > 0 || turn >= 5);
+                                playable = hn && e_cnt(ds.e_pack[cur], 3) > 0;
                                 sc += w[15];
                             }
                             11 => {
                                 let mut ha = false;
                                 for s in 0..4 { if board[cur][s].occ && board[cur][s].card.is_ancient() { ha = true; break; } }
-                                playable = ha && (energy_discarded[cur] > 0 || points[foe] > 0 || turn >= 4);
+                                playable = ha && disc_e_total(&ds.e_pack, &ds.e_c, cur) > 0;
                                 sc += w[15];
                             }
                             12 | 13 => {
@@ -2720,25 +3494,28 @@ fn simulate_i32_impl<const RECORD: bool>(
                 }
             }
 
-            // 7. Dual-Attack Selection
+            // 7. Dual-Attack Selection (+ Memory Light tool 28 / Celebi ab_op=15 val=10 prev_card attacks!)
             let cant_atk = board[cur][0].occ && (board[cur][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP)) != 0;
             if turn >= 2 && board[cur][0].occ && !cant_atk {
                 let atk_c = board[cur][0].card;
+                let can_prev_atk = board[cur][0].has_prev && (board[cur][0].has_tool(28) || (ab_active(&board, cur, 0, stadium, turn) && atk_c.ab_op == 15 && atk_c.ab_val == 10));
+                let max_ai: usize = if can_prev_atk { 4 } else { 2 };
                 let my_barry = if barry_disc > 0 && atk_c.matches_trn_hashes(barry_h1, barry_h2) { barry_disc } else { 0 };
-                for ai in 0..2usize {
+                for ai in 0..max_ai {
                     if ai == 0 && (board[cur][0].status & ST_CANT_USE_A1) != 0 { continue; }
                     if ai == 1 && (board[cur][0].status & ST_CANT_USE_A2) != 0 { continue; }
-                    let (ac, aec, aet, af, ad, ao1, av1, ao2, aaux) = if ai == 0 {
-                        (atk_c.a1_cost, atk_c.a1_ecost, atk_c.a1_eff_etype, atk_c.a1_flags, atk_c.a1_dmg, atk_c.a1_op1, atk_c.a1_val1, atk_c.a1_op2, atk_c.a1_aux)
+                    let src_a = if ai < 2 { atk_c } else { board[cur][0].prev_card };
+                    let (ac, aec, aet, af, ad, ao1, av1, ao2, av2, aaux) = if (ai & 1) == 0 {
+                        (src_a.a1_cost, src_a.a1_ecost, src_a.a1_eff_etype, src_a.a1_flags, src_a.a1_dmg, src_a.a1_op1, src_a.a1_val1, src_a.a1_op2, src_a.a1_val2, src_a.a1_aux)
                     } else {
-                        (atk_c.a2_cost, atk_c.a2_ecost, atk_c.a2_eff_etype, atk_c.a2_flags, atk_c.a2_dmg, atk_c.a2_op1, atk_c.a2_val1, atk_c.a2_op2, atk_c.a2_aux)
+                        (src_a.a2_cost, src_a.a2_ecost, src_a.a2_eff_etype, src_a.a2_flags, src_a.a2_dmg, src_a.a2_op1, src_a.a2_val1, src_a.a2_op2, src_a.a2_val2, src_a.a2_aux)
                     };
                     if !can_pay_attack(&board, cur, foe, ac, aec, af, my_barry, lib_len[cur], hand_len[cur], stadium, turn) { continue; }
                     let (raw_d, is_special) = eval_live_attack_dmg_v3(
                         &board, cur, foe, ac, aec, aet, ad, ao1, av1, aaux,
                         &hands, &hand_len, &libs, &lib_len,
                         supporter_used, &ko_last_turn, &points, &pts_last_turn, &ko_count,
-                        &sweets_used_last, &sweets_total, &disc_poke, &disc_poke_p, &disc_item, &disc_supp, &disc_quick_grow, &disc_volbeat,
+                        &sweets_used_last, &sweets_total, &ds.poke, &ds.poke_p, &ds.item, &ds.supp, &ds.quick_grow, &ds.volbeat,
                         stadium, turn,
                     );
                     if raw_d <= 0 && !is_special && ao1 == 0 && ao2 == 0 { continue; }
@@ -2746,8 +3523,8 @@ fn simulate_i32_impl<const RECORD: bool>(
                     if active_ex_blocked && !ign_eff && !is_special && ao1 != 8 && ao1 != 13 && ao1 != 18 && ao1 != 1 && ao2 == 0 { continue; }
 
                     let (mod_net, _) = calc_passive_dmg_mods(
-                        &board, cur, foe, af, raw_d, dmg_boost, dmg_boost_ex,
-                        named_boost, named_boost_h1, named_boost_h2, eevee_boost, cur_team_boost,
+                        &board, cur, foe, af, raw_d, dmg_boost, dmg_boost_fire, dmg_boost_ex, dmg_boost_ex_f,
+                        named_boost, named_boost_h1, named_boost_h2, named_flags, eevee_boost, cur_team_boost, cur_team_boost_type,
                         points[cur], stadium, team_shield[foe], team_shield_type[foe], turn,
                     );
                     n_opts += 1;
@@ -2756,7 +3533,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let eff_b = if ao1 != 0 || ao2 != 0 { w[12] } else { 0 };
                     let snipe_b = if ao1 == 8 || ao2 == 8 { w[21] >> 1 } else { 0 };
                     let has_disc = ao1 == 10 || ao2 == 10;
-                    let heavy_rec = (ao1 == 9 && (av1 & 0xff) >= 40) || (ao2 == 9 && (atk_c.a1_val2 & 0xff) >= 40);
+                    let heavy_rec = (ao1 == 9 && (av1 & 0xff) >= 40) || (ao2 == 9 && (av2 & 0xff) >= 40);
                     let pen = if has_disc && !ko_b { (w[15] >> 2).max(0) } else if heavy_rec && board[cur][0].hp <= 50 { w[11] >> 1 } else { 0 };
                     let sc = w[9] + (((total_dmg as i32) * w[10]) / 100) + (if ko_b { w[11] } else { 0 }) + eff_b + snipe_b + ((atk_c.bonus_q * 40) / 100) - pen;
                     if sc > best_score {
@@ -2779,18 +3556,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                 }
                 1 => {
                     let c = hands[cur][best_a];
-                    let mut bonus_hp: i16 = if stadium == 3 && c.stage == 0 { 20 } else { 0 };
-                    // Lilligant (+20 HP to all [G])
-                    if c.has_type(0) {
-                        for k in 0..4 {
-                            if ab_active(&board, cur, k, stadium, turn) && board[cur][k].card.ab_op == 18 && board[cur][k].card.ab_val == 20 {
-                                bonus_hp += 20;
-                            }
-                        }
-                    }
-                    board[cur][best_b] = Slot { occ: true, card: c, hp: c.hp + bonus_hp, max_hp: c.hp + bonus_hp, turn_placed: turn, ..Slot::default() };
+                    board[cur][best_b] = Slot { occ: true, card: c, hp: c.hp, max_hp: c.hp, turn_placed: turn, ..Slot::default() };
                     hand_len[cur] -= 1;
                     hands[cur][best_a] = hands[cur][hand_len[cur]];
+                    sync_team_hp(&mut board, cur, stadium, turn);
+                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                     if RECORD { push_replay_step(turn, cur, 4, c.slot_id as i32, best_b as i32, 0, &points, &board, &hand_len, &lib_len); }
                     // On-Bench Triggers (ab_op == 6)
                     if ab_active(&board, cur, best_b, stadium, turn) && c.ab_op == 6 {
@@ -2808,8 +3578,12 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                     }
                                     board[cur][best_b] = dst_tmp;
+                                    board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
+                                    board[cur][0].stack_boost = 0;
+                                    board[cur][0].vuln_foe = 0;
                                     board[cur].swap(0, best_b);
                                     board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                                     if RECORD { push_replay_step(turn, cur, 7, c.slot_id as i32, 0, 6 | ((tot_e as i32) << 8), &points, &board, &hand_len, &lib_len); }
                                 }
                             }
@@ -2819,6 +3593,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if pick < 4 {
                                         board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
                                         board[foe][0].stack_boost = 0;
+                                        board[foe][0].vuln_foe = 0;
                                         board[foe].swap(0, pick);
                                         board[foe][0].status &= !ST_HAS_ATTACKED;
                                         if RECORD { push_replay_step(turn, cur, 7, c.slot_id as i32, best_b as i32, 7 | (1 << 8), &points, &board, &hand_len, &lib_len); }
@@ -2837,135 +3612,64 @@ fn simulate_i32_impl<const RECORD: bool>(
                 }
                 2 => {
                     let c = hands[cur][best_a];
-                    let dmg_taken = (board[cur][best_b].max_hp - board[cur][best_b].hp).max(0);
-                    let bhp = tool_hp_bonus(board[cur][best_b].tool, &c) + tool_hp_bonus(board[cur][best_b].tool2, &c);
-                    let mut extra_ab_hp: i16 = 0;
-                    if c.has_type(0) {
-                        for k in 0..4 {
-                            if ab_active(&board, cur, k, stadium, turn) && board[cur][k].card.ab_op == 18 && board[cur][k].card.ab_val == 20 { extra_ab_hp += 20; }
-                        }
-                    }
-                    if c.ab_op == 18 && c.ab_val == 99 {
-                        let cnt_hp = if c.ab_trn_etype < 8 { e_cnt(board[cur][best_b].e_pack, c.ab_trn_etype as u32) } else { board[cur][best_b].energy as i32 };
-                        extra_ab_hp += (cnt_hp as i16) * 30;
-                    }
+                    let old_c = board[cur][best_b].card;
+                    board[cur][best_b].has_prev = true;
+                    board[cur][best_b].prev_card = old_c;
                     board[cur][best_b].card = c;
-                    board[cur][best_b].max_hp = c.hp + bhp + extra_ab_hp;
-                    board[cur][best_b].hp = (board[cur][best_b].max_hp - dmg_taken).max(10);
                     board[cur][best_b].status &= !ST_SPECIAL_MASK;
                     board[cur][best_b].turn_placed = turn;
+                    ability_used_mask &= !(1u8 << best_b);
                     hand_len[cur] -= 1;
                     hands[cur][best_a] = hands[cur][hand_len[cur]];
+                    sync_team_hp(&mut board, cur, stadium, turn);
+                    cure_status_immunity_team(&mut board, cur, stadium, turn);
 
-                    // Lilligant entering play gives +20 HP to existing [G] allies
-                    if c.ab_op == 18 && c.ab_val == 20 {
-                        for k in 0..4 {
-                            if board[cur][k].occ && board[cur][k].card.has_type(0) {
-                                board[cur][k].max_hp += 20;
-                                board[cur][k].hp += 20;
-                            }
-                        }
-                    }
-
-                    let mut evo_trig = 0i32;
-                    if c.ab_op == 5 {
-                        evo_trig = c.ab_val;
-                        match c.ab_val {
-                            1 => { if board[cur][0].occ && board[cur][0].card.has_type(1) { slot_add_e(&mut board[cur][0], c.ab_trn_etype as u32, 1); } }
-                            2 => {
-                                draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
-                                draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
-                            }
-                            3 => {
-                                for bs in 1..4 {
-                                    if !board[cur][bs].occ {
-                                        for li in 0..lib_len[cur] {
-                                            if libs[cur][li].is_pokemon == 1 && libs[cur][li].stage == 1 && libs[cur][li].evo_group == c.evo_group {
-                                                let clone_c = libs[cur][li];
-                                                lib_len[cur] -= 1;
-                                                libs[cur][li] = libs[cur][lib_len[cur]];
-                                                board[cur][bs] = Slot { occ: true, card: clone_c, hp: clone_c.hp, max_hp: clone_c.hp, turn_placed: turn, ..Slot::default() };
-                                                break;
-                                            }
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                            4 | 5 => {
-                                let d_amt = if c.ab_val == 5 { 30 } else { 20 };
-                                if board[foe][0].occ {
-                                    board[foe][0].hp -= d_amt;
-                                    handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
-                                }
-                            }
-                            6 => {
-                                shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe, &mut rng);
-                                let want = (3usize.saturating_sub(points[foe] as usize)).max(1);
-                                for _ in 0..want { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe); }
-                            }
-                            8 => { if board[foe][0].occ && rng.flip_coin(&mut guaranteed_heads) { apply_status(&mut board, foe, 0, ST_PARALYZE, stadium, turn, false); } }
-                            9 => {
-                                let lim = 4usize.min(lib_len[cur]);
-                                let mut taken = 0usize;
-                                for _ in 0..lim {
-                                    if lib_len[cur] == 0 { break; }
-                                    let top = libs[cur][lib_len[cur] - 1 - taken];
-                                    if top.is_item() && hand_len[cur] < 12 {
-                                        let idx_t = lib_len[cur] - 1 - taken;
-                                        lib_len[cur] -= 1;
-                                        libs[cur][idx_t] = libs[cur][lib_len[cur]];
-                                        hands[cur][hand_len[cur]] = top;
-                                        hand_len[cur] += 1;
-                                    } else { taken += 1; }
-                                }
-                            }
-                            10 => {
-                                if board[foe][0].occ && board[foe][0].energy > 0 {
-                                    slot_rem_any_e(&mut board[foe][0], 1, 0); energy_discarded[foe] = 1;
-                                }
-                            }
-                            12 => {
-                                if !heal_blocked {
-                                    for s in 0..4 {
-                                        if board[cur][s].occ && board[cur][s].card.has_type(2) && board[cur][s].hp < board[cur][s].max_hp {
-                                            board[cur][s].hp = (board[cur][s].hp + 60).min(board[cur][s].max_hp); break;
-                                        }
-                                    }
-                                }
-                            }
-                            13 => { apply_status(&mut board, foe, 0, ST_POISON | ST_BURN, stadium, turn, false); }
-                            14 => {
-                                if board[foe][0].occ && board[foe][0].energy > 0 {
-                                    let mut src_f = board[foe][0];
-                                    let mut dst_c = board[cur][best_b];
-                                    slot_move_typed_e(&mut src_f, &mut dst_c, 255, 1);
-                                    board[foe][0] = src_f;
-                                    board[cur][best_b] = dst_c;
-                                }
-                            }
-                            15 => { board[cur][best_b].status |= ST_INVULN; }
-                            _ => {}
-                        }
-                    }
+                    let evo_trig = exec_on_evolve_ab5(
+                        &c, cur, foe, best_b, stadium, turn, heal_blocked, &mut guaranteed_heads,
+                        &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
+                        &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng,
+                    );
                     if RECORD { push_replay_step(turn, cur, 5, c.slot_id as i32, best_b as i32, evo_trig, &points, &board, &hand_len, &lib_len); }
-                    if points[cur] >= 3 || !board[foe][0].occ {
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
                         *points_out = points;
-                        return finish_game(if cur == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                     }
                 }
                 3 => {
-                    let c = hands[cur][best_a];
+                    let mut c = hands[cur][best_a];
                     hand_len[cur] -= 1;
                     hands[cur][best_a] = hands[cur][hand_len[cur]];
                     if c.is_supporter() { supporter_used = true; }
-                    if !c.is_tool() && !c.is_stadium() {
-                        record_discard_card(&c, cur, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                    let is_lucky_ice_pop = c.trn_kind == 2 && c.trn_sub == 8;
+                    if !c.is_tool() && !c.is_stadium() && !is_lucky_ice_pop {
+                        record_discard_card(&c, cur, &mut ds);
                     }
+                    let orig_slot_id = c.slot_id as i32;
+                    let orig_trn_kind = c.trn_kind as i32;
                     let mut rep_val = c.trn_val;
                     let mut end_turn_now = false;
 
-                    // Helper closure check for Gholdengo B4a Luxury Coin (reroll trainer coin flip once)
+                    // Penny (k1_s23): pick a random Supporter (excluding Penny) from opponent's deck and execute its effect!
+                    let mut skip_exec = false;
+                    if c.trn_kind == 1 && c.trn_sub == 23 {
+                        let mut pick_pos = 20usize;
+                        let mut matches = 0u32;
+                        for li in 0..lib_len[foe] {
+                            let lc = libs[foe][li];
+                            if lc.is_supporter() && !(lc.trn_kind == 1 && lc.trn_sub == 23) {
+                                matches += 1;
+                                if (rng.next_u32() % matches) == 0 { pick_pos = li; }
+                            }
+                        }
+                        if pick_pos < lib_len[foe] {
+                            c = libs[foe][pick_pos];
+                        } else {
+                            skip_exec = true;
+                        }
+                    }
+
+                    // Helper check for Gholdengo B4a Luxury Coin (reroll trainer coin flip once)
                     let mut has_gholdengo = false;
                     if !gholdengo_used {
                         for s in 0..4 {
@@ -2974,7 +3678,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                             }
                         }
                     }
+                    let gh_before = has_gholdengo;
 
+                    if !skip_exec {
                     match c.trn_kind {
                         1 => {
                             match c.trn_sub {
@@ -2993,21 +3699,41 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     for _ in 0..fn_ { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe); }
                                 }
                                 5 => {
-                                    let cnt = c.trn_val.clamp(1, 2);
-                                    let mut got = 0;
-                                    for _ in 0..cnt {
-                                        if search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng) { got += 1; }
-                                    }
-                                    for _ in 0..got {
+                                    if c.trn_val == 1 {
+                                        // Pokémon Communication: put 1 hand Pokémon into deck -> shuffle -> search 1 random Pokémon!
+                                        let mut put = false;
                                         for k in 0..hand_len[cur] {
                                             if hands[cur][k].is_pokemon == 1 {
                                                 let pb = hands[cur][k];
                                                 hand_len[cur] -= 1;
                                                 hands[cur][k] = hands[cur][hand_len[cur]];
                                                 if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = pb; lib_len[cur] += 1; }
+                                                put = true;
                                                 break;
                                             }
                                         }
+                                        if put {
+                                            shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                            search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng);
+                                        }
+                                    } else {
+                                        // May (v=2): search up to 2 random Pokémon -> put back `got` hand Pokémon -> shuffle!
+                                        let mut got = 0;
+                                        for _ in 0..2 {
+                                            if search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng) { got += 1; }
+                                        }
+                                        for _ in 0..got {
+                                            for k in 0..hand_len[cur] {
+                                                if hands[cur][k].is_pokemon == 1 {
+                                                    let pb = hands[cur][k];
+                                                    hand_len[cur] -= 1;
+                                                    hands[cur][k] = hands[cur][hand_len[cur]];
+                                                    if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = pb; lib_len[cur] += 1; }
+                                                    break;
+                                                }
+                                            }
+                                        }
+                                        shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                     }
                                 }
                                 6 => {
@@ -3016,15 +3742,38 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 7 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 3, 0, 0, &mut rng); }
                                 8 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 4, 0, 0, &mut rng); }
-                                9 => { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } // Serena's Choice top 3 pick 1
+                                9 => {
+                                    // Serena's Choice: look at top 3, pick best 1 into hand, shuffle remaining back into deck!
+                                    let lim = 3usize.min(lib_len[cur]);
+                                    if lim > 0 && hand_len[cur] < 12 {
+                                        let mut top_c = [CompactCard::default(); 3];
+                                        for k in 0..lim {
+                                            lib_len[cur] -= 1;
+                                            top_c[k] = libs[cur][lib_len[cur]];
+                                        }
+                                        let mut best_k = 0usize;
+                                        let mut best_v = -99999i32;
+                                        for k in 0..lim {
+                                            let v = top_c[k].power_q + top_c[k].bonus_q + if top_c[k].is_supporter() { 512 } else { 0 };
+                                            if v > best_v { best_v = v; best_k = k; }
+                                        }
+                                        hands[cur][hand_len[cur]] = top_c[best_k];
+                                        hand_len[cur] += 1;
+                                        for k in 0..lim {
+                                            if k != best_k && lib_len[cur] < 20 {
+                                                libs[cur][lib_len[cur]] = top_c[k];
+                                                lib_len[cur] += 1;
+                                            }
+                                        }
+                                        shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                    }
+                                }
                                 10 => {
-                                    let mut h = rng.flip_coin(&mut guaranteed_heads);
-                                    if !h && has_gholdengo { gholdengo_used = true; h = rng.flip_coin(&mut guaranteed_heads); }
+                                    let h = rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo);
                                     search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, if h { 5 } else { 6 }, 0, 0, &mut rng);
                                 }
                                 11 => {
-                                    let mut h = rng.flip_coin(&mut guaranteed_heads);
-                                    if !h && has_gholdengo { gholdengo_used = true; h = rng.flip_coin(&mut guaranteed_heads); }
+                                    let h = rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo);
                                     if h { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 5, 0, 0, &mut rng); }
                                 }
                                 12 => {
@@ -3034,30 +3783,42 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 13 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 7, 0, 0, &mut rng); }
                                 14 | 15 | 16 => {
+                                    // Sightseer / Traveling Merchant / Puppy-Loving Girl: top 4, take matching, shuffle rest into deck!
                                     let lim = 4usize.min(lib_len[cur]);
-                                    let mut skip = 0usize;
+                                    let mut kept = [CompactCard::default(); 4];
+                                    let mut kn = 0usize;
                                     for _ in 0..lim {
-                                        if lib_len[cur] <= skip { break; }
-                                        let idx_t = lib_len[cur] - 1 - skip;
-                                        let top = libs[cur][idx_t];
+                                        lib_len[cur] -= 1;
+                                        let top = libs[cur][lib_len[cur]];
                                         let ok = if c.trn_sub == 14 { top.is_pokemon == 1 && top.stage == 1 }
                                             else if c.trn_sub == 15 { top.is_tool() }
                                             else { top.has_puppy() };
                                         if ok && hand_len[cur] < 12 {
-                                            lib_len[cur] -= 1;
-                                            libs[cur][idx_t] = libs[cur][lib_len[cur]];
                                             hands[cur][hand_len[cur]] = top;
                                             hand_len[cur] += 1;
-                                        } else { skip += 1; }
+                                        } else {
+                                            kept[kn] = top;
+                                            kn += 1;
+                                        }
                                     }
+                                    for k in 0..kn {
+                                        if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = kept[k]; lib_len[cur] += 1; }
+                                    }
+                                    shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                 }
                                 17 => {
+                                    // Mythical Slab: if top card is [P] Pokémon -> hand, ELSE put on BOTTOM of deck!
                                     if lib_len[cur] > 0 {
                                         let top = libs[cur][lib_len[cur] - 1];
                                         if top.is_pokemon == 1 && top.has_type(4) && hand_len[cur] < 12 {
                                             lib_len[cur] -= 1;
                                             hands[cur][hand_len[cur]] = top;
                                             hand_len[cur] += 1;
+                                        } else if lib_len[cur] > 1 {
+                                            for i in (1..lib_len[cur]).rev() {
+                                                libs[cur][i] = libs[cur][i - 1];
+                                            }
+                                            libs[cur][0] = top;
                                         }
                                     }
                                 }
@@ -3067,35 +3828,36 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 19 => {
-                                    for _ in 0..5 {
-                                        if rng.flip_coin(&mut guaranteed_heads) {
-                                            search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 11, 0, 0, &mut rng);
-                                        } else { break; }
+                                    let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_gholdengo, 5);
+                                    for _ in 0..h {
+                                        search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 11, 0, 0, &mut rng);
                                     }
                                 }
                                 20 => {
-                                    // Recover Basic / [W] from discard (approximate by cloning a deck Basic into hand if disc > 0)
-                                    let deck_ref = if cur == 0 { d0 } else { d1 };
+                                    // Celestic Town Elder (v1: Basic), Fishing Net (v2: Basic [W]), Fisher (v3: flip 3, any [W] Pokémon!)
+                                    let dmode = if c.trn_val == 1 { 0 } else if c.trn_val == 2 { 1 } else { 2 };
                                     let want_n = if c.trn_val == 3 {
-                                        let mut h = 0; for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } } h
+                                        rng.flip_n_reroll(&mut guaranteed_heads, &mut has_gholdengo, 3)
                                     } else { 1 };
-                                    let mut got = 0;
-                                    for k in 0..20 {
-                                        if got >= want_n || hand_len[cur] >= 12 { break; }
-                                        let ok = if c.trn_val == 1 { deck_ref[k].is_pokemon == 1 && deck_ref[k].stage == 0 && !deck_ref[k].is_fossil() }
-                                            else { deck_ref[k].is_pokemon == 1 && deck_ref[k].has_type(2) && (c.trn_val == 3 || deck_ref[k].stage == 0) };
-                                        if ok { hands[cur][hand_len[cur]] = deck_ref[k]; hand_len[cur] += 1; got += 1; }
+                                    for _ in 0..want_n {
+                                        if hand_len[cur] >= 12 { break; }
+                                        if let Some(rc) = recover_discard_card(&mut ds, cur, dmode, 0, &mut rng) {
+                                            hands[cur][hand_len[cur]] = rc;
+                                            hand_len[cur] += 1;
+                                        } else { break; }
                                     }
                                 }
                                 21 => {
-                                    // TR Thieving Machine: copy an Item from opp deck into hand
-                                    let o_ref = if foe == 0 { d0 } else { d1 };
-                                    for k in 0..20 {
-                                        if o_ref[k].is_item() && hand_len[cur] < 12 { hands[cur][hand_len[cur]] = o_ref[k]; hand_len[cur] += 1; break; }
+                                    // TR Thieving Machine: recover real Item from opp discard (excluding self)
+                                    if hand_len[cur] < 12 {
+                                        if let Some(rc) = recover_discard_card(&mut ds, foe, 3, c.name_hash, &mut rng) {
+                                            hands[cur][hand_len[cur]] = rc;
+                                            hand_len[cur] += 1;
+                                        }
                                     }
                                 }
                                 22 => {
-                                    // Maintenance: shuffle 2 hand cards -> draw 1
+                                    // Maintenance: shuffle 2 hand cards into deck -> shuffle -> draw 1!
                                     for _ in 0..2 {
                                         if hand_len[cur] > 0 {
                                             hand_len[cur] -= 1;
@@ -3103,9 +3865,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = pb; lib_len[cur] += 1; }
                                         }
                                     }
+                                    shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                     draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
                                 }
-                                23 => { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } // Penny approx
                                 _ => {}
                             }
                         }
@@ -3123,25 +3885,44 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 6 => { if board[cur][0].occ { board[cur][0].status &= !ST_SPECIAL_MASK; } }
                                 7 => {
+                                    // Big Malasada: heal 10 Active & cure 1 random Special Condition!
                                     if board[cur][0].occ {
                                         if !heal_blocked { board[cur][0].hp = (board[cur][0].hp + 10).min(board[cur][0].max_hp); }
-                                        board[cur][0].status &= !ST_SPECIAL_MASK;
+                                        cure_one_random_status(&mut board[cur][0], &mut rng);
                                     }
                                 }
                                 8 => {
-                                    // Lucky Ice Pop: heal 20 Active, coin heads return to hand!
+                                    // Lucky Ice Pop: heal 20 Active, coin heads return to hand (do NOT discard if heads!)
+                                    let mut returned = false;
                                     if !heal_blocked && board[cur][0].occ && board[cur][0].hp < board[cur][0].max_hp {
                                         board[cur][0].hp = (board[cur][0].hp + 20).min(board[cur][0].max_hp);
-                                        let mut h = rng.flip_coin(&mut guaranteed_heads);
-                                        if !h && has_gholdengo { gholdengo_used = true; h = rng.flip_coin(&mut guaranteed_heads); }
-                                        if h && hand_len[cur] < 12 { hands[cur][hand_len[cur]] = c; hand_len[cur] += 1; }
+                                        let h = rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo);
+                                        if h && hand_len[cur] < 12 {
+                                            hands[cur][hand_len[cur]] = c;
+                                            hand_len[cur] += 1;
+                                            returned = true;
+                                        }
+                                    }
+                                    if !returned && is_lucky_ice_pop {
+                                        record_discard_card(&c, cur, &mut ds);
                                     }
                                 }
                                 9 => {
-                                    // Sweet Honey: flip until tails * 20
-                                    let mut h = 0i16;
-                                    for _ in 0..6 { if rng.flip_coin(&mut guaranteed_heads) { h += 20; } else { break; } }
-                                    if !heal_blocked && board[cur][0].occ && h > 0 { board[cur][0].hp = (board[cur][0].hp + h).min(board[cur][0].max_hp); }
+                                    // Sweet Honey: flip until tails * 20, heal any damaged own Pokémon (with Gholdengo reroll!)
+                                    let h = (rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_gholdengo, 6) * 20) as i16;
+                                    if !heal_blocked && h > 0 {
+                                        let mut best_s = 4usize;
+                                        let mut best_miss = 0i16;
+                                        for s in 0..4 {
+                                            if board[cur][s].occ {
+                                                let miss = board[cur][s].max_hp - board[cur][s].hp;
+                                                if miss > best_miss { best_miss = miss; best_s = s; }
+                                            }
+                                        }
+                                        if best_s < 4 {
+                                            board[cur][best_s].hp = (board[cur][best_s].hp + h).min(board[cur][best_s].max_hp);
+                                        }
+                                    }
                                     rep_val = h as i32;
                                 }
                                 15 => {
@@ -3162,7 +3943,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             board[cur][s].hp += mv;
                                             if board[foe][0].occ {
                                                 board[foe][0].hp -= mv;
-                                                handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                                handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                             }
                                             break;
                                         }
@@ -3193,14 +3974,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             let h = (c.trn_val as i16).min(board[cur][best_s].max_hp);
                                             board[cur][best_s].hp = (board[cur][best_s].hp + h).min(board[cur][best_s].max_hp);
                                             if c.trn_sub == 10 {
-                                                let keep = board[cur][best_s].card.a1_ecost | board[cur][best_s].card.a2_ecost;
-                                                slot_rem_any_e(&mut board[cur][best_s], 1, keep);
-                                                energy_discarded[cur] = 1;
+                                                slot_rem_rand_e_disc(&mut board[cur][best_s], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, cur);
                                             } else if c.trn_sub == 11 {
-                                                slot_rem_typed_e(&mut board[cur][best_s], 4, 2);
-                                                energy_discarded[cur] = 1;
+                                                slot_rem_typed_e_disc(&mut board[cur][best_s], 4, 2, &mut ds.e_pack, &mut ds.e_c, cur);
                                             } else if c.trn_sub == 12 {
-                                                if board[cur][best_s].energy > 0 { energy_discarded[cur] = 1; }
+                                                record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &board[cur][best_s]);
                                                 slot_clear_e(&mut board[cur][best_s]);
                                             }
                                         }
@@ -3214,17 +3992,17 @@ fn simulate_i32_impl<const RECORD: bool>(
                             match c.trn_sub {
                                 1 | 4 => {
                                     let pick = best_bench_promote(&board[foe]);
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 2 => {
                                     let mut pick = 4usize;
                                     for bs in 1..4 { if board[foe][bs].occ && board[foe][bs].hp < board[foe][bs].max_hp && (pick == 4 || board[foe][bs].hp < board[foe][pick].hp) { pick = bs; } }
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 3 => {
                                     let mut pick = 4usize;
                                     for bs in 1..4 { if board[foe][bs].occ && (pick == 4 || board[foe][bs].hp < board[foe][pick].hp) { pick = bs; } }
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 5 => {
                                     shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe, &mut rng);
@@ -3235,99 +4013,151 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     let want = (3usize.saturating_sub(points[foe] as usize)).max(1);
                                     for _ in 0..want { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe); }
                                 }
-                                7 => { while hand_len[foe] > 4 { hand_len[foe] -= 1; } }
+                                7 => {
+                                    while hand_len[foe] > 4 {
+                                        hand_len[foe] -= 1;
+                                        let dc = hands[foe][hand_len[foe]];
+                                        record_discard_card(&dc, foe, &mut ds);
+                                    }
+                                }
                                 8 => {
+                                    let mut did = false;
                                     for k in 0..hand_len[foe] {
                                         if hands[foe][k].is_supporter() {
                                             let sb = hands[foe][k]; hand_len[foe] -= 1; hands[foe][k] = hands[foe][hand_len[foe]];
                                             if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = sb; lib_len[foe] += 1; }
+                                            did = true;
                                             break;
                                         }
                                     }
+                                    if did { shuffle_deck(&mut libs, &lib_len, foe, &mut rng); }
                                 }
                                 9 => {
+                                    // Prank Spinner: shuffle 1 random card from BOTH hands into their owners' decks!
                                     if hand_len[foe] > 0 {
                                         let idx_r = (rng.next_u32() as usize) % hand_len[foe];
                                         let rb = hands[foe][idx_r]; hand_len[foe] -= 1; hands[foe][idx_r] = hands[foe][hand_len[foe]];
                                         if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = rb; lib_len[foe] += 1; }
+                                        shuffle_deck(&mut libs, &lib_len, foe, &mut rng);
+                                    }
+                                    if hand_len[cur] > 0 {
+                                        let idx_r = (rng.next_u32() as usize) % hand_len[cur];
+                                        let rb = hands[cur][idx_r]; hand_len[cur] -= 1; hands[cur][idx_r] = hands[cur][hand_len[cur]];
+                                        if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = rb; lib_len[cur] += 1; }
+                                        shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                     }
                                 }
                                 10 => {
+                                    // v1 (Guzma): discard all opp Tools; v2 (Elesa): return ALL Tools (both sides) to owners' hands!
                                     let sides: &[usize] = if c.trn_val == 2 { &[0, 1] } else { &[foe] };
                                     for &pp in sides {
                                         for s in 0..4 {
                                             if board[pp][s].occ && board[pp][s].tool_count() > 0 {
-                                                let hb = tool_hp_bonus(board[pp][s].tool, &board[pp][s].card) + tool_hp_bonus(board[pp][s].tool2, &board[pp][s].card);
-                                                board[pp][s].tool = 0; board[pp][s].tool2 = 0;
-                                                if hb > 0 { board[pp][s].max_hp = (board[pp][s].max_hp - hb).max(10); board[pp][s].hp = board[pp][s].hp.min(board[pp][s].max_hp); }
+                                                if board[pp][s].tool != 0 {
+                                                    let tc = board[pp][s].tool_card;
+                                                    board[pp][s].tool = 0;
+                                                    if c.trn_val == 2 && hand_len[pp] < 12 { hands[pp][hand_len[pp]] = tc; hand_len[pp] += 1; }
+                                                    else { record_discard_card(&tc, pp, &mut ds); }
+                                                }
+                                                if board[pp][s].tool2 != 0 {
+                                                    let tc2 = board[pp][s].tool2_card;
+                                                    board[pp][s].tool2 = 0;
+                                                    if c.trn_val == 2 && hand_len[pp] < 12 { hands[pp][hand_len[pp]] = tc2; hand_len[pp] += 1; }
+                                                    else { record_discard_card(&tc2, pp, &mut ds); }
+                                                }
                                             }
                                         }
+                                        sync_team_hp(&mut board, pp, stadium, turn);
                                     }
                                 }
                                 11 => {
+                                    // Field Blower: discard 1 Tool (incl. tool2, either side) OR Stadium!
                                     let mut did = false;
                                     for s in 0..4 {
-                                        if board[foe][s].occ && board[foe][s].tool != 0 {
-                                            let hb = tool_hp_bonus(board[foe][s].tool, &board[foe][s].card);
+                                        if !board[foe][s].occ { continue; }
+                                        if board[foe][s].tool != 0 {
+                                            let tc = board[foe][s].tool_card;
                                             board[foe][s].tool = 0;
-                                            if hb > 0 { board[foe][s].max_hp = (board[foe][s].max_hp - hb).max(10); board[foe][s].hp = board[foe][s].hp.min(board[foe][s].max_hp); }
+                                            record_discard_card(&tc, foe, &mut ds);
+                                            sync_team_hp(&mut board, foe, stadium, turn);
+                                            did = true; break;
+                                        } else if board[foe][s].tool2 != 0 {
+                                            let tc2 = board[foe][s].tool2_card;
+                                            board[foe][s].tool2 = 0;
+                                            record_discard_card(&tc2, foe, &mut ds);
+                                            sync_team_hp(&mut board, foe, stadium, turn);
                                             did = true; break;
                                         }
                                     }
+                                    if !did && stadium != 0 {
+                                        stadium = 0; stadium_owner = 255;
+                                        sync_team_hp(&mut board, 0, stadium, turn);
+                                        sync_team_hp(&mut board, 1, stadium, turn);
+                                        did = true;
+                                    }
                                     if !did {
-                                        if stadium == 3 {
-                                            for pp in 0..2 { for ss in 0..4 { if board[pp][ss].occ && board[pp][ss].card.stage == 0 { board[pp][ss].max_hp = (board[pp][ss].max_hp - 20).max(10); board[pp][ss].hp = board[pp][ss].hp.min(board[pp][ss].max_hp); } } }
+                                        for s in 0..4 {
+                                            if !board[cur][s].occ { continue; }
+                                            if board[cur][s].tool != 0 {
+                                                let tc = board[cur][s].tool_card;
+                                                board[cur][s].tool = 0;
+                                                record_discard_card(&tc, cur, &mut ds);
+                                                sync_team_hp(&mut board, cur, stadium, turn);
+                                                break;
+                                            } else if board[cur][s].tool2 != 0 {
+                                                let tc2 = board[cur][s].tool2_card;
+                                                board[cur][s].tool2 = 0;
+                                                record_discard_card(&tc2, cur, &mut ds);
+                                                sync_team_hp(&mut board, cur, stadium, turn);
+                                                break;
+                                            }
                                         }
-                                        stadium = 0;
                                     }
                                 }
                                 12 => {
                                     if board[foe][0].occ && board[foe][0].energy > 0 {
                                         let mut disc = 0i32;
                                         if c.trn_val == 99 {
-                                            for _ in 0..6 {
-                                                if board[foe][0].energy > 0 && rng.flip_coin(&mut guaranteed_heads) {
-                                                    disc += slot_rem_any_e(&mut board[foe][0], 1, 0);
-                                                } else { break; }
-                                            }
+                                            let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_gholdengo, 6);
+                                            if h > 0 { disc = slot_rem_rand_e_disc(&mut board[foe][0], h, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); }
                                         } else if c.trn_val == 2 {
-                                            if rng.flip_coin(&mut guaranteed_heads) && rng.flip_coin(&mut guaranteed_heads) {
-                                                disc = slot_rem_any_e(&mut board[foe][0], 1, 0);
+                                            if rng.flip_all_heads_reroll(&mut guaranteed_heads, &mut has_gholdengo, 2) {
+                                                disc = slot_rem_rand_e_disc(&mut board[foe][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe);
                                             }
                                         } else if c.ab_trn_etype < 8 {
-                                            disc = slot_rem_typed_e(&mut board[foe][0], c.ab_trn_etype as u32, 1);
+                                            disc = slot_rem_typed_e_disc(&mut board[foe][0], c.ab_trn_etype as u32, 1, &mut ds.e_pack, &mut ds.e_c, foe);
                                         } else {
-                                            disc = slot_rem_any_e(&mut board[foe][0], 1, 0);
+                                            disc = slot_rem_rand_e_disc(&mut board[foe][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe);
                                         }
-                                        if disc > 0 { energy_discarded[foe] = 1; rep_val = disc; }
+                                        if disc > 0 { rep_val = disc; }
                                     }
                                 }
                                 13 => {
                                     if board[foe][0].occ && board[foe][0].energy > 0 {
-                                        slot_rem_any_e(&mut board[foe][0], 2, 0); energy_discarded[foe] = 1;
+                                        slot_rem_rand_e_disc(&mut board[foe][0], 2, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe);
                                     }
                                 }
                                 14 => {
                                     for s in 0..4 {
                                         if board[foe][s].occ && board[foe][s].card.ab_op != 0 && board[foe][s].energy > 0 {
-                                            slot_rem_any_e(&mut board[foe][s], 1, 0); energy_discarded[foe] = 1; break;
+                                            slot_rem_rand_e_disc(&mut board[foe][s], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); break;
                                         }
                                     }
                                 }
                                 15 => {
                                     apply_status(&mut board, foe, 0, ST_CONFUSE, stadium, turn, false);
-                                    if !rng.flip_coin(&mut guaranteed_heads) { apply_status(&mut board, cur, 0, ST_CONFUSE, stadium, turn, false); }
+                                    if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo) {
+                                        apply_status(&mut board, cur, 0, ST_CONFUSE, stadium, turn, false);
+                                    }
                                 }
                                 16 => { if board[foe][0].occ { board[foe][0].retreat_tax = board[foe][0].retreat_tax.saturating_add(1); } }
                                 17 => {
-                                    let o_ref = if foe == 0 { d0 } else { d1 };
+                                    // Pokémon Flute: recover real Basic non-fossil from opp discard onto opp Bench
                                     for bs in 1..4 {
                                         if !board[foe][bs].occ {
-                                            for k in 0..20 {
-                                                if o_ref[k].is_pokemon == 1 && o_ref[k].stage == 0 && !o_ref[k].is_fossil() {
-                                                    board[foe][bs] = Slot { occ: true, card: o_ref[k], hp: o_ref[k].hp, max_hp: o_ref[k].hp, turn_placed: turn, ..Slot::default() };
-                                                    break;
-                                                }
+                                            if let Some(bc) = recover_discard_card(&mut ds, foe, 0, 0, &mut rng) {
+                                                board[foe][bs] = Slot { occ: true, card: bc, hp: bc.hp, max_hp: bc.hp, turn_placed: turn, ..Slot::default() };
+                                                sync_team_hp(&mut board, foe, stadium, turn);
                                             }
                                             break;
                                         }
@@ -3343,6 +4173,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                     let bc = hands[foe][idx_h];
                                                     board[foe][bs] = Slot { occ: true, card: bc, hp: bc.hp, max_hp: bc.hp, turn_placed: turn, ..Slot::default() };
                                                     hand_len[foe] -= 1; hands[foe][idx_h] = hands[foe][hand_len[foe]];
+                                                    sync_team_hp(&mut board, foe, stadium, turn);
                                                     placed = true; break;
                                                 }
                                             }
@@ -3359,20 +4190,47 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             slot_move_typed_e(&mut src_s, &mut dst_s, 255, 1);
                                             board[foe][bs] = src_s;
                                             board[foe][0] = dst_s;
+                                            cure_status_immunity_team(&mut board, foe, stadium, turn);
                                             break;
                                         }
                                     }
                                 }
                                 20 => {
-                                    let bounced = board[cur][0].card;
-                                    if board[cur][0].energy > 0 { energy_discarded[cur] = 1; }
-                                    board[cur][0].occ = false;
-                                    let prom = best_bench_promote(&board[cur]);
-                                    if prom < 4 { board[cur].swap(0, prom); board[cur][0].status &= !ST_HAS_ATTACKED; }
-                                    if c.trn_val == 4 {
-                                        if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = bounced; lib_len[cur] += 1; }
-                                    } else if hand_len[cur] < 12 {
-                                        hands[cur][hand_len[cur]] = bounced; hand_len[cur] += 1;
+                                    // v1: Active only; v2/v3/v4: Active OR Bench (prefer most-damaged eligible slot)
+                                    let max_s = if c.trn_val == 1 { 1 } else { 4 };
+                                    let mut tgt_s = 4usize;
+                                    for s in 0..max_s {
+                                        if !board[cur][s].occ { continue; }
+                                        if s == 0 && count_bench(&board[cur]) == 0 { continue; }
+                                        if board[cur][s].hp >= board[cur][s].max_hp || board[cur][s].hp > 60 { continue; }
+                                        let sc = board[cur][s].card;
+                                        let m = match c.trn_val {
+                                            1 => sc.matches_trn_hashes(c.trn_h1, c.trn_h2),
+                                            2 => sc.has_type(9),
+                                            3 => sc.has_type(2) && !sc.is_ex(),
+                                            4 => sc.is_future(),
+                                            _ => false,
+                                        };
+                                        if m { tgt_s = s; break; }
+                                    }
+                                    if tgt_s < 4 {
+                                        let bslot = board[cur][tgt_s];
+                                        let bounced = bslot.card;
+                                        record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &bslot);
+                                        if bslot.tool != 0 { record_discard_card(&bslot.tool_card, cur, &mut ds); }
+                                        if bslot.tool2 != 0 { record_discard_card(&bslot.tool2_card, cur, &mut ds); }
+                                        board[cur][tgt_s] = Slot::default();
+                                        if tgt_s == 0 {
+                                            let prom = best_bench_promote(&board[cur]);
+                                            if prom < 4 { board[cur].swap(0, prom); board[cur][0].status &= !ST_HAS_ATTACKED; }
+                                        }
+                                        sync_team_hp(&mut board, cur, stadium, turn);
+                                        if c.trn_val == 4 {
+                                            if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = bounced; lib_len[cur] += 1; }
+                                            shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                        } else if hand_len[cur] < 12 {
+                                            hands[cur][hand_len[cur]] = bounced; hand_len[cur] += 1;
+                                        }
                                     }
                                 }
                                 _ => {}
@@ -3381,8 +4239,16 @@ fn simulate_i32_impl<const RECORD: bool>(
                         4 => {
                             match c.trn_sub {
                                 1 => { dmg_boost += c.trn_val as i16; }
-                                2 | 3 => { dmg_boost_ex += c.trn_val as i16; }
-                                4 | 5 => { named_boost += c.trn_val as i16; named_boost_h1 = c.trn_h1; named_boost_h2 = c.trn_h2; }
+                                2 => { dmg_boost_ex += c.trn_val as i16; }
+                                3 => { dmg_boost_ex_f += c.trn_val as i16; } // Korrina: [F]-only vs ex!
+                                4 => {
+                                    named_boost += c.trn_val as i16; named_boost_h1 = c.trn_h1; named_boost_h2 = c.trn_h2;
+                                    if c.trn_cond == 1 { named_flags |= 1; } // Clemont's Backpack / Lorelei: Active + Bench!
+                                }
+                                5 => {
+                                    named_boost += c.trn_val as i16; named_boost_h1 = c.trn_h1; named_boost_h2 = c.trn_h2;
+                                    named_flags |= 2; // Nemona: vs ex ONLY!
+                                }
                                 6 => {
                                     team_shield[cur] += c.trn_val as i16;
                                     team_shield_type[cur] = if c.trn_cond > 0 { (c.trn_cond - 1) as u8 } else { 255 };
@@ -3428,9 +4294,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     _ => true,
                                 };
                                 if ok {
-                                    if board[cur][s].tool == 0 { board[cur][s].tool = tv; } else { board[cur][s].tool2 = tv; }
-                                    let hb = tool_hp_bonus(tv, &scard);
-                                    if hb > 0 { board[cur][s].max_hp += hb; board[cur][s].hp += hb; }
+                                    if board[cur][s].tool == 0 { board[cur][s].tool = tv; board[cur][s].tool_card = c; }
+                                    else { board[cur][s].tool2 = tv; board[cur][s].tool2_card = c; }
+                                    sync_team_hp(&mut board, cur, stadium, turn);
                                     if tv == 12 && scard.has_type(7) { board[cur][s].status &= !ST_SPECIAL_MASK; }
                                     break;
                                 }
@@ -3439,7 +4305,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         6 => {
                             match c.trn_sub {
                                 1 => {
-                                    // Rare Candy: Basic -> Stage 2
+                                    // Rare Candy: Basic -> Stage 2 (from hand! MUST trigger ab_op=5 & sync HP & clear ability_used_mask!)
                                     let mut done = false;
                                     for hi2 in 0..hand_len[cur] {
                                         let evc = hands[cur][hi2];
@@ -3448,15 +4314,22 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if !board[cur][s].occ || (s == 0 && opp_aero_lock) { continue; }
                                                 let evo_ok = evc.evo_group == 0 || board[cur][s].card.evo_group == 0 || board[cur][s].card.evo_group == evc.evo_group;
                                                 if board[cur][s].card.stage == 0 && evo_ok && board[cur][s].turn_placed < turn {
-                                                    let taken = (board[cur][s].max_hp - board[cur][s].hp).max(0);
-                                                    let bhp = tool_hp_bonus(board[cur][s].tool, &evc) + tool_hp_bonus(board[cur][s].tool2, &evc);
+                                                    let old_c = board[cur][s].card;
+                                                    board[cur][s].has_prev = true;
+                                                    board[cur][s].prev_card = old_c;
                                                     board[cur][s].card = evc;
-                                                    board[cur][s].max_hp = evc.hp + bhp;
-                                                    board[cur][s].hp = (board[cur][s].max_hp - taken).max(10);
                                                     board[cur][s].status &= !ST_SPECIAL_MASK;
                                                     board[cur][s].turn_placed = turn;
+                                                    ability_used_mask &= !(1u8 << s);
                                                     hand_len[cur] -= 1;
                                                     hands[cur][hi2] = hands[cur][hand_len[cur]];
+                                                    sync_team_hp(&mut board, cur, stadium, turn);
+                                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                                    exec_on_evolve_ab5(
+                                                        &evc, cur, foe, s, stadium, turn, heal_blocked, &mut guaranteed_heads,
+                                                        &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
+                                                        &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng,
+                                                    );
                                                     done = true; break;
                                                 }
                                             }
@@ -3465,27 +4338,30 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 2 => {
-                                    // Quick-Grow Extract ([G]) / Wallace ([W] HP<=50)
+                                    // Quick-Grow Extract (v=0, [G]) / Wallace (v=50, [W], T1 & same-turn allowed, max_hp <= 50!)
                                     let tf = (c.trn_cond.saturating_sub(1)) as u8;
-                                    let max_hp_lim = if c.trn_val > 0 { c.trn_val as i16 } else { 999 };
+                                    let is_wallace = c.trn_val > 0;
+                                    let max_hp_lim = if is_wallace { c.trn_val as i16 } else { 999 };
                                     let mut evolved = false;
                                     for s in 0..4 {
-                                        if !board[cur][s].occ || board[cur][s].turn_placed >= turn || (s == 0 && opp_aero_lock) { continue; }
+                                        if !board[cur][s].occ || (s == 0 && opp_aero_lock) { continue; }
+                                        if !is_wallace && board[cur][s].turn_placed >= turn { continue; }
                                         let bc = board[cur][s].card;
-                                        if !bc.has_type(tf) || bc.hp > max_hp_lim { continue; }
+                                        if !bc.has_type(tf) || board[cur][s].max_hp > max_hp_lim { continue; }
                                         for li in 0..lib_len[cur] {
                                             let evc = libs[cur][li];
                                             let evo_ok = evc.evo_group == 0 || bc.evo_group == 0 || bc.evo_group == evc.evo_group;
-                                            if evc.is_pokemon == 1 && evc.stage == bc.stage + 1 && evo_ok {
-                                                let taken = (board[cur][s].max_hp - board[cur][s].hp).max(0);
-                                                let bhp = tool_hp_bonus(board[cur][s].tool, &evc) + tool_hp_bonus(board[cur][s].tool2, &evc);
+                                            if evc.is_pokemon == 1 && evc.stage == bc.stage + 1 && evo_ok && evc.has_type(tf) {
+                                                board[cur][s].has_prev = true;
+                                                board[cur][s].prev_card = bc;
                                                 board[cur][s].card = evc;
-                                                board[cur][s].max_hp = evc.hp + bhp;
-                                                board[cur][s].hp = (board[cur][s].max_hp - taken).max(10);
                                                 board[cur][s].status &= !ST_SPECIAL_MASK;
                                                 board[cur][s].turn_placed = turn;
+                                                ability_used_mask &= !(1u8 << s);
                                                 lib_len[cur] -= 1;
                                                 libs[cur][li] = libs[cur][lib_len[cur]];
+                                                sync_team_hp(&mut board, cur, stadium, turn);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 evolved = true; break;
                                             }
                                         }
@@ -3498,78 +4374,129 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if prom < 4 {
                                         board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
                                         board[cur][0].stack_boost = 0;
+                                        board[cur][0].vuln_foe = 0;
                                         board[cur].swap(0, prom);
                                         board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
                                     }
                                 }
                                 5 => {
-                                    let mut h = 0i32;
-                                    for _ in 0..8 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } else { break; } }
+                                    let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_gholdengo, 8);
                                     if h > 0 {
                                         for s in 0..4 {
                                             if board[cur][s].occ && board[cur][s].card.has_type(2) {
-                                                slot_add_e(&mut board[cur][s], 2, h); break;
+                                                slot_add_e(&mut board[cur][s], 2, h);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                                break;
                                             }
                                         }
                                     }
                                     rep_val = h;
                                 }
                                 6 => {
-                                    let mut h = rng.flip_coin(&mut guaranteed_heads);
-                                    if !h && has_gholdengo { gholdengo_used = true; h = rng.flip_coin(&mut guaranteed_heads); }
+                                    let h = rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo);
                                     if h {
-                                        for s in 1..4 { if board[cur][s].occ && board[cur][s].card.has_type(3) { slot_add_e(&mut board[cur][s], 3, 1); break; } }
+                                        for s in 1..4 {
+                                            if board[cur][s].occ && board[cur][s].card.has_type(3) {
+                                                slot_add_e(&mut board[cur][s], 3, 1);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                                break;
+                                            }
+                                        }
                                     }
                                 }
                                 7 => {
                                     // Wally: attach 1 [C] Energy to Stage 2
-                                    for s in 0..4 { if board[cur][s].occ && board[cur][s].card.stage == 2 { slot_add_e(&mut board[cur][s], 9, 1); break; } }
+                                    for s in 0..4 {
+                                        if board[cur][s].occ && board[cur][s].card.stage == 2 {
+                                            slot_add_e(&mut board[cur][s], 9, 1);
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                            break;
+                                        }
+                                    }
                                 }
-                                8 => { if board[cur][0].occ && board[cur][0].card.has_type(1) { slot_add_e(&mut board[cur][0], 1, 1); } }
+                                8 => {
+                                    // Flame Patch: real 1 [R] from discard!
+                                    if board[cur][0].occ && board[cur][0].card.has_type(1) && consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 1, 1) > 0 {
+                                        slot_add_e(&mut board[cur][0], 1, 1);
+                                        cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                    }
+                                }
                                 9 => {
+                                    // Lusamine: attach up to 2 real energies from discard to 1 UB!
                                     for s in 0..4 {
                                         if board[cur][s].occ && board[cur][s].card.is_ub() {
-                                            let et1 = pick_needed_etype(&board[cur][s], deck_emask[cur]) as u32;
-                                            slot_add_e(&mut board[cur][s], et1, 1);
-                                            let et2 = pick_needed_etype(&board[cur][s], deck_emask[cur]) as u32;
-                                            slot_add_e(&mut board[cur][s], et2, 1);
+                                            for _ in 0..2 {
+                                                let mut chosen = 255u32;
+                                                for t in 0..8u32 {
+                                                    if e_cnt(ds.e_pack[cur], t) > 0 && card_max_req_t(&board[cur][s].card, t) > e_cnt(board[cur][s].e_pack, t) {
+                                                        chosen = t; break;
+                                                    }
+                                                }
+                                                if chosen == 255 {
+                                                    for t in 0..8u32 { if e_cnt(ds.e_pack[cur], t) > 0 { chosen = t; break; } }
+                                                }
+                                                if chosen == 255 && ds.e_c[cur] > 0 { chosen = 9; }
+                                                if chosen != 255 && consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, chosen, 1) > 0 {
+                                                    slot_add_e(&mut board[cur][s], chosen, 1);
+                                                }
+                                            }
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
                                             break;
                                         }
                                     }
                                 }
                                 10 => {
-                                    for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { slot_add_e(&mut board[cur][s], 3, 2); break; } }
-                                }
-                                11 => {
-                                    // Prof. Sada: attach 3 different types from discard to Ancient Pokémon
+                                    // Volkner: attach up to 2 real [L] energies from discard to Electivire/Luxray!
                                     for s in 0..4 {
-                                        if board[cur][s].occ && board[cur][s].card.is_ancient() {
-                                            let mut added_m = 0u32;
-                                            let mut added = 0i32;
-                                            for t in 0..8u32 {
-                                                if added < 3 && ((deck_emask[cur] as u32) & (1u32 << t)) != 0 {
-                                                    slot_add_e(&mut board[cur][s], t, 1);
-                                                    added_m |= 1u32 << t;
-                                                    added += 1;
-                                                }
-                                            }
-                                            for t in 0..8u32 {
-                                                if added < 3 && (added_m & (1u32 << t)) == 0 {
-                                                    slot_add_e(&mut board[cur][s], t, 1);
-                                                    added += 1;
-                                                }
+                                        if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) {
+                                            let tk = consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 3, 2);
+                                            if tk > 0 {
+                                                slot_add_e(&mut board[cur][s], 3, tk);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                             }
                                             break;
                                         }
                                     }
                                 }
+                                11 => {
+                                    // Prof. Sada: attach up to 3 DIFFERENT real energy types from discard to Ancient Pokémon!
+                                    for s in 0..4 {
+                                        if board[cur][s].occ && board[cur][s].card.is_ancient() {
+                                            let mut added = 0i32;
+                                            for t in 0..8u32 {
+                                                if added < 3 && e_cnt(ds.e_pack[cur], t) > 0 && consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, t, 1) > 0 {
+                                                    slot_add_e(&mut board[cur][s], t, 1);
+                                                    added += 1;
+                                                }
+                                            }
+                                            if added < 3 && ds.e_c[cur] > 0 && consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 9, 1) > 0 {
+                                                slot_add_e(&mut board[cur][s], 9, 1);
+                                            }
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                            break;
+                                        }
+                                    }
+                                }
                                 12 => {
+                                    // trn_cond == 1 (Fantina): ALL matching named; trn_cond == 0 (Brock/Rika): 1 matching named!
                                     let et = c.ab_trn_etype as u32;
-                                    for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { slot_add_e(&mut board[cur][s], et, c.trn_val); } }
+                                    for s in 0..4 {
+                                        if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) {
+                                            slot_add_e(&mut board[cur][s], et, c.trn_val);
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                            if c.trn_cond == 0 { break; }
+                                        }
+                                    }
                                 }
                                 13 => {
                                     // Kiawe: +2 [R] AND END TURN!
-                                    for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { slot_add_e(&mut board[cur][s], 1, 2); break; } }
+                                    for s in 0..4 {
+                                        if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) {
+                                            slot_add_e(&mut board[cur][s], 1, 2);
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                            break;
+                                        }
+                                    }
                                     end_turn_now = true;
                                 }
                                 14 => {
@@ -3581,7 +4508,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             let mv = slot_move_typed_e(&mut src_s, &mut dst_s, mv_et, 1);
                                             board[cur][s] = src_s;
                                             board[cur][0] = dst_s;
-                                            if mv > 0 { break; }
+                                            if mv > 0 { cure_status_immunity_team(&mut board, cur, stadium, turn); break; }
                                         }
                                     }
                                 }
@@ -3595,6 +4522,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         if c.trn_val == 1 && mv_et == 4 { break; } // Genome Converter Y: 1 Benched [P]
                                     }
                                     board[cur][0] = dst_s;
+                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                                 }
                                 16 => { barry_disc = 2; barry_h1 = c.trn_h1; barry_h2 = c.trn_h2; }
                                 _ => {}
@@ -3602,53 +4530,78 @@ fn simulate_i32_impl<const RECORD: bool>(
                         }
                         7 => {
                             let new_st = c.trn_val as u8;
-                            if stadium == 3 && new_st != 3 {
-                                for pp in 0..2 { for ss in 0..4 { if board[pp][ss].occ && board[pp][ss].card.stage == 0 { board[pp][ss].max_hp = (board[pp][ss].max_hp - 20).max(10); board[pp][ss].hp = board[pp][ss].hp.min(board[pp][ss].max_hp); } } }
-                            } else if stadium != 3 && new_st == 3 {
-                                for pp in 0..2 { for ss in 0..4 { if board[pp][ss].occ && board[pp][ss].card.stage == 0 { board[pp][ss].max_hp += 20; board[pp][ss].hp += 20; } } }
-                            }
                             stadium = new_st;
+                            stadium_owner = cur as u8;
+                            sync_team_hp(&mut board, 0, stadium, turn);
+                            sync_team_hp(&mut board, 1, stadium, turn);
                         }
                         _ => {}
                     }
-                    if RECORD { push_replay_step(turn, cur, 6, c.slot_id as i32, c.trn_kind as i32, rep_val, &points, &board, &hand_len, &lib_len); }
-                    if points[cur] >= 3 || !board[foe][0].occ {
+                    }
+                    if gh_before && !has_gholdengo { gholdengo_used = true; }
+                    if RECORD { push_replay_step(turn, cur, 6, orig_slot_id, orig_trn_kind, rep_val, &points, &board, &hand_len, &lib_len); }
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
                         *points_out = points;
-                        return finish_game(if cur == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                     }
                     if end_turn_now { break; }
                 }
                 4 => {
-                    ability_used_mask |= 1u8 << best_a;
                     let ab_op = board[cur][best_a].card.ab_op;
                     let ab_val = board[cur][best_a].card.ab_val;
                     let ab_et = board[cur][best_a].card.ab_trn_etype as u32;
                     let ab_card_id = board[cur][best_a].card.slot_id as i32;
+                    let unlimited_ab = (ab_op == 14 && ((ab_val >> 8) & 0xff) == 5) || (ab_op == 16 && ab_val == 3);
+                    if !unlimited_ab { ability_used_mask |= 1u8 << best_a; }
                     let mut end_turn_now = false;
                     match ab_op {
                         3 => {
                             match ab_val {
-                                1 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); }
-                                2 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); board[cur][best_a].hp = (board[cur][best_a].hp - 20).max(10); }
-                                3 => { slot_add_e(&mut board[cur][best_a], ab_et, 2); board[cur][best_a].hp = (board[cur][best_a].hp - 30).max(10); }
-                                4 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); end_turn_now = true; } // Giratina ex ENDS TURN!
+                                1 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); cure_status_immunity_team(&mut board, cur, stadium, turn); }
+                                2 => {
+                                    // Flareon ex: real 1 [R] from discard + 20 self dmg
+                                    if consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 1, 1) > 0 {
+                                        slot_add_e(&mut board[cur][best_a], ab_et, 1);
+                                        board[cur][best_a].hp = (board[cur][best_a].hp - 20).max(10);
+                                        cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                    }
+                                }
+                                3 => { slot_add_e(&mut board[cur][best_a], ab_et, 2); board[cur][best_a].hp = (board[cur][best_a].hp - 30).max(10); cure_status_immunity_team(&mut board, cur, stadium, turn); }
+                                4 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); cure_status_immunity_team(&mut board, cur, stadium, turn); end_turn_now = true; } // Giratina ex ENDS TURN!
                                 _ => {}
                             }
                         }
                         4 => {
                             if ab_val == 2 {
-                                if board[cur][0].occ {
-                                    let et = pick_needed_etype(&board[cur][0], deck_emask[cur]) as u32;
-                                    slot_add_e(&mut board[cur][0], et, 1);
+                                // Dragonair B4-117: Active must be Dragon [8] + real energy from discard!
+                                if board[cur][0].occ && board[cur][0].card.has_type(8) {
+                                    let mut chosen = 255u32;
+                                    for t in 0..8u32 {
+                                        if e_cnt(ds.e_pack[cur], t) > 0 && card_max_req_t(&board[cur][0].card, t) > e_cnt(board[cur][0].e_pack, t) {
+                                            chosen = t; break;
+                                        }
+                                    }
+                                    if chosen == 255 {
+                                        for t in 0..8u32 { if e_cnt(ds.e_pack[cur], t) > 0 { chosen = t; break; } }
+                                    }
+                                    if chosen == 255 && ds.e_c[cur] > 0 { chosen = 9; }
+                                    if chosen != 255 && consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, chosen, 1) > 0 {
+                                        slot_add_e(&mut board[cur][0], chosen, 1);
+                                        cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                    }
                                 }
                             } else if ab_val == 3 {
                                 for k in 0..4 {
                                     if board[cur][k].occ && board[cur][k].card.has_type(0) {
-                                        slot_add_e(&mut board[cur][k], 0, 1); break;
+                                        slot_add_e(&mut board[cur][k], 0, 1);
+                                        cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                        break;
                                     }
                                 }
                             } else if board[cur][0].occ && (ab_et >= 8 || board[cur][0].card.has_type(ab_et as u8)) {
                                 slot_add_e(&mut board[cur][0], ab_et, 1);
+                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                             }
                         }
                         8 => {
@@ -3664,24 +4617,36 @@ fn simulate_i32_impl<const RECORD: bool>(
                             if board[foe][ts].occ && !bench_dmg_blocked(&board, foe, ts, false, stadium, turn) {
                                 board[foe][ts].hp -= dmg_s;
                                 if ts == 0 {
-                                    handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                    handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                 } else {
-                                    handle_bench_ko(foe, cur, ts, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                    handle_bench_ko(foe, cur, ts, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                 }
                             }
                         }
                         12 => {
-                            // Skeledirge: discard 1 [R] energy -> +50 dmg this turn
-                            if slot_rem_typed_e(&mut board[cur][best_a], 1, 1) > 0 {
-                                energy_discarded[cur] = 1;
-                                dmg_boost += 50;
+                            // Skeledirge: discard 1 [R] energy -> +50 dmg to [R] attacks ONLY this turn!
+                            if slot_rem_typed_e_disc(&mut board[cur][best_a], 1, 1, &mut ds.e_pack, &mut ds.e_c, cur) > 0 {
+                                dmg_boost_fire += 50;
                             }
                         }
                         14 => {
                             let amt = (ab_val & 0xff) as i16;
                             let mode = (ab_val >> 8) & 0xff;
                             match mode {
-                                0 | 1 => { if !heal_blocked && board[cur][0].occ { board[cur][0].hp = (board[cur][0].hp + amt).min(board[cur][0].max_hp); } }
+                                0 => { if !heal_blocked && board[cur][0].occ { board[cur][0].hp = (board[cur][0].hp + amt).min(board[cur][0].max_hp); } }
+                                1 => {
+                                    // Espeon ex / Sylveon: heal most-damaged own Pokémon (0..4)
+                                    if !heal_blocked {
+                                        let mut bs = 4usize; let mut bm = 0i16;
+                                        for k in 0..4 {
+                                            if board[cur][k].occ {
+                                                let m = board[cur][k].max_hp - board[cur][k].hp;
+                                                if m > bm { bm = m; bs = k; }
+                                            }
+                                        }
+                                        if bs < 4 { board[cur][bs].hp = (board[cur][bs].hp + amt).min(board[cur][bs].max_hp); }
+                                    }
+                                }
                                 2 => {
                                     if !heal_blocked {
                                         let tf = ((ab_val >> 16) & 0xff) as u8;
@@ -3693,37 +4658,93 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 3 => {
-                                    if !heal_blocked && board[cur][0].occ && board[cur][0].energy > 0 {
-                                        board[cur][0].hp = (board[cur][0].hp + 60).min(board[cur][0].max_hp);
-                                        let keep = board[cur][0].card.a1_ecost | board[cur][0].card.a2_ecost;
-                                        slot_rem_any_e(&mut board[cur][0], 1, keep); energy_discarded[cur] = 1;
+                                    // Arboliva: heal 60 from most-damaged own ex w/ energy, discard 1 random energy!
+                                    if !heal_blocked {
+                                        let mut bs = 4usize; let mut bm = 0i16;
+                                        for k in 0..4 {
+                                            if board[cur][k].occ && board[cur][k].card.is_ex() && board[cur][k].energy > 0 {
+                                                let m = board[cur][k].max_hp - board[cur][k].hp;
+                                                if m > bm { bm = m; bs = k; }
+                                            }
+                                        }
+                                        if bs < 4 {
+                                            board[cur][bs].hp = (board[cur][bs].hp + 60).min(board[cur][bs].max_hp);
+                                            slot_rem_rand_e_disc(&mut board[cur][bs], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, cur);
+                                        }
                                     }
                                 }
                                 4 => {
                                     if board[cur][0].occ && best_a > 0 {
-                                        let mv = (board[cur][0].max_hp - board[cur][0].hp).min(30).min(board[cur][best_a].hp - 10).max(0);
+                                        let mv = (board[cur][0].max_hp - board[cur][0].hp).min(30).min(board[cur][best_a].hp).max(0);
                                         board[cur][0].hp += mv; board[cur][best_a].hp -= mv;
+                                        if board[cur][best_a].hp <= 0 {
+                                            handle_bench_ko(cur, foe, best_a, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                        }
                                     }
                                 }
                                 5 => {
-                                    if board[cur][0].occ && best_a > 0 {
-                                        let mv = (board[cur][0].max_hp - board[cur][0].hp).min(board[cur][best_a].hp - 10).max(0);
-                                        board[cur][0].hp += mv; board[cur][best_a].hp -= mv;
+                                    // Dusknoir A2-072: unlimited/turn, any damaged own ally -> Dusknoir, allow self-KO!
+                                    let mut bs = 4usize; let mut bm = 0i16;
+                                    for k in 0..4 {
+                                        if k != best_a && board[cur][k].occ {
+                                            let m = board[cur][k].max_hp - board[cur][k].hp;
+                                            if m > bm { bm = m; bs = k; }
+                                        }
+                                    }
+                                    if bs < 4 && bm > 0 {
+                                        let mv = bm.min(board[cur][best_a].hp).max(0);
+                                        board[cur][bs].hp += mv;
+                                        board[cur][best_a].hp -= mv;
+                                        if board[cur][best_a].hp <= 0 {
+                                            if best_a == 0 {
+                                                handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                            } else {
+                                                handle_bench_ko(cur, foe, best_a, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                            }
+                                        }
                                     }
                                 }
-                                6 => { if board[cur][0].occ { board[cur][0].status &= !ST_SPECIAL_MASK; } }
+                                6 => { if board[cur][0].occ { cure_one_random_status(&mut board[cur][0], &mut rng); } }
                                 _ => {}
                             }
                         }
                         16 => {
                             match ab_val {
-                                1 | 5 | 6 | 7 => {
-                                    let prom = best_bench_promote(&board[cur]);
-                                    if prom < 4 {
+                                1 => {
+                                    // Solgaleo ex: switches ITSELF (`best_a`) with Active
+                                    if best_a > 0 && board[cur][best_a].occ {
                                         board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
                                         board[cur][0].stack_boost = 0;
-                                        board[cur].swap(0, prom);
+                                        board[cur][0].vuln_foe = 0;
+                                        board[cur].swap(0, best_a);
                                         board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                                    }
+                                }
+                                5 => {
+                                    // Celesteela: Active UB <-> Benched UB
+                                    if board[cur][0].occ && board[cur][0].card.is_ub() {
+                                        let prom = best_bench_filtered(&board[cur], 4, 255, 0);
+                                        if prom < 4 {
+                                            board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
+                                            board[cur][0].stack_boost = 0;
+                                            board[cur][0].vuln_foe = 0;
+                                            board[cur].swap(0, prom);
+                                            board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                                        }
+                                    }
+                                }
+                                6 | 7 => {
+                                    // Greninja ex ([W]=2) / Revavroom ([M]=7): Active matching type <-> any Bench
+                                    let req_t = if ab_val == 6 { 2u8 } else { 7u8 };
+                                    if board[cur][0].occ && board[cur][0].card.has_type(req_t) {
+                                        let prom = best_bench_promote(&board[cur]);
+                                        if prom < 4 {
+                                            board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
+                                            board[cur][0].stack_boost = 0;
+                                            board[cur][0].vuln_foe = 0;
+                                            board[cur].swap(0, prom);
+                                            board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                                        }
                                     }
                                 }
                                 2 => {
@@ -3734,6 +4755,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             slot_move_typed_e(&mut src_s, &mut dst_s, 4, 99);
                                             board[cur][bs] = src_s;
                                             board[cur][0] = dst_s;
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
                                             break;
                                         }
                                     }
@@ -3747,6 +4769,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 slot_move_typed_e(&mut src_s, &mut dst_s, 2, 1);
                                                 board[cur][bs] = src_s;
                                                 board[cur][0] = dst_s;
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 break;
                                             }
                                         }
@@ -3760,6 +4783,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                     }
                                     board[cur][best_a] = dst_s;
+                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                                 }
                                 _ => {}
                             }
@@ -3768,29 +4792,34 @@ fn simulate_i32_impl<const RECORD: bool>(
                             match ab_val {
                                 1 | 4 => {
                                     let pick = best_bench_promote(&board[foe]);
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 2 => {
                                     let mut pick = 4usize;
                                     for bs in 1..4 { if board[foe][bs].occ && board[foe][bs].hp < board[foe][bs].max_hp { pick = bs; break; } }
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 3 => {
                                     let mut pick = 4usize;
                                     for bs in 1..4 { if board[foe][bs].occ && board[foe][bs].card.stage == 0 { pick = bs; break; } }
-                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                    if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                 }
                                 5 => {
                                     if rng.flip_coin(&mut guaranteed_heads) {
                                         let pick = best_bench_promote(&board[foe]);
-                                        if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                        if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; }
                                     }
                                 }
                                 6 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng); }
                                 7 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 6, 0, 0, &mut rng); }
                                 8 => { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
                                 9 => {
-                                    if hand_len[cur] > 0 { hand_len[cur] -= 1; draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
+                                    if hand_len[cur] > 0 {
+                                        hand_len[cur] -= 1;
+                                        let dc = hands[cur][hand_len[cur]];
+                                        record_discard_card(&dc, cur, &mut ds);
+                                        draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
+                                    }
                                 }
                                 10 => {
                                     // Ribombee: add Sweet Honey rental card to hand
@@ -3809,42 +4838,120 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 14 => { if rng.flip_coin(&mut guaranteed_heads) { apply_status(&mut board, foe, 0, ST_POISON, stadium, turn, false); } }
                                 15 => { apply_status(&mut board, foe, 0, ST_CONFUSE, stadium, turn, false); }
                                 16 => {
-                                    let r = rng.next_u32() % 3;
-                                    let st = if r == 0 { ST_BURN } else if r == 1 { ST_CONFUSE } else { ST_POISON };
-                                    apply_status(&mut board, foe, 0, st, stadium, turn, false);
-                                }
-                                17 => { if lib_len[foe] > 0 { lib_len[foe] -= 1; } }
-                                18 => {
-                                    if board[foe][0].occ && board[foe][0].tool_count() > 0 {
-                                        let hb = tool_hp_bonus(board[foe][0].tool, &board[foe][0].card) + tool_hp_bonus(board[foe][0].tool2, &board[foe][0].card);
-                                        board[foe][0].tool = 0; board[foe][0].tool2 = 0;
-                                        if hb > 0 { board[foe][0].max_hp = (board[foe][0].max_hp - hb).max(10); board[foe][0].hp = board[foe][0].hp.min(board[foe][0].max_hp); }
-                                        board[cur][best_a].occ = false;
+                                    // Dustox B4-005: pick random Special Condition from Burn/Confuse/Poison NOT already active!
+                                    let st_cur = board[foe][0].status;
+                                    let mut opts = [0u32; 3];
+                                    let mut on = 0usize;
+                                    if (st_cur & ST_BURN) == 0 { opts[on] = ST_BURN; on += 1; }
+                                    if (st_cur & ST_CONFUSE) == 0 { opts[on] = ST_CONFUSE; on += 1; }
+                                    if (st_cur & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) == 0 { opts[on] = ST_POISON; on += 1; }
+                                    if on > 0 {
+                                        let st = opts[(rng.next_u32() as usize) % on];
+                                        apply_status(&mut board, foe, 0, st, stadium, turn, false);
                                     }
                                 }
-                                19 => { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); }
+                                17 => {
+                                    if lib_len[foe] > 0 {
+                                        lib_len[foe] -= 1;
+                                        let mc = libs[foe][lib_len[foe]];
+                                        record_discard_card(&mc, foe, &mut ds);
+                                    }
+                                }
+                                18 => {
+                                    // Klefki: discard all Tools from opp Active + discard Klefki (recording all discards + energy!)
+                                    if board[foe][0].occ && board[foe][0].tool_count() > 0 {
+                                        if board[foe][0].tool != 0 { let tc = board[foe][0].tool_card; board[foe][0].tool = 0; record_discard_card(&tc, foe, &mut ds); }
+                                        if board[foe][0].tool2 != 0 { let tc2 = board[foe][0].tool2_card; board[foe][0].tool2 = 0; record_discard_card(&tc2, foe, &mut ds); }
+                                        sync_team_hp(&mut board, foe, stadium, turn);
+                                        let ks = board[cur][best_a];
+                                        record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &ks);
+                                        if !ks.card.is_fossil() { record_discard_card(&ks.card, cur, &mut ds); }
+                                        if ks.tool != 0 { record_discard_card(&ks.tool_card, cur, &mut ds); }
+                                        if ks.tool2 != 0 { record_discard_card(&ks.tool2_card, cur, &mut ds); }
+                                        board[cur][best_a] = Slot::default();
+                                        sync_team_hp(&mut board, cur, stadium, turn);
+                                    }
+                                }
+                                19 => {
+                                    // Smeargle Portrait: pick random Supporter in opp hand and execute its core effect!
+                                    let mut pick_pos = 12usize;
+                                    let mut matches = 0u32;
+                                    for hi in 0..hand_len[foe] {
+                                        if hands[foe][hi].is_supporter() {
+                                            matches += 1;
+                                            if (rng.next_u32() % matches) == 0 { pick_pos = hi; }
+                                        }
+                                    }
+                                    if pick_pos < hand_len[foe] {
+                                        let sc = hands[foe][pick_pos];
+                                        match sc.trn_kind {
+                                            1 => match sc.trn_sub {
+                                                1 => { for _ in 0..(sc.trn_val.clamp(1, 3)) { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } }
+                                                3 => { let want = hand_len[foe]; shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, &mut rng); for _ in 0..want { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } }
+                                                4 => { let mn = hand_len[cur]; let fn_ = hand_len[foe]; shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, &mut rng); shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe, &mut rng); for _ in 0..mn { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } for _ in 0..fn_ { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe); } }
+                                                6 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 2, 0, 0, &mut rng); search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 2, 0, 0, &mut rng); }
+                                                7 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 3, 0, 0, &mut rng); }
+                                                8 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 4, 0, 0, &mut rng); }
+                                                10 => { let h = rng.flip_coin(&mut guaranteed_heads); search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, if h { 5 } else { 6 }, 0, 0, &mut rng); }
+                                                12 => { let mut mc = 0; for pp in 0..2 { for ss in 0..4 { if board[pp][ss].occ && board[pp][ss].card.is_mega() { mc += 1; } } } for _ in 0..mc { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } }
+                                                13 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 7, 0, 0, &mut rng); }
+                                                18 => { for _ in 0..(sc.trn_val.clamp(1, 2)) { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 10, sc.trn_h1, sc.trn_h2, &mut rng); } }
+                                                _ => {}
+                                            },
+                                            2 => if !heal_blocked {
+                                                for s in 0..4 {
+                                                    if board[cur][s].occ && board[cur][s].hp < board[cur][s].max_hp {
+                                                        let ok = match sc.trn_sub { 2 => board[cur][s].card.has_type((sc.trn_cond - 1) as u8), 3 => e_cnt(board[cur][s].e_pack, 2) > 0, 4 => board[cur][s].card.stage == 2, 5 => true, _ => false };
+                                                        if ok {
+                                                            board[cur][s].hp = (board[cur][s].hp + (sc.trn_val as i16)).min(board[cur][s].max_hp);
+                                                            if sc.trn_sub == 5 { board[cur][s].status &= !ST_SPECIAL_MASK; }
+                                                            if sc.trn_sub != 3 { break; }
+                                                        }
+                                                    }
+                                                }
+                                            },
+                                            3 => match sc.trn_sub {
+                                                1 => { let pick = best_bench_promote(&board[foe]); if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; } }
+                                                2 => { let mut pick = 4usize; for bs in 1..4 { if board[foe][bs].occ && board[foe][bs].hp < board[foe][bs].max_hp { pick = bs; break; } } if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; } }
+                                                6 => { shuffle_hand_into_deck(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe, &mut rng); let want = (3usize.saturating_sub(points[foe] as usize)).max(1); for _ in 0..want { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe); } }
+                                                12 => if board[foe][0].occ && board[foe][0].energy > 0 && sc.trn_val == 99 { let mut dh = false; let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut dh, 6); if h > 0 { slot_rem_rand_e_disc(&mut board[foe][0], h, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); } }
+                                                _ => {}
+                                            },
+                                            4 => match sc.trn_sub {
+                                                1 => { dmg_boost += sc.trn_val as i16; }
+                                                2 => { dmg_boost_ex += sc.trn_val as i16; }
+                                                3 => { dmg_boost_ex_f += sc.trn_val as i16; }
+                                                6 => { team_shield[cur] += sc.trn_val as i16; team_shield_type[cur] = if sc.trn_cond > 0 { (sc.trn_cond - 1) as u8 } else { 255 }; }
+                                                10 => { guaranteed_heads = true; }
+                                                _ => {}
+                                            },
+                                            6 => match sc.trn_sub {
+                                                3 => { retreat_discount += sc.trn_val; }
+                                                5 => { let mut dh = false; let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut dh, 8); if h > 0 { for s in 0..4 { if board[cur][s].occ && board[cur][s].card.has_type(2) { slot_add_e(&mut board[cur][s], 2, h); break; } } } }
+                                                _ => {}
+                                            },
+                                            _ => {}
+                                        }
+                                    }
+                                }
                                 _ => {}
                             }
                         }
                         _ => {}
                     }
                     if RECORD { push_replay_step(turn, cur, 7, ab_card_id, best_a as i32, (ab_op as i32) | ((ab_val & 0xff) << 8), &points, &board, &hand_len, &lib_len); }
-                    if points[cur] >= 3 || !board[foe][0].occ {
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
                         *points_out = points;
-                        return finish_game(if cur == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                     }
                     if end_turn_now { break; }
                 }
                 5 => {
                     energy_attached = true;
                     slot_add_e(&mut board[cur][best_a], turn_etype as u32, 1);
+                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                     let tgt_card = board[cur][best_a].card;
-                    // Reuniclus: +30 HP per [P] energy
-                    if ab_active(&board, cur, best_a, stadium, turn) && tgt_card.ab_op == 18 && tgt_card.ab_val == 99
-                        && (tgt_card.ab_trn_etype == 255 || tgt_card.ab_trn_etype == turn_etype) {
-                        board[cur][best_a].max_hp += 30;
-                        board[cur][best_a].hp += 30;
-                    }
                     // Gothitelle ST_ATTACH_SLEEP
                     if best_a == 0 && (board[cur][0].status & ST_ATTACH_SLEEP) != 0 {
                         apply_status(&mut board, cur, 0, ST_SLEEP, stadium, turn, false);
@@ -3861,11 +4968,12 @@ fn simulate_i32_impl<const RECORD: bool>(
                         if av < 100 && board[foe][0].occ {
                             let chip = av as i16;
                             board[foe][0].hp -= chip;
-                            handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                            handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                             if RECORD { push_replay_step(turn, cur, 7, tgt_card.slot_id as i32, best_a as i32, 9 | ((chip as i32) << 8), &points, &board, &hand_len, &lib_len); }
-                            if points[cur] >= 3 || !board[foe][0].occ {
+                            let w_res = check_winner_tiebreak(&points, &board);
+                            if w_res != 255 {
                                 *points_out = points;
-                                return finish_game(if cur == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                                return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                             }
                         } else if av >= 100 && av < 200 && !heal_blocked {
                             let h = (av - 100) as i16;
@@ -3878,15 +4986,16 @@ fn simulate_i32_impl<const RECORD: bool>(
                             for li in 0..lib_len[cur] {
                                 let evc = libs[cur][li];
                                 if evc.is_pokemon == 1 && evc.stage == tgt_card.stage + 1 && evc.evo_group == tgt_card.evo_group {
-                                    let taken = (board[cur][best_a].max_hp - board[cur][best_a].hp).max(0);
-                                    let bhp = tool_hp_bonus(board[cur][best_a].tool, &evc) + tool_hp_bonus(board[cur][best_a].tool2, &evc);
+                                    board[cur][best_a].has_prev = true;
+                                    board[cur][best_a].prev_card = tgt_card;
                                     board[cur][best_a].card = evc;
-                                    board[cur][best_a].max_hp = evc.hp + bhp;
-                                    board[cur][best_a].hp = (board[cur][best_a].max_hp - taken).max(10);
                                     board[cur][best_a].status &= !ST_SPECIAL_MASK;
                                     board[cur][best_a].turn_placed = turn;
+                                    ability_used_mask &= !(1u8 << best_a);
                                     lib_len[cur] -= 1;
                                     libs[cur][li] = libs[cur][lib_len[cur]];
+                                    sync_team_hp(&mut board, cur, stadium, turn);
+                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                                     break;
                                 }
                             }
@@ -3899,15 +5008,16 @@ fn simulate_i32_impl<const RECORD: bool>(
                         if !bench_dmg_blocked(&board, cur, best_a, false, stadium, turn) {
                             board[cur][best_a].hp -= jdmg;
                             if best_a == 0 {
-                                handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                             } else {
-                                handle_bench_ko(cur, foe, best_a, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                handle_bench_ko(cur, foe, best_a, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                             }
                         }
                         if RECORD { push_replay_step(turn, foe, 7, board[foe][0].card.slot_id as i32, 0, 22 | ((jdmg as i32) << 8), &points, &board, &hand_len, &lib_len); }
-                        if points[foe] >= 3 || !board[cur][0].occ {
+                        let w_res = check_winner_tiebreak(&points, &board);
+                        if w_res != 255 {
                             *points_out = points;
-                            return finish_game(if foe == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                            return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                         }
                     }
                 }
@@ -3919,8 +5029,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let had_trap = (board[cur][0].status & ST_RETREAT_TRAP) != 0;
                     if pay > 0 {
                         let keep = board[cur][0].card.a1_ecost | board[cur][0].card.a2_ecost;
-                        slot_rem_any_e(&mut board[cur][0], pay as i32, keep);
-                        energy_discarded[cur] = 1;
+                        slot_rem_any_e_disc(&mut board[cur][0], pay as i32, keep, &mut ds.e_pack, &mut ds.e_c, cur);
                     }
                     board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
                     board[cur][0].weaken = 0;
@@ -3928,47 +5037,112 @@ fn simulate_i32_impl<const RECORD: bool>(
                     board[cur][0].retreat_tax = 0;
                     board[cur][0].next_atk_mod = 0;
                     board[cur][0].stack_boost = 0;
+                    board[cur][0].vuln_foe = 0;
                     board[cur].swap(0, best_a);
                     board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
                     if had_trap {
                         board[cur][0].hp -= 40;
-                        handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                        handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                     }
                     if RECORD { push_replay_step(turn, cur, 9, old_id, best_a as i32, new_id, &points, &board, &hand_len, &lib_len); }
-                    if points[foe] >= 3 || !board[cur][0].occ {
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
                         *points_out = points;
-                        return finish_game(if foe == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                     }
                 }
                 7 => {
                     let atk_idx = best_a;
                     let atk_c = board[cur][0].card;
-                    let (mut ac, mut aec, mut aet, mut af, mut ad, mut ao1, mut av1, mut ao2, mut av2, mut aaux) = if atk_idx == 0 {
-                        (atk_c.a1_cost, atk_c.a1_ecost, atk_c.a1_eff_etype, atk_c.a1_flags, atk_c.a1_dmg, atk_c.a1_op1, atk_c.a1_val1, atk_c.a1_op2, atk_c.a1_val2, atk_c.a1_aux)
+                    let src_a = if atk_idx < 2 { atk_c } else { board[cur][0].prev_card };
+                    let (mut ac, mut aec, mut aet, mut af, mut ad, mut ao1, mut av1, mut ao2, mut av2, mut aaux) = if (atk_idx & 1) == 0 {
+                        (src_a.a1_cost, src_a.a1_ecost, src_a.a1_eff_etype, src_a.a1_flags, src_a.a1_dmg, src_a.a1_op1, src_a.a1_val1, src_a.a1_op2, src_a.a1_val2, src_a.a1_aux)
                     } else {
-                        (atk_c.a2_cost, atk_c.a2_ecost, atk_c.a2_eff_etype, atk_c.a2_flags, atk_c.a2_dmg, atk_c.a2_op1, atk_c.a2_val1, atk_c.a2_op2, atk_c.a2_val2, atk_c.a2_aux)
+                        (src_a.a2_cost, src_a.a2_ecost, src_a.a2_eff_etype, src_a.a2_flags, src_a.a2_dmg, src_a.a2_op1, src_a.a2_val1, src_a.a2_op2, src_a.a2_val2, src_a.a2_aux)
                     };
 
-                    // Op 20 val 6: Genome Hacking / Copy Attack (Mew ex, Mimikyu, Ditto, Mew B2b)
+                    // Check Victini Victory Star availability for [R] Pokémon attacks (once per turn)
+                    let mut has_victini = false;
+                    if atk_c.has_type(1) {
+                        for s in 0..4 {
+                            if ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 15 && board[cur][s].card.ab_val == 12 {
+                                has_victini = true; break;
+                            }
+                        }
+                    }
+
+                    // Op 20 val 6: Genome Hacking / Copy Attack (Mew ex=0, Mimikyu=1, Ditto A1=2, Ditto B1a=3, Mew B2b=4)
                     let mut copy_failed = false;
                     if ao1 == 20 && (av1 & 0xff) == 6 {
                         let c_mode = (av1 >> 8) & 0xff;
-                        if c_mode == 1 && !rng.flip_coin(&mut guaranteed_heads) {
+                        if c_mode == 1 && !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                             copy_failed = true;
-                        } else {
-                            let src_card = if c_mode == 3 {
-                                let mut bc = CompactCard::default();
-                                for s in 1..4 {
-                                    if board[cur][s].occ && !board[cur][s].card.is_ex() && board[cur][s].card.a1_cost != 255 {
-                                        bc = board[cur][s].card; break;
+                        } else if c_mode == 2 || c_mode == 3 {
+                            // Ditto Copy Anything (c_mode=2: any opp Pokémon 0..4) / Copy a Friend (c_mode=3: own non-ex Bench 1..4)
+                            // MUST verify Ditto has the necessary Energy for the copied attack!
+                            let mut found = false;
+                            let mut best_d = -1i16;
+                            let (scan_p, start_s) = if c_mode == 2 { (foe, 0usize) } else { (cur, 1usize) };
+                            for s in start_s..4 {
+                                if !board[scan_p][s].occ { continue; }
+                                let sc = board[scan_p][s].card;
+                                if c_mode == 3 && sc.is_ex() { continue; }
+                                for k in 0..2 {
+                                    let (cac, caec, caet, caf, cad, cao1, cav1, cao2, cav2, caaux) = if k == 0 {
+                                        (sc.a1_cost, sc.a1_ecost, sc.a1_eff_etype, sc.a1_flags, sc.a1_dmg, sc.a1_op1, sc.a1_val1, sc.a1_op2, sc.a1_val2, sc.a1_aux)
+                                    } else {
+                                        (sc.a2_cost, sc.a2_ecost, sc.a2_eff_etype, sc.a2_flags, sc.a2_dmg, sc.a2_op1, sc.a2_val1, sc.a2_op2, sc.a2_val2, sc.a2_aux)
+                                    };
+                                    if cac == 255 || (cao1 == 20 && (cav1 & 0xff) == 6) { continue; }
+                                    if !can_pay_attack(&board, cur, foe, cac, caec, caf, 0, lib_len[cur], hand_len[cur], stadium, turn) { continue; }
+                                    if !found || cad > best_d {
+                                        found = true; best_d = cad;
+                                        ac = cac; aec = caec; aet = caet; af = caf; ad = cad;
+                                        ao1 = cao1; av1 = cav1; ao2 = cao2; av2 = cav2; aaux = caaux;
                                     }
                                 }
-                                bc
-                            } else if board[foe][0].occ {
-                                board[foe][0].card
+                            }
+                            if !found { copy_failed = true; }
+                        } else if c_mode == 4 {
+                            // Mew B2b-030 Miraculous Memory: random attack from Pokémon in opp hand + deck!
+                            let mut pick_c = CompactCard::default();
+                            let mut pick_k = 0u8;
+                            let mut matches = 0u32;
+                            for hi in 0..hand_len[foe] {
+                                let hc = hands[foe][hi];
+                                if hc.is_pokemon != 1 || hc.is_fossil() { continue; }
+                                if hc.a1_cost != 255 && !(hc.a1_op1 == 20 && (hc.a1_val1 & 0xff) == 6) {
+                                    matches += 1;
+                                    if (rng.next_u32() % matches) == 0 { pick_c = hc; pick_k = 0; }
+                                }
+                                if hc.a2_cost != 255 && !(hc.a2_op1 == 20 && (hc.a2_val1 & 0xff) == 6) {
+                                    matches += 1;
+                                    if (rng.next_u32() % matches) == 0 { pick_c = hc; pick_k = 1; }
+                                }
+                            }
+                            for li in 0..lib_len[foe] {
+                                let lc = libs[foe][li];
+                                if lc.is_pokemon != 1 || lc.is_fossil() { continue; }
+                                if lc.a1_cost != 255 && !(lc.a1_op1 == 20 && (lc.a1_val1 & 0xff) == 6) {
+                                    matches += 1;
+                                    if (rng.next_u32() % matches) == 0 { pick_c = lc; pick_k = 0; }
+                                }
+                                if lc.a2_cost != 255 && !(lc.a2_op1 == 20 && (lc.a2_val1 & 0xff) == 6) {
+                                    matches += 1;
+                                    if (rng.next_u32() % matches) == 0 { pick_c = lc; pick_k = 1; }
+                                }
+                            }
+                            if matches == 0 {
+                                copy_failed = true;
+                            } else if pick_k == 1 {
+                                ac = pick_c.a2_cost; aec = pick_c.a2_ecost; aet = pick_c.a2_eff_etype; af = pick_c.a2_flags; ad = pick_c.a2_dmg;
+                                ao1 = pick_c.a2_op1; av1 = pick_c.a2_val1; ao2 = pick_c.a2_op2; av2 = pick_c.a2_val2; aaux = pick_c.a2_aux;
                             } else {
-                                CompactCard::default()
-                            };
+                                ac = pick_c.a1_cost; aec = pick_c.a1_ecost; aet = pick_c.a1_eff_etype; af = pick_c.a1_flags; ad = pick_c.a1_dmg;
+                                ao1 = pick_c.a1_op1; av1 = pick_c.a1_val1; ao2 = pick_c.a1_op2; av2 = pick_c.a1_val2; aaux = pick_c.a1_aux;
+                            }
+                        } else {
+                            let src_card = if board[foe][0].occ { board[foe][0].card } else { CompactCard::default() };
                             let pick_a2 = src_card.a2_cost != 255 && (src_card.a2_dmg >= src_card.a1_dmg || src_card.a1_cost == 255);
                             if pick_a2 {
                                 ac = src_card.a2_cost; aec = src_card.a2_ecost; aet = src_card.a2_eff_etype; af = src_card.a2_flags; ad = src_card.a2_dmg;
@@ -3989,29 +5163,19 @@ fn simulate_i32_impl<const RECORD: bool>(
                             if hand_len[cur] > 0 {
                                 hand_len[cur] -= 1;
                                 let dc = hands[cur][hand_len[cur]];
-                                record_discard_card(&dc, cur, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                                record_discard_card(&dc, cur, &mut ds);
                             }
                         }
                     } else if (af & AF_DISCARD_HAND_1) != 0 && hand_len[cur] > 0 {
                         hand_len[cur] -= 1;
                         let dc = hands[cur][hand_len[cur]];
-                        record_discard_card(&dc, cur, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                        record_discard_card(&dc, cur, &mut ds);
                     }
 
                     // Sweets Relay tracking
                     if atk_c.has_sweets() {
                         sweets_used_this_turn = 1;
                         sweets_total[cur] = sweets_total[cur].saturating_add(1);
-                    }
-
-                    // Check Victini Victory Star availability for [R] Pokémon attacks (once per turn)
-                    let mut has_victini = false;
-                    if atk_c.has_type(1) {
-                        for s in 0..4 {
-                            if ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 15 && board[cur][s].card.ab_val == 12 {
-                                has_victini = true; break;
-                            }
-                        }
                     }
 
                     let mut miss_flag = 0i32;
@@ -4023,8 +5187,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let mut op1_heads: i32 = 0;
                     let is_first_atk = (board[cur][0].status & ST_HAS_ATTACKED) == 0;
                     let was_evolved_turn = board[cur][0].card.stage > 0 && board[cur][0].turn_placed == turn;
+                    let bench_named_add: i16 = if named_boost > 0 && (named_flags & 1) != 0 && atk_c.matches_trn_hashes(named_boost_h1, named_boost_h2) { named_boost } else { 0 };
 
-                    // Pre-attack miss checks
+                    // Pre-attack miss checks (Confusion & opp miss flip are NOT attack coin flips -> no Victini)
                     if copy_failed {
                         miss_flag = 1; eff_tag = 30;
                     } else if (board[cur][0].status & ST_CONFUSE) != 0 && !rng.flip_coin(&mut guaranteed_heads) {
@@ -4032,17 +5197,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                     } else if (board[cur][0].status & (ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP)) != 0 && !rng.flip_coin(&mut guaranteed_heads) {
                         miss_flag = 1; eff_tag = 28;
                     } else if ao1 == 3 && (av1 & 0xff) == 1 {
-                        let mut h = rng.flip_coin(&mut guaranteed_heads);
-                        if !h && has_victini { has_victini = false; h = rng.flip_coin(&mut guaranteed_heads); }
-                        if !h { miss_flag = 1; eff_tag = 30; }
+                        if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { miss_flag = 1; eff_tag = 30; }
                     } else if ao1 == 14 && ((av1 >> 8) & 0xff) == 8 {
-                        let mut h = rng.flip_coin(&mut guaranteed_heads);
-                        if !h && has_victini { has_victini = false; h = rng.flip_coin(&mut guaranteed_heads); }
-                        if !h { miss_flag = 1; eff_tag = 30; }
+                        if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { miss_flag = 1; eff_tag = 30; }
                     } else if (af & AF_FLIP_2_BOTH_TAILS_FAIL) != 0 && ao1 != 11 {
-                        let h1 = rng.flip_coin(&mut guaranteed_heads);
-                        let h2 = rng.flip_coin(&mut guaranteed_heads);
-                        if !h1 && !h2 { miss_flag = 1; eff_tag = 30; }
+                        if rng.flip_any_heads_reroll(&mut guaranteed_heads, &mut has_victini, 2) == 0 { miss_flag = 1; eff_tag = 30; }
+                    } else if (af & AF_FLIP_3_ALL_TAILS_FAIL) != 0 && ao1 != 11 {
+                        if rng.flip_any_heads_reroll(&mut guaranteed_heads, &mut has_victini, 3) == 0 { miss_flag = 1; eff_tag = 30; }
                     }
 
                     // Consume single-turn next_atk_mod after declaring attack
@@ -4055,12 +5216,23 @@ fn simulate_i32_impl<const RECORD: bool>(
                         let max_s = if all_opp { 4 } else { 1 };
                         for s in 0..max_s {
                             if board[foe][s].occ && board[foe][s].tool_count() > 0 {
-                                let hb = tool_hp_bonus(board[foe][s].tool, &board[foe][s].card) + tool_hp_bonus(board[foe][s].tool2, &board[foe][s].card);
-                                board[foe][s].tool = 0; board[foe][s].tool2 = 0;
-                                if hb > 0 { board[foe][s].max_hp = (board[foe][s].max_hp - hb).max(10); board[foe][s].hp = board[foe][s].hp.min(board[foe][s].max_hp); }
+                                if board[foe][s].tool != 0 {
+                                    let tc = board[foe][s].tool_card;
+                                    board[foe][s].tool = 0;
+                                    if all_opp { if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = tc; lib_len[foe] += 1; } }
+                                    else { record_discard_card(&tc, foe, &mut ds); }
+                                }
+                                if board[foe][s].tool2 != 0 {
+                                    let tc2 = board[foe][s].tool2_card;
+                                    board[foe][s].tool2 = 0;
+                                    if all_opp { if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = tc2; lib_len[foe] += 1; } }
+                                    else { record_discard_card(&tc2, foe, &mut ds); }
+                                }
                                 eff_tag = 22;
                             }
                         }
+                        sync_team_hp(&mut board, foe, stadium, turn);
+                        if all_opp { shuffle_deck(&mut libs, &lib_len, foe, &mut rng); }
                     }
 
                     let mut active_took_dmg = false;
@@ -4080,18 +5252,15 @@ fn simulate_i32_impl<const RECORD: bool>(
                             3 => {
                                 if b0 == 3 {
                                     // Flip coin: heads +b1, tails self recoil b2
-                                    let mut h = rng.flip_coin(&mut guaranteed_heads);
-                                    if !h && has_victini { has_victini = false; h = rng.flip_coin(&mut guaranteed_heads); }
-                                    if h { raw_d = ad + b1 as i16; eff_tag = 24; eff_num = 1; }
+                                    if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { raw_d = ad + b1 as i16; eff_tag = 24; eff_num = 1; }
                                     else { board[cur][0].hp -= b2 as i16; eff_tag = 7; eff_num = b2; }
                                 } else if b0 == 4 {
                                     // Delibird: heads 70 dmg, tails heal opp 30
-                                    if rng.flip_coin(&mut guaranteed_heads) { raw_d = 70; eff_tag = 24; eff_num = 1; }
+                                    if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { raw_d = 70; eff_tag = 24; eff_num = 1; }
                                     else { direct_active = false; if !heal_blocked { board[foe][0].hp = (board[foe][0].hp + 30).min(board[foe][0].max_hp); } }
                                 }
                             }
                             4 => {
-                                let mut heads = 0i32;
                                 let mut flips = b0;
                                 if (b2 & 8) != 0 {
                                     let sc_e = if (aet as u32) < 8 { eff_typed_energy(&board, cur, 0, aet as u32, stadium, turn) } else { eff_energy(&board, cur, 0, stadium, turn) };
@@ -4107,28 +5276,19 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         for s in 0..4 { if board[cur][s].occ && board[cur][s].card.name_hash == H_RABOOT { flips += 3; } }
                                     }
                                 }
-                                if flips == 99 {
-                                    for _ in 0..10 { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } else { break; } }
-                                    if heads == 0 && has_victini {
-                                        has_victini = false;
-                                        for _ in 0..10 { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } else { break; } }
-                                    }
+                                let heads = if flips == 99 {
+                                    rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_victini, 10)
                                 } else {
-                                    for _ in 0..flips.clamp(0, 12) { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
-                                    if heads == 0 && flips > 0 && has_victini {
-                                        has_victini = false;
-                                        for _ in 0..flips.clamp(0, 12) { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
-                                    }
-                                }
+                                    rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, flips)
+                                };
                                 op1_heads = heads;
                                 if (b2 & 32) != 0 {
                                     // Camerupt: discard 1 [R] per heads, +30 per discarded!
                                     let disc = if (aet as u32) < 8 {
-                                        slot_rem_typed_e(&mut board[cur][0], aet as u32, heads)
+                                        slot_rem_typed_e_disc(&mut board[cur][0], aet as u32, heads, &mut ds.e_pack, &mut ds.e_c, cur)
                                     } else {
-                                        slot_rem_any_e(&mut board[cur][0], heads, 0)
+                                        slot_rem_any_e_disc(&mut board[cur][0], heads, 0, &mut ds.e_pack, &mut ds.e_c, cur)
                                     };
-                                    if disc > 0 { energy_discarded[cur] = 1; }
                                     raw_d = ad + (disc as i16) * (b1 as i16);
                                 } else {
                                     raw_d = (b1 as i16) * (heads as i16);
@@ -4136,52 +5296,53 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 eff_tag = 24; eff_num = heads;
                             }
                             5 => {
-                                let mut heads = 0i32;
+                                let heads: i32;
                                 if b0 == 97 {
-                                    for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
+                                    // Iron Moth: 3 coins (with Victini EV reroll!)
+                                    heads = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, 3);
                                     let bonus = if heads == 1 { 20 } else if heads == 2 { 50 } else if heads == 3 { 120 } else { 0 };
                                     raw_d = ad + bonus;
                                 } else if b0 == 98 {
-                                    let h1 = rng.flip_coin(&mut guaranteed_heads);
-                                    let h2 = rng.flip_coin(&mut guaranteed_heads);
-                                    heads = (if h1 { 1 } else { 0 }) + (if h2 { 1 } else { 0 });
-                                    raw_d = ad + if heads == 2 { b1 as i16 } else { 0 };
+                                    let ok2 = rng.flip_all_heads_reroll(&mut guaranteed_heads, &mut has_victini, 2);
+                                    heads = if ok2 { 2 } else { 0 };
+                                    raw_d = ad + if ok2 { b1 as i16 } else { 0 };
                                 } else if b0 == 99 {
-                                    for _ in 0..10 { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } else { break; } }
+                                    heads = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_victini, 10);
                                     raw_d = ad + (b1 as i16) * (heads as i16);
                                 } else if b2 == 2 {
+                                    // Emboar: flip for each [R] energy (with Victini EV reroll!)
                                     let n = if (aet as u32) < 8 { eff_typed_energy(&board, cur, 0, aet as u32, stadium, turn).min(10) } else { eff_energy(&board, cur, 0, stadium, turn).min(10) };
-                                    for _ in 0..n { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
+                                    heads = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, n);
                                     raw_d = ad + (b1 as i16) * (heads as i16);
                                 } else if b2 == 3 {
                                     // Mega Slowbro ex: 3 coins, +20*heads to each opp Bench!
-                                    for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
-                                    let bd = (b1 as i16) * (heads as i16);
+                                    heads = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, 3);
+                                    let bd = (b1 as i16) * (heads as i16) + bench_named_add;
                                     if bd > 0 {
                                         for s in 1..4 {
                                             if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
                                                 board[foe][s].hp -= bd;
-                                                if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                                if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                         }
                                     }
                                 } else {
-                                    for _ in 0..b0.clamp(1, 8) { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
-                                    if heads == 0 && has_victini {
-                                        has_victini = false;
-                                        for _ in 0..b0.clamp(1, 8) { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
-                                    }
+                                    heads = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, b0.clamp(1, 8));
                                     raw_d = ad + (b1 as i16) * (heads as i16);
                                 }
                                 op1_heads = heads;
                                 eff_tag = 24; eff_num = heads;
                             }
                             6 => {
-                                let cnt = eval_count_op6(b0, b2, aaux, aet, &board, cur, foe, &hands, &hand_len, &libs, &lib_len, &points, &pts_last_turn, &ko_count, &sweets_total, &disc_poke, &disc_poke_p, &disc_item, &disc_supp, stadium, turn);
+                                let cnt = eval_count_op6(b0, b2, aaux, aet, &board, cur, foe, &hands, &hand_len, &libs, &lib_len, &points, &pts_last_turn, &ko_count, &sweets_total, &ds.poke, &ds.poke_p, &ds.item, &ds.supp, stadium, turn);
+                                if b0 == 30 {
+                                    // Golurk / TR Wobbuffet: MUST shuffle deck after peeking top cards!
+                                    shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                }
                                 if b0 == 26 {
                                     // Mega Rayquaza ex: discard ALL [R] and [L] energy -> 50 * discarded!
-                                    let disc = slot_rem_typed_e(&mut board[cur][0], 1, 99) + slot_rem_typed_e(&mut board[cur][0], 3, 99);
-                                    if disc > 0 { energy_discarded[cur] = 1; }
+                                    let disc = slot_rem_typed_e_disc(&mut board[cur][0], 1, 99, &mut ds.e_pack, &mut ds.e_c, cur)
+                                        + slot_rem_typed_e_disc(&mut board[cur][0], 3, 99, &mut ds.e_pack, &mut ds.e_c, cur);
                                     raw_d = (disc as i16) * (b1 as i16);
                                     eff_tag = 8; eff_num = disc;
                                 } else if b0 == 27 {
@@ -4191,7 +5352,8 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     while k < hand_len[cur] && disc < 2 {
                                         if hands[cur][k].is_tool() {
                                             disc += 1;
-                                            disc_tool[cur] = disc_tool[cur].saturating_add(1);
+                                            let tc = hands[cur][k];
+                                            record_discard_card(&tc, cur, &mut ds);
                                             hand_len[cur] -= 1; hands[cur][k] = hands[cur][hand_len[cur]];
                                             continue;
                                         }
@@ -4203,12 +5365,16 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     let mut disc = 0i16;
                                     for s in 1..4 {
                                         if board[cur][s].occ && board[cur][s].card.has_type(2) {
-                                            if board[cur][s].energy > 0 { energy_discarded[cur] = 1; }
-                                            disc_poke[cur] = disc_poke[cur].saturating_add(1);
-                                            board[cur][s].occ = false;
+                                            let bs_slot = board[cur][s];
+                                            record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &bs_slot);
+                                            if !bs_slot.card.is_fossil() { record_discard_card(&bs_slot.card, cur, &mut ds); }
+                                            if bs_slot.tool != 0 { record_discard_card(&bs_slot.tool_card, cur, &mut ds); }
+                                            if bs_slot.tool2 != 0 { record_discard_card(&bs_slot.tool2_card, cur, &mut ds); }
+                                            board[cur][s] = Slot::default();
                                             disc += 1;
                                         }
                                     }
+                                    if disc > 0 { sync_team_hp(&mut board, cur, stadium, turn); }
                                     raw_d = ad + disc * (b1 as i16);
                                 } else if b0 == 33 {
                                     raw_d = (ad as i32 + cnt).max(0) as i16;
@@ -4222,9 +5388,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     let mut did = false;
                                     for s in 1..4 {
                                         if board[cur][s].occ && board[cur][s].card.stage == 0 && board[cur][s].card.has_type(0) {
-                                            if board[cur][s].energy > 0 { energy_discarded[cur] = 1; }
-                                            disc_poke[cur] = disc_poke[cur].saturating_add(1);
-                                            board[cur][s].occ = false;
+                                            let bs_slot = board[cur][s];
+                                            record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &bs_slot);
+                                            if !bs_slot.card.is_fossil() { record_discard_card(&bs_slot.card, cur, &mut ds); }
+                                            if bs_slot.tool != 0 { record_discard_card(&bs_slot.tool_card, cur, &mut ds); }
+                                            if bs_slot.tool2 != 0 { record_discard_card(&bs_slot.tool2_card, cur, &mut ds); }
+                                            board[cur][s] = Slot::default();
+                                            sync_team_hp(&mut board, cur, stadium, turn);
                                             did = true; break;
                                         }
                                     }
@@ -4235,18 +5405,18 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if lib_len[cur] > 0 {
                                         lib_len[cur] -= 1;
                                         let tc = libs[cur][lib_len[cur]];
-                                        record_discard_card(&tc, cur, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                                        record_discard_card(&tc, cur, &mut ds);
                                         ok = if b2 == 0 { tc.is_item() } else { tc.is_pokemon == 1 && tc.has_type(5) };
                                     }
                                     raw_d = ad + if ok { b1 as i16 } else { 0 };
                                 } else {
-                                    let ok = eval_cond_op7(b0, b2, aaux, &board, cur, foe, ac, aec, aet, supporter_used, &ko_last_turn, &points, &hand_len, &sweets_used_last, &disc_quick_grow, &disc_volbeat, stadium, turn);
+                                    let ok = eval_cond_op7(b0, b2, aaux, &board, cur, foe, ac, aec, aet, supporter_used, &ko_last_turn, &points, &hand_len, &sweets_used_last, &ds.quick_grow, &ds.volbeat, stadium, turn);
                                     if b0 == 3 { raw_d = if ok { (ad - b1 as i16).max(0) } else { ad }; }
                                     else { raw_d = ad + if ok { b1 as i16 } else { 0 }; }
                                 }
                             }
                             8 => {
-                                // Pure snipe / spread / delayed modes
+                                // Pure snipe / spread / delayed modes (Active hits route through full Active protections!)
                                 match b0 {
                                     2 | 3 | 4 => {
                                         direct_active = false;
@@ -4260,11 +5430,15 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if !blk && (ts == 4 || board[foe][s].hp < board[foe][ts].hp) { ts = s; }
                                         }
                                         if ts < 4 {
-                                            board[foe][ts].hp -= b1 as i16;
-                                            if ts == 0 { total_dmg = b1 as i16; }
-                                            else {
-                                                eff_tag = 6; eff_num = b1;
-                                                if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                            if ts == 0 {
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                total_dmg = dealt;
+                                                if took { active_took_dmg = true; }
+                                            } else {
+                                                let bd = (b1 as i16) + bench_named_add;
+                                                board[foe][ts].hp -= bd;
+                                                eff_tag = 6; eff_num = bd as i32;
+                                                if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                         }
                                     }
@@ -4274,11 +5448,15 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         let per = (b1 as i16) + cur_next_mod;
                                         for s in 0..4 {
                                             if !board[foe][s].occ { continue; }
-                                            if s == 0 && active_ex_blocked && !ign_eff { continue; }
-                                            if s > 0 && bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
-                                            board[foe][s].hp -= per;
-                                            if s == 0 { total_dmg = per; }
-                                            else if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                            if s == 0 {
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, per, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                total_dmg = dealt;
+                                                if took { active_took_dmg = true; }
+                                            } else {
+                                                if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
+                                                board[foe][s].hp -= per + bench_named_add;
+                                                if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
+                                            }
                                         }
                                         eff_tag = 6; eff_num = per as i32;
                                     }
@@ -4296,11 +5474,17 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             for s in 0..4 { if board[foe][s].occ && board[foe][s].hp > 0 { occ_idx[occ_n] = s; occ_n += 1; } }
                                             if occ_n == 0 { break; }
                                             let pick = occ_idx[(rng.next_u32() as usize) % occ_n];
-                                            if pick == 0 && active_ex_blocked && !ign_eff { continue; }
-                                            if pick > 0 && bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
-                                            board[foe][pick].hp -= b1 as i16;
-                                            thit += b1 as i16;
-                                            if pick > 0 && handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                            if pick == 0 {
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                thit += dealt;
+                                                if took { active_took_dmg = true; }
+                                            } else {
+                                                if bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
+                                                let bd = (b1 as i16) + bench_named_add;
+                                                board[foe][pick].hp -= bd;
+                                                thit += bd;
+                                                if handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
+                                            }
                                         }
                                         total_dmg = thit; eff_tag = 6; eff_num = thit as i32;
                                     }
@@ -4315,27 +5499,46 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if pn == 0 { break; }
                                             let ri = (rng.next_u32() as usize) % pn;
                                             let tp = pool_p[ri]; let ts = pool_s[ri];
-                                            if tp == foe && ts == 0 && active_ex_blocked && !ign_eff { continue; }
-                                            if tp == foe && ts > 0 && bench_dmg_blocked(&board, foe, ts, true, stadium, turn) { continue; }
-                                            board[tp][ts].hp -= b1 as i16;
-                                            if tp == foe { thit += b1 as i16; }
-                                            if ts > 0 {
-                                                let win_p = 1 - tp;
-                                                if handle_bench_ko(tp, win_p, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) && tp == foe { any_foe_ko = true; }
+                                            if tp == foe && ts == 0 {
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                thit += dealt;
+                                                if took { active_took_dmg = true; }
+                                            } else {
+                                                if tp == foe && ts > 0 && bench_dmg_blocked(&board, foe, ts, true, stadium, turn) { continue; }
+                                                let bd = (b1 as i16) + if tp == foe { bench_named_add } else { 0 };
+                                                board[tp][ts].hp -= bd;
+                                                if tp == foe { thit += bd; }
+                                                if ts > 0 {
+                                                    let win_p = 1 - tp;
+                                                    if handle_bench_ko(tp, win_p, ts, tp == foe, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) && tp == foe { any_foe_ko = true; }
+                                                }
                                             }
                                         }
                                         total_dmg = thit; eff_tag = 6; eff_num = thit as i32;
                                     }
                                     11 => {
-                                        // Tapu Lele: b1 * energy to 1 opp Pokémon
+                                        // Tapu Lele: b1 * energy to 1 opp Pokémon (checks Active protections & Oricorio!)
                                         direct_active = false;
-                                        let mut ts = 0usize;
-                                        for s in 1..4 { if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) && board[foe][s].energy > board[foe][ts].energy { ts = s; } }
-                                        let sd = (board[foe][ts].energy as i16) * (b1 as i16);
-                                        if ts == 0 { total_dmg = sd; board[foe][0].hp -= sd; }
-                                        else {
-                                            board[foe][ts].hp -= sd; eff_tag = 6; eff_num = sd as i32;
-                                            if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                        let mut ts = 4usize;
+                                        let mut best_e = -1i32;
+                                        for s in 0..4 {
+                                            if !board[foe][s].occ { continue; }
+                                            if s == 0 && active_ex_blocked && !ign_eff { continue; }
+                                            if s > 0 && bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
+                                            let se = eff_energy(&board, foe, s, stadium, turn);
+                                            if se > best_e { best_e = se; ts = s; }
+                                        }
+                                        if ts < 4 {
+                                            let sd = (best_e as i16) * (b1 as i16);
+                                            if ts == 0 {
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, sd, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                total_dmg = dealt;
+                                                if took { active_took_dmg = true; }
+                                            } else {
+                                                let bd = sd + bench_named_add;
+                                                board[foe][ts].hp -= bd; eff_tag = 6; eff_num = bd as i32;
+                                                if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
+                                            }
                                         }
                                     }
                                     12 => {
@@ -4346,20 +5549,27 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         eff_tag = 25;
                                     }
                                     14 => {
-                                        // Dewgong C1: 60 damage to 2 of opp's Pokémon!
+                                        // Dewgong C1: 60 damage (+ Lorelei!) to 2 of opp's Pokémon!
                                         direct_active = false;
                                         let mut hits = 0;
                                         for s in 0..4 {
                                             if hits >= 2 { break; }
                                             if !board[foe][s].occ { continue; }
-                                            if s == 0 && active_ex_blocked && !ign_eff { continue; }
-                                            if s > 0 && bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
-                                            board[foe][s].hp -= b1 as i16;
-                                            hits += 1;
-                                            if s == 0 { total_dmg = b1 as i16; }
-                                            else if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                            if s == 0 {
+                                                if active_ex_blocked && !ign_eff { continue; }
+                                                let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
+                                                total_dmg = dealt;
+                                                if took { active_took_dmg = true; }
+                                                hits += 1;
+                                            } else {
+                                                if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
+                                                let bd = (b1 as i16) + bench_named_add;
+                                                board[foe][s].hp -= bd;
+                                                hits += 1;
+                                                if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
+                                            }
                                         }
-                                        eff_tag = 6; eff_num = b1 * hits;
+                                        eff_tag = 6; eff_num = (b1 + bench_named_add as i32) * hits;
                                     }
                                     _ => {} // Modes 0,1,5,7,9,13 also hit Active directly, then splash in Phase 2!
                                 }
@@ -4368,29 +5578,31 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 // Check Pidgeot / Mega Pidgeot ex flip-2/3 all-tails fail BEFORE direct damage!
                                 if b0 == 4 || b0 == 5 {
                                     let nf = if b0 == 5 { 3 } else { 2 };
-                                    let mut heads = 0i32;
-                                    for _ in 0..nf { if rng.flip_coin(&mut guaranteed_heads) { heads += 1; } }
+                                    let heads = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, nf);
                                     op1_heads = heads;
                                     if heads == 0 && ((af & AF_FLIP_2_BOTH_TAILS_FAIL) != 0 || (af & AF_FLIP_3_ALL_TAILS_FAIL) != 0) {
                                         direct_active = false; miss_flag = 1; eff_tag = 30;
-                                    } else if heads > 0 && board[foe][0].energy > 0 {
-                                        let d = slot_rem_any_e(&mut board[foe][0], heads, 0);
-                                        if d > 0 { energy_discarded[foe] = 1; eff_tag = 19; eff_num = d; }
+                                    } else if heads > 0 && board[foe][0].energy > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) {
+                                        let d = slot_rem_rand_e_disc(&mut board[foe][0], heads, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe);
+                                        if d > 0 { eff_tag = 19; eff_num = d; }
                                     }
                                 }
                             }
                             17 => {
-                                // Sandy Shocks: switch in 1 opp bench, then deal 50 to new Active!
+                                // Sandy Shocks: switch in 1 opp bench, then deal b1 through FULL normal direct-active pipeline!
                                 if b0 == 3 && b1 >= 10 {
-                                    direct_active = false;
                                     let pick = best_bench_promote(&board[foe]);
                                     if pick < 4 {
                                         board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
+                                        board[foe][0].stack_boost = 0;
+                                        board[foe][0].vuln_foe = 0;
                                         board[foe].swap(0, pick);
                                         board[foe][0].status &= !ST_HAS_ATTACKED;
-                                        board[foe][0].hp -= b1 as i16;
-                                        total_dmg = b1 as i16;
+                                        raw_d = b1 as i16;
+                                        direct_active = true;
                                         eff_tag = 15;
+                                    } else {
+                                        direct_active = false;
                                     }
                                 }
                             }
@@ -4399,16 +5611,22 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 match b0 {
                                     1 => { total_dmg = board[foe][0].hp; board[foe][0].hp = 0; eff_tag = 25; }
                                     2 => {
-                                        let ok = if b1 >= 2 { rng.flip_coin(&mut guaranteed_heads) && rng.flip_coin(&mut guaranteed_heads) } else { rng.flip_coin(&mut guaranteed_heads) };
-                                        if ok {
-                                            board[foe][0].occ = false;
+                                        let ok = if b1 >= 2 { rng.flip_all_heads_reroll(&mut guaranteed_heads, &mut has_victini, 2) } else { rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) };
+                                        if ok && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
+                                            let fsl = board[foe][0];
+                                            record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, foe, &fsl);
+                                            if !fsl.card.is_fossil() { record_discard_card(&fsl.card, foe, &mut ds); }
+                                            if fsl.tool != 0 { record_discard_card(&fsl.tool_card, foe, &mut ds); }
+                                            if fsl.tool2 != 0 { record_discard_card(&fsl.tool2_card, foe, &mut ds); }
+                                            board[foe][0] = Slot::default();
                                             let prom = best_bench_promote(&board[foe]);
                                             if prom < 4 { board[foe].swap(0, prom); board[foe][0].status &= !ST_HAS_ATTACKED; }
+                                            sync_team_hp(&mut board, foe, stadium, turn);
                                             eff_tag = 25;
                                         } else { miss_flag = 1; eff_tag = 30; }
                                     }
                                     3 => {
-                                        if rng.flip_coin(&mut guaranteed_heads) && rng.flip_coin(&mut guaranteed_heads) {
+                                        if rng.flip_all_heads_reroll(&mut guaranteed_heads, &mut has_victini, 2) {
                                             total_dmg = board[foe][0].hp; board[foe][0].hp = 0; eff_tag = 25;
                                         } else { miss_flag = 1; eff_tag = 30; }
                                     }
@@ -4418,7 +5636,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         board[foe][0].hp -= dealt; total_dmg = dealt; eff_tag = 25;
                                     }
                                     5 => {
-                                        if rng.flip_coin(&mut guaranteed_heads) {
+                                        if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                             let dealt = (board[foe][0].hp - 10).max(0);
                                             board[foe][0].hp = board[foe][0].hp.min(10);
                                             total_dmg = dealt; eff_tag = 25;
@@ -4436,14 +5654,15 @@ fn simulate_i32_impl<const RECORD: bool>(
                             let imm_basic = !ign_eff && (board[foe][0].status & ST_IMMUNE_BASIC) != 0 && atk_c.stage == 0;
                             let disguise = !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 21 && board[foe][0].card.ab_val == 1 && (board[foe][0].status & ST_DISGUISE_USED) == 0;
                             let dodge = !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 21 && board[foe][0].card.ab_val == 2 && { let mut dh = false; rng.flip_coin(&mut dh) };
-                            if invuln || (!ign_eff && active_ex_blocked) || imm_basic || disguise || dodge {
+                            let ex_blk_now = ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 10 && atk_c.is_ex();
+                            if invuln || (!ign_eff && ex_blk_now) || imm_basic || disguise || dodge {
                                 if disguise { board[foe][0].status |= ST_DISGUISE_USED; }
                                 total_dmg = 0;
                                 if invuln || imm_basic || disguise || dodge { miss_flag = 1; eff_tag = 29; }
                             } else {
                                 let (mod_net, wb) = calc_passive_dmg_mods(
-                                    &board, cur, foe, af, raw_d, dmg_boost, dmg_boost_ex,
-                                    named_boost, named_boost_h1, named_boost_h2, eevee_boost, cur_team_boost,
+                                    &board, cur, foe, af, raw_d, dmg_boost, dmg_boost_fire, dmg_boost_ex, dmg_boost_ex_f,
+                                    named_boost, named_boost_h1, named_boost_h2, named_flags, eevee_boost, cur_team_boost, cur_team_boost_type,
                                     points[cur], stadium, team_shield[foe], team_shield_type[foe], turn,
                                 );
                                 // Note: cur_next_mod was consumed into local var, re-include it since calc_passive_dmg_mods read 0!
@@ -4463,40 +5682,18 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     active_took_dmg = true;
                                 }
                             }
-                        } else if !direct_active && total_dmg > 0 && board[foe][0].occ {
-                            active_took_dmg = true;
                         }
 
-                        // === MEGA KANGASKHAN EX DOUBLE ATTACK (op1=19, mode=8): 2nd attack hits for 40! ===
-                        if ao1 == 19 && (av1 & 0xff) == 8 && miss_flag == 0 {
-                            let d2_raw = ((av1 >> 8) & 0xff) as i16;
-                            // Resolve 1st hit KO first so 2nd hit hits the promoted Pokémon!
-                            if board[foe][0].occ && board[foe][0].hp <= 0 {
-                                let (ko1, rec1, cur1) = handle_active_ko(foe, cur, true, extra_pt, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
-                                if ko1 { ko_flag = 1; any_foe_ko = true; }
-                                if rec1 > 0 { board[cur][0].hp -= rec1; }
-                                if cur1 { board[cur][0].hp = 0; }
-                            }
-                            if board[foe][0].occ && points[cur] < 3 && board[cur][0].hp > 0 {
-                                let (mod2, _) = calc_passive_dmg_mods(&board, cur, foe, af, d2_raw, dmg_boost, dmg_boost_ex, named_boost, named_boost_h1, named_boost_h2, eevee_boost, cur_team_boost, points[cur], stadium, team_shield[foe], team_shield_type[foe], turn);
-                                let d2 = (d2_raw + mod2).max(0);
-                                let ex_blk2 = ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 10 && atk_c.is_ex();
-                                if !ex_blk2 && d2 > 0 {
-                                    board[foe][0].hp -= d2;
-                                    total_dmg += d2;
-                                }
-                            }
-                        }
-
-                        // === DEFENDER CONTACT REACTIONS ===
+                        // === DEFENDER CONTACT REACTIONS (1st hit) ===
                         if active_took_dmg && board[foe][0].occ {
                             if board[foe][0].has_tool(5) { board[cur][0].hp -= 20; if eff_tag == 0 { eff_tag = 26; eff_num = 20; } } // Rocky Helmet
                             if board[foe][0].has_tool(6) { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); } // Poison Barb
                             if board[foe][0].has_tool(26) && board[foe][0].card.has_type(6) && hand_len[cur] > 0 {
-                                // Dark Pendant: attacker shuffles random card into deck
+                                // Dark Pendant: attacker shuffles random card into deck!
                                 let ri = (rng.next_u32() as usize) % hand_len[cur];
                                 let rb = hands[cur][ri]; hand_len[cur] -= 1; hands[cur][ri] = hands[cur][hand_len[cur]];
                                 if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = rb; lib_len[cur] += 1; }
+                                shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                             }
                             if board[foe][0].counter > 0 {
                                 let cd = board[foe][0].counter;
@@ -4509,7 +5706,59 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 if mode == 0 { board[cur][0].hp -= amt; if eff_tag == 0 { eff_tag = 26; eff_num = amt as i32; } }
                                 else if mode == 1 { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); }
                                 else if mode == 2 {
-                                    for bs in 1..4 { if board[foe][bs].occ { slot_add_e(&mut board[foe][bs], 2, 1); break; } }
+                                    for bs in 1..4 { if board[foe][bs].occ { slot_add_e(&mut board[foe][bs], 2, 1); cure_status_immunity_team(&mut board, foe, stadium, turn); break; } }
+                                }
+                            }
+                        }
+
+                        // === MEGA KANGASKHAN EX DOUBLE ATTACK (op1=19, mode=8): 2nd hit with FULL protections & contact reactions! ===
+                        if ao1 == 19 && (av1 & 0xff) == 8 && miss_flag == 0 {
+                            let d2_raw = ((av1 >> 8) & 0xff) as i16;
+                            if board[foe][0].occ && board[foe][0].hp <= 0 {
+                                let (ko1, rec1, cur1) = handle_active_ko(foe, cur, true, extra_pt, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                if ko1 { ko_flag = 1; any_foe_ko = true; }
+                                if rec1 > 0 { board[cur][0].hp -= rec1; }
+                                if cur1 { board[cur][0].hp = 0; }
+                            }
+                            if board[foe][0].occ && points[cur] < 3 && board[cur][0].hp > 0 {
+                                let inv2 = !ign_eff && (board[foe][0].status & ST_INVULN) != 0;
+                                let imm_b2 = !ign_eff && (board[foe][0].status & ST_IMMUNE_BASIC) != 0 && atk_c.stage == 0;
+                                let disg2 = !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 21 && board[foe][0].card.ab_val == 1 && (board[foe][0].status & ST_DISGUISE_USED) == 0;
+                                let dodge2 = !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 21 && board[foe][0].card.ab_val == 2 && { let mut dh = false; rng.flip_coin(&mut dh) };
+                                let ex_blk2 = !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 10 && atk_c.is_ex();
+                                if inv2 || ex_blk2 || imm_b2 || disg2 || dodge2 {
+                                    if disg2 { board[foe][0].status |= ST_DISGUISE_USED; }
+                                } else {
+                                    let (mod2, _) = calc_passive_dmg_mods(&board, cur, foe, af, d2_raw, dmg_boost, dmg_boost_fire, dmg_boost_ex, dmg_boost_ex_f, named_boost, named_boost_h1, named_boost_h2, named_flags, eevee_boost, cur_team_boost, cur_team_boost_type, points[cur], stadium, team_shield[foe], team_shield_type[foe], turn);
+                                    let mut d2 = (d2_raw + mod2).max(0);
+                                    if !ign_eff && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 11 && ((board[foe][0].card.ab_val >> 8) & 0xff) == 5 {
+                                        let mut dh = false;
+                                        if rng.flip_coin(&mut dh) { d2 = (d2 - (board[foe][0].card.ab_val & 0xff) as i16).max(0); }
+                                    }
+                                    if !ign_eff && (board[foe][0].status & ST_IMMUNE_LE40) != 0 && d2 <= 40 { d2 = 0; }
+                                    if d2 > 0 {
+                                        board[foe][0].hp -= d2;
+                                        board[foe][0].status |= ST_DAMAGED_LAST;
+                                        total_dmg += d2;
+                                        if board[foe][0].has_tool(5) { board[cur][0].hp -= 20; }
+                                        if board[foe][0].has_tool(6) { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); }
+                                        if board[foe][0].has_tool(26) && board[foe][0].card.has_type(6) && hand_len[cur] > 0 {
+                                            let ri = (rng.next_u32() as usize) % hand_len[cur];
+                                            let rb = hands[cur][ri]; hand_len[cur] -= 1; hands[cur][ri] = hands[cur][hand_len[cur]];
+                                            if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = rb; lib_len[cur] += 1; }
+                                            shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                        }
+                                        if board[foe][0].counter > 0 { board[cur][0].hp -= board[foe][0].counter; }
+                                        if ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 13 {
+                                            let amt = (board[foe][0].card.ab_val & 0xff) as i16;
+                                            let mode = (board[foe][0].card.ab_val >> 8) & 0xff;
+                                            if mode == 0 { board[cur][0].hp -= amt; }
+                                            else if mode == 1 { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); }
+                                            else if mode == 2 {
+                                                for bs in 1..4 { if board[foe][bs].occ { slot_add_e(&mut board[foe][bs], 2, 1); cure_status_immunity_team(&mut board, foe, stadium, turn); break; } }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -4530,24 +5779,37 @@ fn simulate_i32_impl<const RECORD: bool>(
                             let p2 = (val >> 16) & 0xff;
                             match op {
                                 1 => {
-                                    // Status infliction on Opponent Active (respects Clear Veil / Regice / Invuln / Arceus)
+                                    // Status infliction on Opponent Active (respects Clear Veil / Regice / Invuln / Arceus / Hoothoot)
                                     let mut do_st = true;
                                     let mut mask: u32 = (p0 as u32) & 0xFF;
                                     match p1 {
-                                        1 => { do_st = rng.flip_coin(&mut guaranteed_heads); }
+                                        1 => { do_st = rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini); }
                                         2 => {
-                                            let pick = rng.next_u32() % 5;
-                                            mask = match pick { 0 => ST_SLEEP, 1 => ST_BURN, 2 => ST_CONFUSE, 3 => ST_PARALYZE, _ => ST_POISON };
+                                            // Alolan Muk ex: pick random Special Condition NOT already affecting opponent's Active!
+                                            let st_cur = board[foe][0].status;
+                                            let mut opts = [0u32; 5];
+                                            let mut on = 0usize;
+                                            if (st_cur & (ST_SLEEP | ST_DEEP_SLEEP)) == 0 { opts[on] = ST_SLEEP; on += 1; }
+                                            if (st_cur & ST_BURN) == 0 { opts[on] = ST_BURN; on += 1; }
+                                            if (st_cur & ST_CONFUSE) == 0 { opts[on] = ST_CONFUSE; on += 1; }
+                                            if (st_cur & ST_PARALYZE) == 0 { opts[on] = ST_PARALYZE; on += 1; }
+                                            if (st_cur & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) == 0 { opts[on] = ST_POISON; on += 1; }
+                                            if on > 0 { mask = opts[(rng.next_u32() as usize) % on]; }
+                                            else { do_st = false; }
                                         }
                                         3 => {
-                                            if rng.flip_coin(&mut guaranteed_heads) { mask = ST_CONFUSE; }
+                                            if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { mask = ST_CONFUSE; }
                                             else { do_st = false; apply_status(&mut board, cur, 0, ST_CONFUSE, stadium, turn, false); }
                                         }
-                                        4 => { mask = if rng.flip_coin(&mut guaranteed_heads) { ST_PARALYZE } else { ST_CONFUSE }; }
-                                        5 => { mask = ST_CONFUSE; }
+                                        4 => { mask = if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { ST_PARALYZE } else { ST_CONFUSE }; }
+                                        5 => {
+                                            // Dustox: Poisoned or Confused (pick whichever isn't already active, else Confused)
+                                            let st_cur = board[foe][0].status;
+                                            mask = if (st_cur & ST_CONFUSE) != 0 && (st_cur & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) == 0 { ST_POISON } else { ST_CONFUSE };
+                                        }
                                         6 => { do_st = op1_heads >= 2; }
                                         7 => { do_st = op1_heads >= 1; }
-                                        8 => { do_st = false; if !has_status_immunity(&board, foe, 0, stadium, turn) { board[foe][0].status |= ST_ATTACH_SLEEP; } }
+                                        8 => { do_st = false; if !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 { board[foe][0].status |= ST_ATTACH_SLEEP; } }
                                         _ => {}
                                     }
                                     if do_st && board[foe][0].occ {
@@ -4566,16 +5828,17 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 8 => {
-                                    // Secondary / Splash bench damage (modes 0, 1, 5, 7, 9, 13)
+                                    // Secondary / Splash bench damage (modes 0, 1, 5, 7, 9, 13) + Clemont's Backpack / Lorelei bench boost!
                                     match p0 {
                                         0 => {
-                                            let ok = p2 == 0 || rng.flip_coin(&mut guaranteed_heads);
+                                            let ok = p2 == 0 || rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini);
                                             if ok {
                                                 for s in 1..4 {
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                        board[foe][s].hp -= p1 as i16;
-                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
-                                                        eff_tag = 6; eff_num = p1; break;
+                                                        let bd = (p1 as i16) + bench_named_add;
+                                                        board[foe][s].hp -= bd;
+                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
+                                                        eff_tag = 6; eff_num = bd as i32; break;
                                                     }
                                                 }
                                             }
@@ -4588,56 +5851,57 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             }
                                             if ok {
                                                 let mut hit = false;
+                                                let bd = (p1 as i16) + bench_named_add;
                                                 for s in 1..4 {
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                        board[foe][s].hp -= p1 as i16; hit = true;
-                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                                        board[foe][s].hp -= bd; hit = true;
+                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     }
                                                 }
-                                                if hit { eff_tag = 6; eff_num = p1; }
+                                                if hit { eff_tag = 6; eff_num = bd as i32; }
                                             }
                                         }
                                         5 => {
-                                            // 0=all damaged bench (Toxtricity ex), 1=1 damaged bench (TR Zapdos ex), 2=all bench w/ energy (Alakazam)
+                                            let bd = (p1 as i16) + bench_named_add;
                                             for s in 1..4 {
                                                 if !board[foe][s].occ || bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
                                                 let cond = if p2 == 2 { board[foe][s].energy > 0 } else { board[foe][s].hp < board[foe][s].max_hp };
                                                 if cond {
-                                                    board[foe][s].hp -= p1 as i16;
-                                                    eff_tag = 6; eff_num = p1;
-                                                    if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                                    board[foe][s].hp -= bd;
+                                                    eff_tag = 6; eff_num = bd as i32;
+                                                    if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     if p2 == 1 { break; }
                                                 }
                                             }
                                         }
                                         7 | 13 => {
-                                            // Mega Blastoise ex (3 extra [W] -> 2 bench 50) / Blastoise B1a (2 extra [W] -> 1 bench 50)
                                             let has_extra_ok = eff_energy(&board, cur, 0, stadium, turn) >= (ac as i32) + p2
                                                 && ((aet as u32) >= 8 || eff_typed_energy(&board, cur, 0, aet as u32, stadium, turn) >= e_cnt(aec, aet as u32) + p2);
                                             if has_extra_ok {
                                                 let max_t = if p0 == 7 { 2 } else { 1 };
+                                                let bd = (p1 as i16) + bench_named_add;
                                                 let mut cnt = 0;
                                                 for s in 1..4 {
                                                     if cnt >= max_t { break; }
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                        board[foe][s].hp -= p1 as i16; cnt += 1;
-                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                                        board[foe][s].hp -= bd; cnt += 1;
+                                                        if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     }
                                                 }
-                                                if cnt > 0 { eff_tag = 6; eff_num = p1; }
+                                                if cnt > 0 { eff_tag = 6; eff_num = bd as i32; }
                                             }
                                         }
                                         9 => {
-                                            // Random opp Bench `p2` times × `p1` (Mega Ampharos ex, Ampharos, Alolan Exeggutor ex)
                                             let mut th = 0;
+                                            let bd = (p1 as i16) + bench_named_add;
                                             for _ in 0..p2.max(1) {
                                                 let mut bidx = [0usize; 3]; let mut bn = 0usize;
                                                 for s in 1..4 { if board[foe][s].occ && board[foe][s].hp > 0 { bidx[bn] = s; bn += 1; } }
                                                 if bn == 0 { break; }
                                                 let pick = bidx[(rng.next_u32() as usize) % bn];
                                                 if bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
-                                                board[foe][pick].hp -= p1 as i16; th += p1;
-                                                if handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng) { any_foe_ko = true; }
+                                                board[foe][pick].hp -= bd; th += bd as i32;
+                                                if handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                             if th > 0 { eff_tag = 6; eff_num = th; }
                                         }
@@ -4651,38 +5915,50 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if !only_ko || will_ko {
                                         match p1 {
                                             0 => { board[cur][0].hp -= p0 as i16; if eff_tag == 0 { eff_tag = 7; eff_num = p0; } }
-                                            1 | 5 => {
+                                            1 => {
                                                 for s in 1..4 {
                                                     if board[cur][s].occ {
                                                         board[cur][s].hp -= p0 as i16;
-                                                        handle_bench_ko(cur, foe, s, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                                        handle_bench_ko(cur, foe, s, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                                         if eff_tag == 0 { eff_tag = 7; eff_num = p0; }
                                                         break;
                                                     }
                                                 }
                                             }
+                                            5 => {
+                                                // Mimikyu Shadow Hit: 20 to 1 of YOUR Pokémon (prefer highest-HP Bench, fallback to Active!)
+                                                let mut ts = 0usize;
+                                                let mut best_hp = -1i16;
+                                                for s in 1..4 {
+                                                    if board[cur][s].occ && board[cur][s].hp > best_hp { best_hp = board[cur][s].hp; ts = s; }
+                                                }
+                                                board[cur][ts].hp -= p0 as i16;
+                                                if ts > 0 {
+                                                    handle_bench_ko(cur, foe, ts, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                                }
+                                                if eff_tag == 0 { eff_tag = 7; eff_num = p0; }
+                                            }
                                             2 => {
                                                 for s in 1..4 {
                                                     if board[cur][s].occ {
                                                         board[cur][s].hp -= p0 as i16;
-                                                        handle_bench_ko(cur, foe, s, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                                        handle_bench_ko(cur, foe, s, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                                     }
                                                 }
                                                 if eff_tag == 0 { eff_tag = 7; eff_num = p0; }
                                             }
                                             3 => {
-                                                if !rng.flip_coin(&mut guaranteed_heads) {
+                                                if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                     board[cur][0].hp -= p0 as i16; if eff_tag == 0 { eff_tag = 7; eff_num = p0; }
                                                 }
                                             }
                                             4 => {
-                                                // Forretress: 100 self + 50 all bench both sides!
                                                 board[cur][0].hp -= 100;
                                                 for pp in 0..2 {
                                                     for s in 1..4 {
                                                         if board[pp][s].occ && !(pp == foe && bench_dmg_blocked(&board, foe, s, true, stadium, turn)) {
                                                             board[pp][s].hp -= 50;
-                                                            handle_bench_ko(pp, 1 - pp, s, pp == foe, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                                            handle_bench_ko(pp, 1 - pp, s, pp == foe, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                                                         }
                                                     }
                                                 }
@@ -4693,58 +5969,67 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 10 => {
-                                    // Discard Own Energy (exact typed discard when aet != 255!)
+                                    // Discard Energy (exact typed + real discarded energy recording!)
                                     match p1 {
                                         0 => {
                                             let dcnt: i32 = if aet == 250 {
-                                                // Lugia ex: 1 [R], 1 [W], 1 [L]
-                                                slot_rem_typed_e(&mut board[cur][0], 1, 1)
-                                                    + slot_rem_typed_e(&mut board[cur][0], 2, 1)
-                                                    + slot_rem_typed_e(&mut board[cur][0], 3, 1)
+                                                slot_rem_typed_e_disc(&mut board[cur][0], 1, 1, &mut ds.e_pack, &mut ds.e_c, cur)
+                                                    + slot_rem_typed_e_disc(&mut board[cur][0], 2, 1, &mut ds.e_pack, &mut ds.e_c, cur)
+                                                    + slot_rem_typed_e_disc(&mut board[cur][0], 3, 1, &mut ds.e_pack, &mut ds.e_c, cur)
                                             } else if aet == 251 {
-                                                // Dragonite: 1 [W], 1 [L]
-                                                slot_rem_typed_e(&mut board[cur][0], 2, 1)
-                                                    + slot_rem_typed_e(&mut board[cur][0], 3, 1)
+                                                slot_rem_typed_e_disc(&mut board[cur][0], 2, 1, &mut ds.e_pack, &mut ds.e_c, cur)
+                                                    + slot_rem_typed_e_disc(&mut board[cur][0], 3, 1, &mut ds.e_pack, &mut ds.e_c, cur)
                                             } else if (aet as u32) < 8 {
-                                                slot_rem_typed_e(&mut board[cur][0], aet as u32, if p0 >= 99 { 99 } else { p0 })
+                                                slot_rem_typed_e_disc(&mut board[cur][0], aet as u32, if p0 >= 99 { 99 } else { p0 }, &mut ds.e_pack, &mut ds.e_c, cur)
                                             } else if p0 >= 99 {
                                                 let tot = board[cur][0].energy as i32;
+                                                record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &board[cur][0]);
                                                 slot_clear_e(&mut board[cur][0]);
                                                 tot
                                             } else {
-                                                slot_rem_any_e(&mut board[cur][0], p0, 0)
+                                                slot_rem_any_e_disc(&mut board[cur][0], p0, 0, &mut ds.e_pack, &mut ds.e_c, cur)
                                             };
-                                            if dcnt > 0 { energy_discarded[cur] = 1; }
                                             if eff_tag == 0 { eff_tag = 8; eff_num = dcnt; }
                                         }
                                         1 => {
-                                            if !rng.flip_coin(&mut guaranteed_heads) {
-                                                let dcnt = slot_rem_any_e(&mut board[cur][0], p0, 0);
-                                                if dcnt > 0 { energy_discarded[cur] = 1; }
+                                            // Entei / coin-flip self energy discard (Victini rerolls on tails!)
+                                            if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
+                                                let dcnt = slot_rem_rand_e_disc(&mut board[cur][0], p0, &mut rng, &mut ds.e_pack, &mut ds.e_c, cur);
                                                 if eff_tag == 0 { eff_tag = 8; eff_num = dcnt; }
                                             }
                                         }
                                         2 | 3 => {
+                                            // Gyarados ex / Swampert / Ceruledge ex / Mega Swampert ex: random across ALL Pokémon on BOTH boards!
                                             let times = if p1 == 3 { 2 } else { 1 };
                                             for _ in 0..times {
-                                                if (rng.next_u32() & 1) == 0 && board[cur][0].energy > 0 { slot_rem_any_e(&mut board[cur][0], 1, 0); energy_discarded[cur] = 1; }
-                                                else if board[foe][0].energy > 0 { slot_rem_any_e(&mut board[foe][0], 1, 0); energy_discarded[foe] = 1; }
+                                                let mut pool_p = [0usize; 8]; let mut pool_s = [0usize; 8]; let mut pn = 0usize;
+                                                for pp in 0..2 {
+                                                    for s in 0..4 {
+                                                        if board[pp][s].occ && board[pp][s].energy > 0 { pool_p[pn] = pp; pool_s[pn] = s; pn += 1; }
+                                                    }
+                                                }
+                                                if pn == 0 { break; }
+                                                let ri = (rng.next_u32() as usize) % pn;
+                                                let tp = pool_p[ri]; let ts = pool_s[ri];
+                                                slot_rem_rand_e_disc(&mut board[tp][ts], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, tp);
                                             }
                                             if eff_tag == 0 { eff_tag = 8; eff_num = times; }
                                         }
                                         4 => {
-                                            let mut rem = 2i32;
-                                            for s in 0..4 {
-                                                if rem > 0 && board[cur][s].occ && board[cur][s].energy > 0 {
-                                                    let tk = slot_rem_any_e(&mut board[cur][s], rem, 0);
-                                                    if tk > 0 { energy_discarded[cur] = 1; rem -= tk; }
-                                                }
+                                            // Groudon: 2 random energies from ALL own Pokémon in play!
+                                            let mut disc = 0i32;
+                                            for _ in 0..2 {
+                                                let mut pool_s = [0usize; 4]; let mut pn = 0usize;
+                                                for s in 0..4 { if board[cur][s].occ && board[cur][s].energy > 0 { pool_s[pn] = s; pn += 1; } }
+                                                if pn == 0 { break; }
+                                                let ts = pool_s[(rng.next_u32() as usize) % pn];
+                                                disc += slot_rem_rand_e_disc(&mut board[cur][ts], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, cur);
                                             }
-                                            if eff_tag == 0 { eff_tag = 8; eff_num = 2 - rem; }
+                                            if eff_tag == 0 { eff_tag = 8; eff_num = disc; }
                                         }
                                         5 => {
-                                            if board[cur][0].energy > 0 { slot_rem_any_e(&mut board[cur][0], 1, 0); energy_discarded[cur] = 1; }
-                                            if board[foe][0].energy > 0 { slot_rem_any_e(&mut board[foe][0], 1, 0); energy_discarded[foe] = 1; }
+                                            if board[cur][0].energy > 0 { slot_rem_rand_e_disc(&mut board[cur][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, cur); }
+                                            if board[foe][0].energy > 0 { slot_rem_rand_e_disc(&mut board[foe][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); }
                                             if eff_tag == 0 { eff_tag = 8; eff_num = 1; }
                                         }
                                         _ => {}
@@ -4752,38 +6037,48 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 11 => {
                                     // Discard Opponent Active Energy (modes 4 & 5 already ran in Phase 1!)
-                                    if p0 != 4 && p0 != 5 && board[foe][0].occ && board[foe][0].energy > 0 && !has_status_immunity(&board, foe, 0, stadium, turn) {
+                                    if p0 != 4 && p0 != 5 && board[foe][0].occ && board[foe][0].energy > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
                                         let mut disc = 0i32;
                                         match p0 {
                                             1 => {
                                                 disc = if (aet as u32) < 8 {
-                                                    slot_rem_typed_e(&mut board[foe][0], aet as u32, 1) // Dedenne [L] / Surskit [R]
+                                                    slot_rem_typed_e_disc(&mut board[foe][0], aet as u32, 1, &mut ds.e_pack, &mut ds.e_c, foe)
                                                 } else {
-                                                    slot_rem_any_e(&mut board[foe][0], 1, 0)
+                                                    slot_rem_rand_e_disc(&mut board[foe][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe)
                                                 };
                                             }
-                                            2 => { if rng.flip_coin(&mut guaranteed_heads) { disc = slot_rem_any_e(&mut board[foe][0], 1, 0); } }
+                                            2 => { if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { disc = slot_rem_rand_e_disc(&mut board[foe][0], 1, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); } }
                                             3 => {
-                                                for _ in 0..6 {
-                                                    if board[foe][0].energy > 0 && rng.flip_coin(&mut guaranteed_heads) {
-                                                        disc += slot_rem_any_e(&mut board[foe][0], 1, 0);
-                                                    } else { break; }
-                                                }
+                                                let h = rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_victini, 6);
+                                                if h > 0 { disc = slot_rem_rand_e_disc(&mut board[foe][0], h, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); }
                                             }
-                                            6 => { disc = slot_rem_any_e(&mut board[foe][0], 2, 0); }
+                                            6 => { disc = slot_rem_rand_e_disc(&mut board[foe][0], 2, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe); }
                                             _ => {}
                                         }
-                                        if disc > 0 { energy_discarded[foe] = 1; if eff_tag == 0 { eff_tag = 19; eff_num = disc; } }
+                                        if disc > 0 && eff_tag == 0 { eff_tag = 19; eff_num = disc; }
                                     }
                                 }
                                 12 => {
-                                    // Heal
+                                    // Heal (p2: 0=unfiltered, 1=has_type(aet) Diancie, 2=Basic stage==0 Ho-Oh)
                                     if !heal_blocked {
                                         let amt_raw = val & 0xfff;
                                         let mode = (val >> 12) & 0xf;
                                         let h: i16 = if amt_raw == 999 { total_dmg } else { amt_raw as i16 };
                                         match mode {
-                                            0 | 1 => { if h > 0 { board[cur][0].hp = (board[cur][0].hp + h).min(board[cur][0].max_hp); if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; } } }
+                                            0 => { if h > 0 { board[cur][0].hp = (board[cur][0].hp + h).min(board[cur][0].max_hp); if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; } } }
+                                            1 => {
+                                                // Spritzee / Chansey: heal 1 of YOUR Pokémon (scan 0..4 for most damaged!)
+                                                if h > 0 {
+                                                    let mut bs = 4usize; let mut bm = 0i16;
+                                                    for s in 0..4 {
+                                                        if board[cur][s].occ {
+                                                            let m = board[cur][s].max_hp - board[cur][s].hp;
+                                                            if m > bm { bm = m; bs = s; }
+                                                        }
+                                                    }
+                                                    if bs < 4 { board[cur][bs].hp = (board[cur][bs].hp + h).min(board[cur][bs].max_hp); if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; } }
+                                                }
+                                            }
                                             2 => {
                                                 for s in 1..4 {
                                                     if board[cur][s].occ && board[cur][s].hp < board[cur][s].max_hp {
@@ -4793,15 +6088,23 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 }
                                             }
                                             3 => {
-                                                for s in 0..4 { if board[cur][s].occ { board[cur][s].hp = (board[cur][s].hp + h).min(board[cur][s].max_hp); } }
+                                                for s in 0..4 {
+                                                    if !board[cur][s].occ { continue; }
+                                                    if p2 == 1 && (aet as u32) < 10 && !board[cur][s].card.has_type(aet) { continue; }
+                                                    board[cur][s].hp = (board[cur][s].hp + h).min(board[cur][s].max_hp);
+                                                }
                                                 if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; }
                                             }
                                             4 => {
-                                                for s in 1..4 { if board[cur][s].occ { board[cur][s].hp = (board[cur][s].hp + h).min(board[cur][s].max_hp); } }
+                                                for s in 1..4 {
+                                                    if !board[cur][s].occ { continue; }
+                                                    if p2 == 2 && board[cur][s].card.stage != 0 { continue; }
+                                                    board[cur][s].hp = (board[cur][s].hp + h).min(board[cur][s].max_hp);
+                                                }
                                                 if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; }
                                             }
                                             5 => {
-                                                if rng.flip_coin(&mut guaranteed_heads) {
+                                                if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                     board[cur][0].hp = (board[cur][0].hp + h).min(board[cur][0].max_hp);
                                                     if eff_tag == 0 { eff_tag = 9; eff_num = h as i32; }
                                                 }
@@ -4817,22 +6120,22 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 13 => {
-                                    // Energy Ramp / Move (exact typed energy!)
+                                    // Energy Ramp / Move (exact typed energy + target filters p2!)
                                     let cnt = p0;
                                     match p1 {
                                         0 => {
                                             if aet == 251 {
-                                                // Dragonair: +1 [W] and +1 [L]
                                                 slot_add_e(&mut board[cur][0], 2, 1);
                                                 slot_add_e(&mut board[cur][0], 3, 1);
                                             } else {
                                                 let add_et = if aet == 255 { pick_needed_etype(&board[cur][0], deck_emask[cur]) as u32 } else { aet as u32 };
                                                 slot_add_e(&mut board[cur][0], add_et, cnt);
                                             }
+                                            cure_status_immunity_team(&mut board, cur, stadium, turn);
                                             eff_tag = 10; eff_num = cnt;
                                         }
                                         1 => {
-                                            let prom = best_bench_promote(&board[cur]);
+                                            let prom = best_bench_filtered(&board[cur], p2, aet, aaux);
                                             if prom < 4 {
                                                 let add_et = if aet == 252 {
                                                     rng.next_u32() % 8 // Sableye: random [G..M]
@@ -4842,6 +6145,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                     aet as u32
                                                 };
                                                 slot_add_e(&mut board[cur][prom], add_et, cnt);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 eff_tag = 10; eff_num = cnt;
                                             }
                                         }
@@ -4854,61 +6158,71 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                     added += 1;
                                                 }
                                             }
-                                            if added > 0 { eff_tag = 10; eff_num = added; }
+                                            if added > 0 { cure_status_immunity_team(&mut board, cur, stadium, turn); eff_tag = 10; eff_num = added; }
                                         }
                                         3 => {
-                                            // Moltres ex [R] / Mew ex C1-057 [P]: flip 3 coins, attach heads to Bench!
-                                            let mut h = 0i32;
-                                            for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } }
-                                            if h == 0 && has_victini { has_victini = false; for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } } }
-                                            let prom = best_bench_promote(&board[cur]);
+                                            // Moltres ex [R] / Mew ex C1-057 [P]: flip 3 coins (EV Victini!), attach heads to filtered Bench!
+                                            let h = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, 3);
+                                            let prom = best_bench_filtered(&board[cur], p2, aet, aaux);
                                             if h > 0 && prom < 4 {
                                                 let add_et = if aet == 255 { pick_needed_etype(&board[cur][prom], deck_emask[cur]) as u32 } else { aet as u32 };
                                                 slot_add_e(&mut board[cur][prom], add_et, h);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 eff_tag = 10; eff_num = h;
                                             }
                                         }
                                         4 => {
-                                            let mut h = 0i32;
-                                            for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } }
-                                            if h == 0 && has_victini { has_victini = false; for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } } }
+                                            let h = rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, 3);
                                             if h > 0 {
                                                 let add_et = if aet == 255 { pick_needed_etype(&board[cur][0], deck_emask[cur]) as u32 } else { aet as u32 };
                                                 slot_add_e(&mut board[cur][0], add_et, h);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 eff_tag = 10; eff_num = h;
                                             }
                                         }
                                         5 => {
-                                            if rng.flip_coin(&mut guaranteed_heads) {
+                                            // Tepig: flip 1 coin (with Victini!) -> attach to self
+                                            if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                 let add_et = if aet == 255 { pick_needed_etype(&board[cur][0], deck_emask[cur]) as u32 } else { aet as u32 };
                                                 slot_add_e(&mut board[cur][0], add_et, cnt);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 eff_tag = 10; eff_num = cnt;
                                             }
                                         }
                                         6 => {
+                                            // Hearthflame Mask Ogerpon: flip 1 coin (with Victini!) -> attach to Bench
                                             let prom = best_bench_promote(&board[cur]);
-                                            if prom < 4 && rng.flip_coin(&mut guaranteed_heads) {
+                                            if prom < 4 && rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                 let add_et = if aet == 255 { pick_needed_etype(&board[cur][prom], deck_emask[cur]) as u32 } else { aet as u32 };
                                                 slot_add_e(&mut board[cur][prom], add_et, cnt);
+                                                cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                 eff_tag = 10; eff_num = cnt;
                                             }
                                         }
                                         7 => {
-                                            // Ho-Oh ex (+1 [R], +1 [W], +1 [L] to Benched Basic) / Mega Gardevoir ex (+3 [P])
-                                            let prom = best_bench_promote(&board[cur]);
-                                            let tgt = if prom < 4 { prom } else { 0 };
                                             if aet == 250 {
-                                                slot_add_e(&mut board[cur][tgt], 1, 1);
-                                                slot_add_e(&mut board[cur][tgt], 2, 1);
-                                                slot_add_e(&mut board[cur][tgt], 3, 1);
+                                                // Ho-Oh ex: Benched Basic (stage==0) ONLY, NEVER fall back to Active!
+                                                let prom = best_bench_filtered(&board[cur], 2, 255, 0);
+                                                if prom < 4 {
+                                                    slot_add_e(&mut board[cur][prom], 1, 1);
+                                                    slot_add_e(&mut board[cur][prom], 2, 1);
+                                                    slot_add_e(&mut board[cur][prom], 3, 1);
+                                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                                    eff_tag = 10; eff_num = 3;
+                                                }
                                             } else {
-                                                let add_et = if aet == 255 { pick_needed_etype(&board[cur][tgt], deck_emask[cur]) as u32 } else { aet as u32 };
-                                                slot_add_e(&mut board[cur][tgt], add_et, cnt);
+                                                // Mega Gardevoir ex: attach 3 [P] to [P] Pokémon ONLY!
+                                                let mut tgt = best_bench_filtered(&board[cur], 1, aet, 0);
+                                                if tgt >= 4 && board[cur][0].occ && (aet >= 10 || board[cur][0].card.has_type(aet)) { tgt = 0; }
+                                                if tgt < 4 {
+                                                    let add_et = if aet == 255 { pick_needed_etype(&board[cur][tgt], deck_emask[cur]) as u32 } else { aet as u32 };
+                                                    slot_add_e(&mut board[cur][tgt], add_et, cnt);
+                                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
+                                                    eff_tag = 10; eff_num = cnt;
+                                                }
                                             }
-                                            eff_tag = 10; eff_num = cnt;
                                         }
                                         8 => {
-                                            // Move energy from self to Bench (Morpeko 2, Regice 2, Lunala/Mismagius/Swanna ALL)
                                             let prom = best_bench_promote(&board[cur]);
                                             if prom < 4 && board[cur][0].energy > 0 {
                                                 let mut src_s = board[cur][0];
@@ -4916,8 +6230,25 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 let mv = slot_move_typed_e(&mut src_s, &mut dst_s, aet as u32, cnt);
                                                 board[cur][0] = src_s;
                                                 board[cur][prom] = dst_s;
-                                                if mv > 0 { eff_tag = 10; eff_num = mv; }
+                                                if mv > 0 { cure_status_immunity_team(&mut board, cur, stadium, turn); eff_tag = 10; eff_num = mv; }
                                             }
+                                        }
+                                        9 => {
+                                            // Delcatty Energy Blender: move energy freely among own Pokémon (consolidate onto strongest attacker)
+                                            let mut dst = 0usize;
+                                            let mut best_p = board[cur][0].card.power_q;
+                                            for s in 1..4 {
+                                                if board[cur][s].occ && board[cur][s].card.power_q > best_p { best_p = board[cur][s].card.power_q; dst = s; }
+                                            }
+                                            let mut dst_s = board[cur][dst];
+                                            let mut moved = 0i32;
+                                            for s in 0..4 {
+                                                if s != dst && board[cur][s].occ && board[cur][s].energy > 0 {
+                                                    moved += slot_move_all_e(&mut board[cur][s], &mut dst_s);
+                                                }
+                                            }
+                                            board[cur][dst] = dst_s;
+                                            if moved > 0 { cure_status_immunity_team(&mut board, cur, stadium, turn); eff_tag = 10; eff_num = moved; }
                                         }
                                         _ => {}
                                     }
@@ -4932,24 +6263,24 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         4 => { board[cur][0].status |= ST_IMMUNE_LE40; if eff_tag == 0 { eff_tag = 11; eff_num = p0; } }
                                         5 => { board[cur][0].status |= ST_IMMUNE_BASIC; if eff_tag == 0 { eff_tag = 11; eff_num = 99; } }
                                         6 => { board[cur][0].counter = p0 as i16; if eff_tag == 0 { eff_tag = 11; eff_num = p0; } }
-                                        7 => { if rng.flip_coin(&mut guaranteed_heads) { board[cur][0].status |= ST_INVULN; eff_tag = 11; eff_num = 99; } }
+                                        7 => { if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { board[cur][0].status |= ST_INVULN; eff_tag = 11; eff_num = 99; } }
                                         8 => { board[cur][0].status |= ST_INVULN; eff_tag = 11; eff_num = 99; } // Fly already flipped heads!
-                                        9 => { if rng.flip_coin(&mut guaranteed_heads) { board[cur][0].shield += p0 as i16; eff_tag = 11; eff_num = p0; } }
-                                        10 => { board[cur][0].shield -= p0 as i16; } // Kommo-o +30 / Hariyama +50 self vuln
-                                        11 => { if board[foe][0].occ { board[foe][0].shield -= p0 as i16; } } // Espathra: foe takes +50 next turn
+                                        9 => { if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { board[cur][0].shield += p0 as i16; eff_tag = 11; eff_num = p0; } }
+                                        10 => { board[cur][0].shield -= p0 as i16; } // Kommo-o +30 / Lucario +20 / Hariyama +50 self vuln (persists until start of own next turn!)
+                                        11 => { if board[foe][0].occ { board[foe][0].vuln_foe = board[foe][0].vuln_foe.wrapping_add((p0 as u32) << 16); } } // Espathra: pending -> active on cur's next turn!
                                         12 => { if board[foe][0].occ { board[foe][0].status |= ST_RETREAT_TRAP; } } // Galarian Stunfisk
                                         _ => {}
                                     }
                                 }
                                 15 => {
-                                    // Disrupt opponent attack (respects Clear Veil / Regice)
-                                    if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn) {
+                                    // Disrupt opponent attack (respects Clear Veil / Regice / Invuln!)
+                                    if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
                                         match p1 {
                                             0 => { board[foe][0].weaken += p0 as i16; eff_tag = 12; eff_num = p0; }
                                             1 => { board[foe][0].status |= ST_OPP_MISS_FLIP; eff_tag = 12; eff_num = 99; }
                                             2 => { board[foe][0].status |= ST_PERM_MISS_FLIP; eff_tag = 12; eff_num = 99; }
                                             3 => { board[foe][0].status |= ST_CANT_ATK_OPP; eff_tag = 12; eff_num = 98; }
-                                            4 => { if rng.flip_coin(&mut guaranteed_heads) { board[foe][0].status |= ST_CANT_ATK_OPP; eff_tag = 12; eff_num = 98; } }
+                                            4 => { if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { board[foe][0].status |= ST_CANT_ATK_OPP; eff_tag = 12; eff_num = 98; } }
                                             5 => { if board[foe][0].card.stage == 0 { board[foe][0].status |= ST_CANT_ATK_OPP; eff_tag = 12; eff_num = 98; } }
                                             6 => { board[foe][0].cost_tax = board[foe][0].cost_tax.saturating_add(p0 as u8); eff_tag = 12; eff_num = p0; }
                                             7 => { board[foe][0].cost_tax = board[foe][0].cost_tax.saturating_add(p0 as u8); board[foe][0].retreat_tax = board[foe][0].retreat_tax.saturating_add(p0 as u8); eff_tag = 12; eff_num = p0; }
@@ -4960,15 +6291,21 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             9 => { board[foe][0].status |= ST_NO_ABILITY; eff_tag = 23; }
                                             10 => { board[foe][0].status |= ST_NO_ENERGY_ATTACH; eff_tag = 23; }
                                             11 => {
-                                                // Porygon-Z / type scrambler: change 1 attached colored energy to another random type!
-                                                let fm = e_type_mask(board[foe][0].e_pack);
-                                                if fm != 0 {
-                                                    let old_t = fm.trailing_zeros();
-                                                    let new_t = (old_t + 1 + (rng.next_u32() % 7)) & 7;
-                                                    if slot_rem_typed_e(&mut board[foe][0], old_t, 1) > 0 {
-                                                        slot_add_e(&mut board[foe][0], new_t, 1);
-                                                    }
+                                                if p0 == 1 {
+                                                    // Porygon-Z A2-129: next Energy generated in opp Energy Zone changed to random type!
+                                                    next_zone_scramble[foe] = true;
                                                     eff_tag = 23;
+                                                } else {
+                                                    // Smeargle A4-148: change random attached colored energy on opp Active to another random type!
+                                                    let fm = e_type_mask(board[foe][0].e_pack);
+                                                    if fm != 0 {
+                                                        let old_t = fm.trailing_zeros();
+                                                        let new_t = (old_t + 1 + (rng.next_u32() % 7)) & 7;
+                                                        if slot_rem_typed_e(&mut board[foe][0], old_t, 1) > 0 {
+                                                            slot_add_e(&mut board[foe][0], new_t, 1);
+                                                        }
+                                                        eff_tag = 23;
+                                                    }
                                                 }
                                             }
                                             _ => {}
@@ -4976,101 +6313,130 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 16 => {
-                                    // Self Switch or Shuffle Self into Deck
-                                    let prom = best_bench_promote(&board[cur]);
+                                    // Self Switch (p0=0, p1=1 -> Tapu Koko [L] filter) or Shuffle Self into Deck (p0=1)
+                                    let prom = if p1 == 1 { best_bench_filtered(&board[cur], 1, aet, 0) } else { best_bench_promote(&board[cur]) };
                                     if prom < 4 {
-                                        if p0 == 1 {
-                                            let sh_c = board[cur][0].card;
-                                            if board[cur][0].energy > 0 { energy_discarded[cur] = 1; }
-                                            board[cur][0].occ = false;
-                                            board[cur].swap(0, prom);
-                                            board[cur][0].status &= !ST_HAS_ATTACKED;
-                                            if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = sh_c; lib_len[cur] += 1; }
-                                        } else {
-                                            board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
-                                            board[cur][0].stack_boost = 0;
-                                            board[cur].swap(0, prom);
-                                            board[cur][0].status &= !ST_HAS_ATTACKED;
+                                        let want_do = p2 == 0 || (p0 == 0 && (board[cur][0].hp < board[cur][0].max_hp / 2 || board[cur][prom].card.power_q > board[cur][0].card.power_q)) || (p0 == 1 && board[cur][0].hp < board[cur][0].max_hp / 2);
+                                        if want_do {
+                                            if p0 == 1 {
+                                                let sh_sl = board[cur][0];
+                                                record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, cur, &sh_sl);
+                                                if sh_sl.tool != 0 { record_discard_card(&sh_sl.tool_card, cur, &mut ds); }
+                                                if sh_sl.tool2 != 0 { record_discard_card(&sh_sl.tool2_card, cur, &mut ds); }
+                                                board[cur][0] = Slot::default();
+                                                board[cur].swap(0, prom);
+                                                board[cur][0].status &= !ST_HAS_ATTACKED;
+                                                if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = sh_sl.card; lib_len[cur] += 1; }
+                                                shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                                sync_team_hp(&mut board, cur, stadium, turn);
+                                            } else {
+                                                board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
+                                                board[cur][0].stack_boost = 0;
+                                                board[cur][0].vuln_foe = 0;
+                                                board[cur].swap(0, prom);
+                                                board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                                            }
+                                            if eff_tag == 0 { eff_tag = 13; }
                                         }
-                                        if eff_tag == 0 { eff_tag = 13; }
                                     }
                                 }
                                 17 => {
                                     // Opponent Locks / Disruption / Mill / Switch / Devolve
                                     match p0 {
-                                        1 => { if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn) { board[foe][0].status |= ST_CANT_RETREAT; if eff_tag == 0 { eff_tag = 14; } } }
+                                        1 => { if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 { board[foe][0].status |= ST_CANT_RETREAT; if eff_tag == 0 { eff_tag = 14; } } }
                                         2 => {
                                             let pick = best_bench_promote(&board[foe]);
-                                            if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; eff_tag = 15; }
+                                            if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; eff_tag = 15; }
                                         }
                                         3 => {
-                                            if p1 == 1 && rng.flip_coin(&mut guaranteed_heads) {
+                                            if p1 == 1 && rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                 let pick = best_bench_promote(&board[foe]);
-                                                if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; eff_tag = 15; }
+                                                if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; eff_tag = 15; }
                                             }
                                         }
                                         4 => { item_lock[foe] = 1; eff_tag = 16; }
                                         5 => { supp_lock[foe] = 1; eff_tag = 18; }
-                                        6 => { item_lock[foe] = 1; supp_lock[foe] = 1; eff_tag = 18; } // Mega Gengar ex / Flutter Mane ex!
-                                        7 => { evo_lock[foe] = 1; eff_tag = 23; } // Malamar!
+                                        6 => { item_lock[foe] = 1; supp_lock[foe] = 1; eff_tag = 18; }
+                                        7 => { evo_lock[foe] = 1; eff_tag = 23; }
                                         8 => {
-                                            let ok = p1 == 0 || rng.flip_coin(&mut guaranteed_heads);
+                                            let ok = p1 == 0 || rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini);
                                             if ok {
                                                 for k in 0..hand_len[foe] {
                                                     if hands[foe][k].is_supporter() {
-                                                        hand_len[foe] -= 1; hands[foe][k] = hands[foe][hand_len[foe]]; eff_tag = 17; break;
+                                                        let dc = hands[foe][k];
+                                                        hand_len[foe] -= 1; hands[foe][k] = hands[foe][hand_len[foe]];
+                                                        record_discard_card(&dc, foe, &mut ds);
+                                                        eff_tag = 17; break;
                                                     }
                                                 }
                                             }
                                         }
                                         10 => {
-                                            let ok = p1 != 1 || rng.flip_coin(&mut guaranteed_heads);
+                                            let ok = p1 != 1 || rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini);
                                             if ok && hand_len[foe] > 0 {
                                                 if p1 == 2 || p1 == 3 {
                                                     for k in 0..hand_len[foe] {
                                                         if (p1 == 2 && hands[foe][k].is_item()) || (p1 == 3 && hands[foe][k].is_tool()) {
-                                                            hand_len[foe] -= 1; hands[foe][k] = hands[foe][hand_len[foe]]; eff_tag = 23; break;
+                                                            let dc = hands[foe][k];
+                                                            hand_len[foe] -= 1; hands[foe][k] = hands[foe][hand_len[foe]];
+                                                            record_discard_card(&dc, foe, &mut ds);
+                                                            eff_tag = 23; break;
                                                         }
                                                     }
                                                 } else {
                                                     let ri = (rng.next_u32() as usize) % hand_len[foe];
-                                                    hand_len[foe] -= 1; hands[foe][ri] = hands[foe][hand_len[foe]]; eff_tag = 23;
+                                                    let dc = hands[foe][ri];
+                                                    hand_len[foe] -= 1; hands[foe][ri] = hands[foe][hand_len[foe]];
+                                                    record_discard_card(&dc, foe, &mut ds);
+                                                    eff_tag = 23;
                                                 }
                                             }
                                         }
                                         11 => {
-                                            let cnt = if p1 == 99 { if rng.flip_coin(&mut guaranteed_heads) { 1 } else { 0 } }
-                                                else if p1 == 98 {
-                                                    let mut h = 0; for _ in 0..3 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } } h
-                                                } else { p1 };
+                                            let cnt = if p1 == 99 { if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { 1 } else { 0 } }
+                                                else if p1 == 98 { rng.flip_n_reroll(&mut guaranteed_heads, &mut has_victini, 3) }
+                                                else { p1 };
+                                            let mut moved = false;
                                             for _ in 0..cnt {
                                                 if hand_len[foe] > 0 {
                                                     let ri = (rng.next_u32() as usize) % hand_len[foe];
                                                     let cb = hands[foe][ri]; hand_len[foe] -= 1; hands[foe][ri] = hands[foe][hand_len[foe]];
                                                     if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = cb; lib_len[foe] += 1; }
-                                                    eff_tag = 23;
+                                                    moved = true; eff_tag = 23;
                                                 }
                                             }
+                                            if moved { shuffle_deck(&mut libs, &lib_len, foe, &mut rng); }
                                         }
                                         12 => {
-                                            if rng.flip_coin(&mut guaranteed_heads) && count_bench(&board[foe]) > 0 {
-                                                let bounced = board[foe][0].card;
-                                                board[foe][0].occ = false;
+                                            // Aerodactyl (p1=0: shuffle into deck) vs Fan Rotom (p1=1: return to hand); 0 Bench = attacker wins!
+                                            if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0
+                                                && rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
+                                                let fsl = board[foe][0];
+                                                record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, foe, &fsl);
+                                                if fsl.tool != 0 { record_discard_card(&fsl.tool_card, foe, &mut ds); }
+                                                if fsl.tool2 != 0 { record_discard_card(&fsl.tool2_card, foe, &mut ds); }
+                                                board[foe][0] = Slot::default();
                                                 let prom = best_bench_promote(&board[foe]);
                                                 if prom < 4 { board[foe].swap(0, prom); board[foe][0].status &= !ST_HAS_ATTACKED; }
-                                                if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = bounced; lib_len[foe] += 1; }
+                                                sync_team_hp(&mut board, foe, stadium, turn);
+                                                if p1 == 1 {
+                                                    if hand_len[foe] < 12 { hands[foe][hand_len[foe]] = fsl.card; hand_len[foe] += 1; }
+                                                } else {
+                                                    if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = fsl.card; lib_len[foe] += 1; }
+                                                    shuffle_deck(&mut libs, &lib_len, foe, &mut rng);
+                                                }
                                                 eff_tag = 23;
                                             }
                                         }
                                         13 => {
                                             let cnt = if p1 == 99 {
-                                                let mut h = 0; for _ in 0..8 { if rng.flip_coin(&mut guaranteed_heads) { h += 1; } else { break; } } h
+                                                rng.flip_until_tails_reroll(&mut guaranteed_heads, &mut has_victini, 8)
                                             } else { p1 };
                                             for _ in 0..cnt {
                                                 if lib_len[foe] > 0 {
                                                     lib_len[foe] -= 1;
                                                     let mc = libs[foe][lib_len[foe]];
-                                                    record_discard_card(&mc, foe, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                                                    record_discard_card(&mc, foe, &mut ds);
                                                 }
                                             }
                                             if eff_tag == 0 { eff_tag = 23; }
@@ -5080,25 +6446,46 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if lib_len[cur] > 0 {
                                                     lib_len[cur] -= 1;
                                                     let mc = libs[cur][lib_len[cur]];
-                                                    record_discard_card(&mc, cur, &mut disc_poke, &mut disc_poke_p, &mut disc_item, &mut disc_supp, &mut disc_tool, &mut disc_basic_w, &mut disc_basic_any, &mut disc_quick_grow, &mut disc_volbeat);
+                                                    record_discard_card(&mc, cur, &mut ds);
                                                 }
                                             }
                                         }
                                         15 => {
+                                            // Ultra Necrozma ex: discard top p1 of BOTH decks (record_discard_card for both!)
                                             for _ in 0..p1 {
-                                                if lib_len[cur] > 0 { lib_len[cur] -= 1; }
-                                                if lib_len[foe] > 0 { lib_len[foe] -= 1; }
+                                                if lib_len[cur] > 0 { lib_len[cur] -= 1; let mc = libs[cur][lib_len[cur]]; record_discard_card(&mc, cur, &mut ds); }
+                                                if lib_len[foe] > 0 { lib_len[foe] -= 1; let mc = libs[foe][lib_len[foe]]; record_discard_card(&mc, foe, &mut ds); }
                                             }
                                             if eff_tag == 0 { eff_tag = 23; }
                                         }
-                                        16 => { stadium = 0; eff_tag = 22; }
+                                        16 => {
+                                            // p1==0: discard ANY Stadium; p1==1 (Palkia C1-038): discard OPPONENT's Stadium ONLY!
+                                            if stadium != 0 && (p1 == 0 || stadium_owner == foe as u8) {
+                                                stadium = 0; stadium_owner = 255;
+                                                sync_team_hp(&mut board, 0, stadium, turn);
+                                                sync_team_hp(&mut board, 1, stadium, turn);
+                                                eff_tag = 22;
+                                            }
+                                        }
                                         17 => {
-                                            // Celebi A4a-006: devolve opp Active
-                                            if board[foe][0].occ && board[foe][0].card.stage > 0 {
+                                            // Celebi A4a-006: real devolve using prev_card (return highest evo to opp hand!)
+                                            if board[foe][0].occ && board[foe][0].card.stage > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
                                                 let dmg_on = (board[foe][0].max_hp - board[foe][0].hp).max(0);
-                                                board[foe][0].max_hp = (board[foe][0].max_hp - 50).max(50);
-                                                board[foe][0].hp = board[foe][0].max_hp - dmg_on;
-                                                board[foe][0].card.stage -= 1;
+                                                if board[foe][0].has_prev {
+                                                    let evo_c = board[foe][0].card;
+                                                    let pre_c = board[foe][0].prev_card;
+                                                    board[foe][0].card = pre_c;
+                                                    board[foe][0].has_prev = false;
+                                                    board[foe][0].max_hp = pre_c.hp;
+                                                    board[foe][0].hp = pre_c.hp;
+                                                    sync_team_hp(&mut board, foe, stadium, turn);
+                                                    board[foe][0].hp = board[foe][0].max_hp - dmg_on;
+                                                    if hand_len[foe] < 12 { hands[foe][hand_len[foe]] = evo_c; hand_len[foe] += 1; }
+                                                } else {
+                                                    board[foe][0].max_hp = (board[foe][0].max_hp - 50).max(50);
+                                                    board[foe][0].hp = board[foe][0].max_hp - dmg_on;
+                                                    board[foe][0].card.stage -= 1;
+                                                }
                                                 eff_tag = 23;
                                             }
                                         }
@@ -5106,24 +6493,39 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 18 => {
-                                    // Draw / Search / Bench Summon / Self-Evolve
+                                    // Draw / Search (with p1 filter) / Bench Summon (with p2 filter incl Stage 1!) / Self-Evolve
                                     match p0 {
                                         1 => { for _ in 0..p1.max(1) { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } eff_tag = 20; eff_num = 1; }
-                                        2 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng); eff_tag = 20; eff_num = 2; }
+                                        2 => {
+                                            if p1 == 1 { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 13, aet as i32, 0, &mut rng); }
+                                            else if p1 == 2 { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 14, aaux as i32, 0, &mut rng); }
+                                            else { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng); }
+                                            eff_tag = 20; eff_num = 2;
+                                        }
                                         3 => {
                                             let mut put = 0;
                                             for bs in 1..4 {
                                                 if put >= p1.max(1) { break; }
                                                 if !board[cur][bs].occ {
                                                     for li in 0..lib_len[cur] {
-                                                        if libs[cur][li].is_pokemon == 1 && libs[cur][li].stage == 0 && !libs[cur][li].is_fossil() {
-                                                            let bc = libs[cur][li]; lib_len[cur] -= 1; libs[cur][li] = libs[cur][lib_len[cur]];
+                                                        let bc = libs[cur][li];
+                                                        if bc.is_pokemon != 1 || bc.is_fossil() { continue; }
+                                                        let ok = match p2 {
+                                                            1 => bc.name_hash == aaux,
+                                                            2 => bc.name_hash == H_WISHIWASHI || bc.name_hash == H_WISHIWASHI_EX,
+                                                            3 => bc.name_hash == H_TANDEMAUS || bc.name_hash == H_MAUSHOLD,
+                                                            4 => bc.name_hash == H_SILCOON || bc.name_hash == H_CASCOON,
+                                                            _ => bc.stage == 0,
+                                                        };
+                                                        if ok {
+                                                            lib_len[cur] -= 1; libs[cur][li] = libs[cur][lib_len[cur]];
                                                             board[cur][bs] = Slot { occ: true, card: bc, hp: bc.hp, max_hp: bc.hp, turn_placed: turn, ..Slot::default() };
                                                             put += 1; eff_tag = 20; eff_num = 3; break;
                                                         }
                                                     }
                                                 }
                                             }
+                                            if put > 0 { sync_team_hp(&mut board, cur, stadium, turn); cure_status_immunity_team(&mut board, cur, stadium, turn); }
                                         }
                                         4 => {
                                             let want = hand_len[foe];
@@ -5143,9 +6545,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         7 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 8, 0, 0, &mut rng); eff_tag = 20; eff_num = 2; }
                                         8 => {
-                                            if disc_item[cur] > 0 && hand_len[cur] < 12 {
-                                                let dref = if cur == 0 { d0 } else { d1 };
-                                                for k in 0..20 { if dref[k].is_item() { hands[cur][hand_len[cur]] = dref[k]; hand_len[cur] += 1; break; } }
+                                            // TR Slowpoke: recover real Item from discard pile
+                                            if hand_len[cur] < 12 {
+                                                if let Some(rc) = recover_discard_card(&mut ds, cur, 3, 0, &mut rng) {
+                                                    hands[cur][hand_len[cur]] = rc; hand_len[cur] += 1;
+                                                }
                                             }
                                             eff_tag = 20; eff_num = 1;
                                         }
@@ -5155,14 +6559,14 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             for li in 0..lib_len[cur] {
                                                 let evc = libs[cur][li];
                                                 if evc.is_pokemon == 1 && evc.stage == bc.stage + 1 && evc.evo_group == bc.evo_group {
-                                                    let taken = (board[cur][0].max_hp - board[cur][0].hp).max(0);
-                                                    let bhp = tool_hp_bonus(board[cur][0].tool, &evc) + tool_hp_bonus(board[cur][0].tool2, &evc);
+                                                    board[cur][0].has_prev = true;
+                                                    board[cur][0].prev_card = bc;
                                                     board[cur][0].card = evc;
-                                                    board[cur][0].max_hp = evc.hp + bhp;
-                                                    board[cur][0].hp = (board[cur][0].max_hp - taken).max(10);
                                                     board[cur][0].status &= !ST_SPECIAL_MASK;
                                                     board[cur][0].turn_placed = turn;
                                                     lib_len[cur] -= 1; libs[cur][li] = libs[cur][lib_len[cur]];
+                                                    sync_team_hp(&mut board, cur, stadium, turn);
+                                                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                                                     eff_tag = 20; eff_num = 3; break;
                                                 }
                                             }
@@ -5173,10 +6577,14 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 19 => {
                                     match p0 {
                                         1 => { board[cur][0].status |= ST_CANT_ATK_SELF; eff_tag = 21; }
-                                        2 => { board[cur][0].status |= if atk_idx == 0 { ST_CANT_USE_A1 } else { ST_CANT_USE_A2 }; eff_tag = 21; }
-                                        3 => { if !rng.flip_coin(&mut guaranteed_heads) { board[cur][0].status |= ST_CANT_ATK_SELF; eff_tag = 21; } }
+                                        2 => { board[cur][0].status |= if (atk_idx & 1) == 0 { ST_CANT_USE_A1 } else { ST_CANT_USE_A2 }; eff_tag = 21; }
+                                        3 => { if !rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) { board[cur][0].status |= ST_CANT_ATK_SELF; eff_tag = 21; } }
                                         4 => { board[cur][0].next_atk_mod = p1 as i16; }
-                                        5 => { next_team_boost[cur] = p1 as i16; }
+                                        5 => {
+                                            // Next-turn team boost (p2==1 -> Meloetta [F]-only!)
+                                            next_team_boost[cur] = p1 as i16;
+                                            next_team_boost_type[cur] = if p2 == 1 { aet } else { 255 };
+                                        }
                                         6 => { board[cur][0].stack_boost = (board[cur][0].stack_boost + p1 as i16).min(180); }
                                         7 => { board[cur][0].next_atk_mod = -(p1 as i16); }
                                         _ => {}
@@ -5190,11 +6598,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                     board[cur][0].status |= ST_HAS_ATTACKED;
 
                     // Resolve KOs on opponent Active & own Active
-                    let (foe_ko, pyu_rec, cursola_ko) = handle_active_ko(foe, cur, true, extra_pt, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                    let (foe_ko, pyu_rec, cursola_ko) = handle_active_ko(foe, cur, true, extra_pt, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                     if foe_ko { ko_flag = 1; }
                     if pyu_rec > 0 && board[cur][0].occ { board[cur][0].hp -= pyu_rec; }
                     if cursola_ko && board[cur][0].occ { board[cur][0].hp = 0; }
-                    handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                    handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
 
                     if RECORD {
                         let packed_aux2 = ((weak_b as i32) & 0x3f)
@@ -5206,11 +6614,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                         push_replay_step(turn, cur, 10, atk_c.slot_id as i32, total_dmg as i32, packed_aux2, &points, &board, &hand_len, &lib_len);
                     }
 
-                    let cur_won = points[cur] >= 3 || !board[foe][0].occ;
-                    let foe_won = points[foe] >= 3 || !board[cur][0].occ;
-                    if cur_won && foe_won { *points_out = points; return finish_game(2, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
-                    if cur_won { *points_out = points; return finish_game(if cur == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
-                    if foe_won { *points_out = points; return finish_game(if foe == 0 { 1 } else { 0 }, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
+                        *points_out = points;
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                    }
                     break;
                 }
                 _ => break,
@@ -5222,15 +6630,15 @@ fn simulate_i32_impl<const RECORD: bool>(
 
         // Delayed Attack Damage / KO (Meowscarada ex / Mismagius / Armaldo — fires at end of opp's next turn!)
         if delayed_slot[cur] < 4 && delayed_dmg[cur] > 0 {
-            let ds = delayed_slot[cur] as usize;
+            let ds_slot = delayed_slot[cur] as usize;
             let dd = delayed_dmg[cur];
             delayed_slot[cur] = 4; delayed_dmg[cur] = 0;
-            if board[cur][ds].occ {
-                if dd >= 9000 { board[cur][ds].hp = 0; } else { board[cur][ds].hp -= dd; }
-                if ds == 0 {
-                    handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+            if board[cur][ds_slot].occ {
+                if dd >= 9000 { board[cur][ds_slot].hp = 0; } else { board[cur][ds_slot].hp -= dd; }
+                if ds_slot == 0 {
+                    handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                 } else {
-                    handle_bench_ko(cur, foe, ds, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                    handle_bench_ko(cur, foe, ds_slot, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                 }
             }
         }
@@ -5238,8 +6646,10 @@ fn simulate_i32_impl<const RECORD: bool>(
         // Metal Core Barrier (tool 13) on foe's board discards at end of opponent's (cur's) turn!
         for s in 0..4 {
             if board[foe][s].occ {
-                if board[foe][s].tool == 13 { board[foe][s].tool = 0; }
-                if board[foe][s].tool2 == 13 { board[foe][s].tool2 = 0; }
+                if board[foe][s].tool == 13 { let tc = board[foe][s].tool_card; board[foe][s].tool = 0; record_discard_card(&tc, foe, &mut ds); }
+                if board[foe][s].tool2 == 13 { let tc2 = board[foe][s].tool2_card; board[foe][s].tool2 = 0; record_discard_card(&tc2, foe, &mut ds); }
+                // Expire active Espathra vuln_foe on foe at end of cur's turn (keep any newly applied pending in high 16 bits!)
+                board[foe][s].vuln_foe &= 0xffff0000;
             }
         }
         // Caterpie B3b-001 (ab_op=9, val=7): at end of opponent's (cur's) turn, if foe Active is Caterpie, self-evolve!
@@ -5248,12 +6658,15 @@ fn simulate_i32_impl<const RECORD: bool>(
             for li in 0..lib_len[foe] {
                 let evc = libs[foe][li];
                 if evc.is_pokemon == 1 && evc.stage == bc.stage + 1 && evc.evo_group == bc.evo_group {
-                    let taken = (board[foe][0].max_hp - board[foe][0].hp).max(0);
-                    let bhp = tool_hp_bonus(board[foe][0].tool, &evc) + tool_hp_bonus(board[foe][0].tool2, &evc);
-                    board[foe][0].card = evc; board[foe][0].max_hp = evc.hp + bhp;
-                    board[foe][0].hp = (board[foe][0].max_hp - taken).max(10);
-                    board[foe][0].status &= !ST_SPECIAL_MASK; board[foe][0].turn_placed = turn;
-                    lib_len[foe] -= 1; libs[foe][li] = libs[foe][lib_len[foe]]; break;
+                    board[foe][0].has_prev = true;
+                    board[foe][0].prev_card = bc;
+                    board[foe][0].card = evc;
+                    board[foe][0].status &= !ST_SPECIAL_MASK;
+                    board[foe][0].turn_placed = turn;
+                    lib_len[foe] -= 1; libs[foe][li] = libs[foe][lib_len[foe]];
+                    sync_team_hp(&mut board, foe, stadium, turn);
+                    cure_status_immunity_team(&mut board, foe, stadium, turn);
+                    break;
                 }
             }
         }
@@ -5268,7 +6681,7 @@ fn simulate_i32_impl<const RECORD: bool>(
             if board[cur][0].has_tool(19) && board[cur][0].card.has_type(6) && board[foe][0].occ {
                 let vic_card = board[foe][0].card.slot_id as i32;
                 board[foe][0].hp -= 10;
-                let (ko, _, _) = handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                let (ko, _, _) = handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                 if RECORD { push_replay_step(turn, foe, 12, vic_card, 10, 5 | ((ko as i32) << 4), &points, &board, &hand_len, &lib_len); }
             }
             // Leftovers (tool 20): heal 10 Active
@@ -5286,7 +6699,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 board[cur][0].status &= !ST_PARALYZE;
                 if RECORD { push_replay_step(turn, cur, 12, board[cur][0].card.slot_id as i32, 0, 4 | (1 << 5), &points, &board, &hand_len, &lib_len); }
             }
-            // Clear turn-scoped debuffs on cur
+            // Clear turn-scoped debuffs on cur (DO NOT clear shield < 0 — Kommo-o/Lucario/Hariyama persist through opponent's turn!)
             board[cur][0].status &= !(ST_CANT_RETREAT | ST_CANT_ATK_OPP | ST_OPP_MISS_FLIP | ST_SWITCHED_IN | ST_ATTACH_SLEEP | ST_NO_ENERGY_ATTACH | ST_DAMAGED_LAST);
             if had_cant_atk_self { board[cur][0].status &= !ST_CANT_ATK_SELF; }
             if had_cant_a1 { board[cur][0].status &= !ST_CANT_USE_A1; }
@@ -5294,11 +6707,9 @@ fn simulate_i32_impl<const RECORD: bool>(
             board[cur][0].weaken = 0;
             board[cur][0].cost_tax = 0;
             board[cur][0].retreat_tax = 0;
-            if board[cur][0].shield < 0 { board[cur][0].shield = 0; }
         }
         // Stadium EoT: Soothing Shore (7) heal 20 each w/ energy; Hiking Trail (8) draw until 3!
         if stadium == 7 && !heal_blocked {
-            // Soothing Shore: heal 20 from each own Pokémon with [W] Energy attached
             for s in 0..4 {
                 if board[cur][s].occ && e_cnt(board[cur][s].e_pack, 2) > 0 && board[cur][s].hp < board[cur][s].max_hp {
                     board[cur][s].hp = (board[cur][s].hp + 20).min(board[cur][s].max_hp);
@@ -5313,11 +6724,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                 if !board[pp][s].occ { continue; }
                 if !heal_blocked && board[pp][s].has_tool(21) && board[pp][s].hp * 2 <= board[pp][s].max_hp {
                     board[pp][s].hp = (board[pp][s].hp + 30).min(board[pp][s].max_hp);
-                    if board[pp][s].tool == 21 { board[pp][s].tool = 0; } else { board[pp][s].tool2 = 0; }
+                    if board[pp][s].tool == 21 { let tc = board[pp][s].tool_card; board[pp][s].tool = 0; record_discard_card(&tc, pp, &mut ds); }
+                    else { let tc2 = board[pp][s].tool2_card; board[pp][s].tool2 = 0; record_discard_card(&tc2, pp, &mut ds); }
                 }
                 if board[pp][s].has_tool(22) && (board[pp][s].status & ST_SPECIAL_MASK) != 0 {
                     board[pp][s].status &= !ST_SPECIAL_MASK;
-                    if board[pp][s].tool == 22 { board[pp][s].tool = 0; } else { board[pp][s].tool2 = 0; }
+                    if board[pp][s].tool == 22 { let tc = board[pp][s].tool_card; board[pp][s].tool = 0; record_discard_card(&tc, pp, &mut ds); }
+                    else { let tc2 = board[pp][s].tool2_card; board[pp][s].tool2 = 0; record_discard_card(&tc2, pp, &mut ds); }
                 }
             }
         }
@@ -5326,6 +6739,7 @@ fn simulate_i32_impl<const RECORD: bool>(
             for s in 0..4 {
                 if board[cur][s].occ && ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 9 && board[cur][s].card.ab_val == 5 {
                     slot_add_e(&mut board[cur][s], 3, 1);
+                    cure_status_immunity_team(&mut board, cur, stadium, turn);
                     if RECORD { push_replay_step(turn, cur, 12, board[cur][s].card.slot_id as i32, 1, 10, &points, &board, &hand_len, &lib_len); }
                 }
             }
@@ -5353,7 +6767,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 for s in 0..4 { if ab_active(&board, opp, s, stadium, turn) && board[opp][s].card.ab_op == 17 && board[opp][s].card.ab_val == 3 { pdmg += 10; } }
                 let st_card = board[p][0].card.slot_id as i32;
                 board[p][0].hp -= pdmg;
-                let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                 if RECORD { push_replay_step(turn, p, 12, st_card, pdmg as i32, 1 | ((ko as i32) << 4), &points, &board, &hand_len, &lib_len); }
                 if !board[p][0].occ { continue; }
             }
@@ -5363,7 +6777,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 board[p][0].hp -= 20;
                 let mut cured = 0i32; let mut dh = false;
                 if rng.flip_coin(&mut dh) { board[p][0].status &= !ST_BURN; cured = 1; }
-                let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                 if RECORD { push_replay_step(turn, p, 12, st_card, 20, 2 | ((ko as i32) << 4) | (cured << 5), &points, &board, &hand_len, &lib_len); }
                 if !board[p][0].occ { continue; }
             }
@@ -5374,7 +6788,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 if nm_dmg > 0 {
                     let st_card = board[p][0].card.slot_id as i32;
                     board[p][0].hp -= nm_dmg;
-                    let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                    let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                     if RECORD { push_replay_step(turn, p, 12, st_card, nm_dmg as i32, 6 | ((ko as i32) << 4), &points, &board, &hand_len, &lib_len); }
                     if !board[p][0].occ { continue; }
                 }
@@ -5393,13 +6807,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                 if gv == 2 || gv == 3 {
                     let st_card = board[p][0].card.slot_id as i32;
                     board[p][0].hp -= 10;
-                    let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                    let (ko, _, _) = handle_active_ko(p, opp, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                     if RECORD { push_replay_step(turn, p, 12, st_card, 10, 7 | ((ko as i32) << 4), &points, &board, &hand_len, &lib_len); }
                     if gv == 3 {
                         for bs in 1..4 {
                             if board[p][bs].occ && !bench_dmg_blocked(&board, p, bs, false, stadium, turn) {
                                 board[p][bs].hp -= 10;
-                                handle_bench_ko(p, opp, bs, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut energy_discarded, &mut disc_poke, &mut disc_poke_p, &mut disc_basic_w, &mut disc_basic_any, &mut rng);
+                                handle_bench_ko(p, opp, bs, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                             }
                         }
                     }
@@ -5407,11 +6821,11 @@ fn simulate_i32_impl<const RECORD: bool>(
             }
         }
 
-        let p0_won = points[0] >= 3 || !board[1][0].occ;
-        let p1_won = points[1] >= 3 || !board[0][0].occ;
-        if p0_won && p1_won { *points_out = points; return finish_game(2, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
-        if p0_won { *points_out = points; return finish_game(1, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
-        if p1_won { *points_out = points; return finish_game(0, turn, track_feat, feat_cnt, &feat_sum, feat_out); }
+        let w_res = check_winner_tiebreak(&points, &board);
+        if w_res != 255 {
+            *points_out = points;
+            return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+        }
 
         cur = foe;
     }

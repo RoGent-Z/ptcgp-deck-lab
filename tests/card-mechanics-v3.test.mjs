@@ -662,3 +662,182 @@ test('Deck Energy Helpers: findDeckEnergyMismatches & areDecksIdentical respect 
   assert.equal(areDecksIdentical(dFire, dWater), false, 'Same cards with different Energy Zone must NOT be identical');
   assert.equal(areDecksIdentical(dWL1, dWL2), true, 'Same cards with same Energy Zone in different order MUST be identical');
 });
+
+test('Compiler v4 Audit Regressions: 0 nameHash16 collisions, pinned H_* constants preserved, and Galarian evoGroup fixed', () => {
+  assert.equal(mechanicsDb.coverage.hashCollisions, 0);
+
+  // Verify 0 collisions across all 4,577 cards in card-mechanics.json
+  const nk = (s) => String(s || '').trim().toLowerCase().replace(/[’‘`]/g, "'").replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').replace(/^(galarian|alolan|hisuian|paldean)([a-z])/i, '$1 $2');
+  const hashToNames = new Map();
+  for (const c of cardsAll) {
+    const tpl = mechanicsDb.templates[mechanicsDb.cards[c.id]];
+    const nh = (tpl[2] >>> 8) & 0xffff;
+    const nameKey = nk(c.limitName || c.nameEn || c.name || '');
+    if (!hashToNames.has(nh)) hashToNames.set(nh, new Set());
+    hashToNames.get(nh).add(nameKey);
+  }
+  for (const [nh, set] of hashToNames.entries()) {
+    assert.equal(set.size, 1, `nameHash16 collision at ${nh}: ${[...set].join(', ')}`);
+  }
+
+  // Verify all 18 hardcoded H_* constants remain unchanged
+  const sh = mechanicsDb.specialHashes;
+  assert.equal(sh.arceus, 1861);
+  assert.equal(sh.arceusEx, 7482);
+  assert.equal(sh.latias, 49426);
+  assert.equal(sh.regirock, 28242);
+  assert.equal(sh.regice, 49745);
+  assert.equal(sh.registeel, 4900);
+  assert.equal(sh.uxie, 56213);
+  assert.equal(sh.azelf, 51274);
+  assert.equal(sh.tandemaus, 30786);
+  assert.equal(sh.maushold, 61523);
+  assert.equal(sh.wishiwashi, 39722);
+  assert.equal(sh.wishiwashiEx, 30145);
+  assert.equal(sh.poochyena, 39334);
+  assert.equal(sh.sweetHoney, 64227);
+  assert.equal(sh.raboot, 29145);
+  assert.equal(sh.unown, 30635);
+  assert.equal(sh.pikachuEx, 10636);
+  assert.equal(sh.volbeat, 46637);
+
+  // Verify the 3 gameplay-breaking collision pairs are completely separated
+  const getNh = (id) => (mechanicsDb.templates[mechanicsDb.cards[id]][2] >>> 8) & 0xffff;
+  const getEvo = (id) => (mechanicsDb.templates[mechanicsDb.cards[id]][1] >>> 8) & 0xffff;
+
+  const weavileExId = cardsAll.find((c) => nk(c.nameEn) === 'weavile ex')?.id;
+  const backpackId = cardsAll.find((c) => nk(c.nameEn) === "clemont's backpack")?.id;
+  const clemontId = cardsAll.find((c) => nk(c.nameEn) === 'clemont')?.id;
+  assert.ok(weavileExId && backpackId && clemontId);
+  assert.notEqual(getNh(weavileExId), getNh(backpackId), 'Weavile ex must NOT collide with Clemont Backpack');
+  const clemTpl = mechanicsDb.templates[mechanicsDb.cards[clemontId]];
+  const clemHashes = [clemTpl[21] & 0xffff, (clemTpl[21] >>> 16) & 0xffff, clemTpl[22] & 0xffff, (clemTpl[22] >>> 16) & 0xffff];
+  assert.ok(clemHashes.includes(getNh(backpackId)), 'Clemont must match Clemont Backpack');
+  assert.ok(!clemHashes.includes(getNh(weavileExId)), 'Clemont must NOT match Weavile ex');
+
+  const celebiId = cardsAll.find((c) => nk(c.nameEn) === 'celebi')?.id;
+  const rookideeId = cardsAll.find((c) => nk(c.nameEn) === 'rookidee')?.id;
+  assert.ok(celebiId && rookideeId);
+  assert.notEqual(getNh(celebiId), getNh(rookideeId), 'Celebi must NOT collide with Rookidee');
+  assert.notEqual(getEvo(celebiId), getEvo(rookideeId), 'Celebi evoGroup must NOT collide with Rookidee');
+
+  const luvdiscId = cardsAll.find((c) => nk(c.nameEn) === 'luvdisc')?.id;
+  const toedscoolId = cardsAll.find((c) => nk(c.nameEn) === 'toedscool')?.id;
+  assert.ok(luvdiscId && toedscoolId);
+  assert.notEqual(getNh(luvdiscId), getNh(toedscoolId), 'Luvdisc must NOT collide with Toedscool');
+  assert.notEqual(getEvo(luvdiscId), getEvo(toedscoolId), 'Luvdisc evoGroup must NOT collide with Toedscool');
+
+  // Verify B4-095/096/097 Galarian Zigzagoon line shares the same evoGroup
+  assert.equal(getEvo('B4-095'), getEvo('B4-096'));
+  assert.equal(getEvo('B4-095'), getEvo('B4-097'));
+});
+
+test('Compiler v4 Audit Regressions: Politoed, Hoothoot, Trainers, and ALL 32 Attack Fixes', () => {
+  const tplOf = (id) => mechanicsDb.templates[mechanicsDb.cards[id]];
+  const atk1 = (id) => {
+    const t = tplOf(id);
+    return {
+      op1: t[9] & 0xff,
+      op2: (t[9] >> 8) & 0xff,
+      aux: (t[9] >>> 16) & 0xffff,
+      b0: t[10] & 0xff,
+      b1: (t[10] >> 8) & 0xff,
+      b2: (t[10] >> 16) & 0xff,
+      m12: (t[10] >> 12) & 0xf,
+      amt12: t[10] & 0xfff,
+      et: (t[25] >>> 8) & 0xff
+    };
+  };
+  const nhOf = (id) => (tplOf(id)[2] >>> 8) & 0xffff;
+  const sh = mechanicsDb.specialHashes;
+
+  // Abilities: Politoed (A4-040) & Hoothoot (A4-140) vs Arceus ex (A2a-071)
+  const politoed = tplOf('A4-040');
+  assert.equal(politoed[17] & 0xff, 12, 'Politoed abOp=12');
+  assert.equal((politoed[17] >> 8) & 0xff, 13, 'Politoed abCond=13 (evolves from Poliwhirl + Bench)');
+  assert.equal((politoed[17] >>> 16) & 0xffff, sh.poliwhirl, 'Politoed abAux=H_POLIWHIRL');
+  assert.equal(politoed[18] & 0xff, 40, 'Politoed +40 dmg');
+
+  const hoothoot = tplOf('A4-140');
+  assert.equal(hoothoot[17] & 0xff, 17, 'Hoothoot abOp=17');
+  assert.equal(hoothoot[18], 8, 'Hoothoot abVal=8 (Sleep-only immunity, split from Arceus ex)');
+  assert.equal(tplOf('A2a-071')[18], 1, 'Arceus ex keeps abVal=1 (all Special Conditions)');
+
+  // Trainers: Clemont's Backpack & Lorelei bench-inclusive cond=1; Fantina all-targets cond=1
+  assert.equal((tplOf('B1a-066')[19] >>> 16) & 0xffff, 1, 'Clemont Backpack k4_s04 cond=1 (Active+Bench)');
+  assert.equal((tplOf('C1-125')[19] >>> 16) & 0xffff, 1, 'Lorelei k4_s04 cond=1 (Active+Bench)');
+  assert.equal((tplOf('A1-221')[19] >>> 16) & 0xffff, 0, 'Blaine k4_s04 cond=0 (Active-only)');
+  assert.equal((tplOf('B1-224')[19] >>> 16) & 0xffff, 1, 'Fantina k6_s12 cond=1 (all matching)');
+  assert.equal((tplOf('A1-224')[19] >>> 16) & 0xffff, 0, 'Brock k6_s12 cond=0 (single target)');
+
+  // B1: 6 Wrong Logic / Conflation Attack Fixes
+  // 1. Gastly Astonish (A2a-031) preserves coin flip (p1=99)
+  assert.deepEqual({ op1: atk1('A2a-031').op1, b0: atk1('A2a-031').b0, b1: atk1('A2a-031').b1 }, { op1: 17, b0: 11, b1: 99 });
+  // 2. Sableye Jeweled Gift (B3a-040) sets effEtype=252 (random [G..M])
+  assert.deepEqual({ op1: atk1('B3a-040').op1, b0: atk1('B3a-040').b0, b1: atk1('B3a-040').b1, et: atk1('B3a-040').et }, { op1: 13, b0: 1, b1: 1, et: 252 });
+  // 3. Fan Rotom (A2-142, to hand p1=1) vs Aerodactyl (A1-210, to deck p1=0)
+  assert.equal(atk1('A2-142').b1, 1);
+  assert.equal(atk1('A1-210').b1, 0);
+  // 4. Porygon-Z (A2-129, next Energy Zone p0=1) vs Smeargle (A4-148, attached energy p0=0)
+  assert.deepEqual({ b0: atk1('A2-129').b0, b1: atk1('A2-129').b1 }, { b0: 1, b1: 11 });
+  assert.deepEqual({ b0: atk1('A4-148').b0, b1: atk1('A4-148').b1 }, { b0: 0, b1: 11 });
+  // 5. Palkia (C1-038, opp stadium p1=1) vs Machop (B2-079, any stadium p1=0)
+  assert.equal(atk1('C1-038').b1, 1);
+  assert.equal(atk1('B2-079').b1, 0);
+  // 6. Altaria (A4a-055, this Pokemon b2=2) vs Grafaiai (B2a-070, all in play b2=23 = 20+3)
+  assert.equal(atk1('A4a-055').b2, 2);
+  assert.equal(atk1('B2a-070').b2, 23);
+
+  // B2: 26 Dropped Filter Attack Fixes
+  // 7. op=18 mode=2 search filters
+  assert.deepEqual({ b0: atk1('A1-005').b0, b1: atk1('A1-005').b1, et: atk1('A1-005').et }, { b0: 2, b1: 1, et: 0 }); // Caterpie [G]
+  assert.deepEqual({ b0: atk1('C1-102').b0, b1: atk1('C1-102').b1, et: atk1('C1-102').et }, { b0: 2, b1: 1, et: 9 }); // Pidgey [C]
+  assert.deepEqual({ b0: atk1('A3-098').b0, b1: atk1('A3-098').b1, aux: atk1('A3-098').aux }, { b0: 2, b1: 2, aux: nhOf('A3-098') }); // Rockruff evo
+  assert.deepEqual({ b0: atk1('B2-012').b0, b1: atk1('B2-012').b1, aux: atk1('B2-012').aux }, { b0: 2, b1: 2, aux: nhOf('B2-012') }); // Spewpa evo
+  assert.deepEqual({ b0: atk1('C1-107').b0, b1: atk1('C1-107').b1, aux: atk1('C1-107').aux }, { b0: 2, b1: 2, aux: nhOf('C1-107') }); // Eevee evo
+  assert.deepEqual({ b0: atk1('A4-054').b0, b1: atk1('A4-054').b1, aux: atk1('A4-054').aux }, { b0: 2, b1: 0, aux: 0 }); // Corsola any
+
+  // 8. op=18 mode=3 summon filters
+  assert.deepEqual({ b0: atk1('A2-017').b0, b1: atk1('A2-017').b1, b2: atk1('A2-017').b2 }, { b0: 3, b1: 1, b2: 0 }); // Combee any Basic
+  assert.deepEqual({ b1: atk1('A1-166').b1, b2: atk1('A1-166').b2, aux: atk1('A1-166').aux }, { b1: 1, b2: 1, aux: nhOf('A1-169') }); // Nidoran♀ -> Nidoran♂
+  assert.deepEqual({ b1: atk1('A1a-049').b1, b2: atk1('A1a-049').b2, aux: atk1('A1a-049').aux }, { b1: 1, b2: 1, aux: nhOf('A1a-049') }); // Koffing
+  assert.deepEqual({ b1: atk1('A2b-001').b1, b2: atk1('A2b-001').b2, aux: atk1('A2b-001').aux }, { b1: 1, b2: 1, aux: nhOf('A2b-001') }); // Weedle
+  assert.deepEqual({ b1: atk1('A3-050').b1, b2: atk1('A3-050').b2, aux: atk1('A3-050').aux }, { b1: 1, b2: 2, aux: sh.wishiwashi }); // Wishiwashi/ex
+  assert.deepEqual({ b1: atk1('A4a-013').b1, b2: atk1('A4a-013').b2, aux: atk1('A4a-013').aux }, { b1: 1, b2: 1, aux: nhOf('A4a-013') }); // Poliwag
+  assert.deepEqual({ b1: atk1('B1a-059').b1, b2: atk1('B1a-059').b2, aux: atk1('B1a-059').aux }, { b1: 1, b2: 1, aux: nhOf('B1a-059') }); // Starly
+  assert.deepEqual({ b1: atk1('B2-142').b1, b2: atk1('B2-142').b2, aux: atk1('B2-142').aux }, { b1: 3, b2: 3, aux: sh.tandemaus }); // Tandemaus/Maushold
+  assert.deepEqual({ b1: atk1('B4-002').b1, b2: atk1('B4-002').b2, aux: atk1('B4-002').aux }, { b1: 3, b2: 4, aux: sh.silcoon }); // Silcoon/Cascoon
+
+  // 9. op=13 mode=1 & mode=3 energy ramp target filters
+  assert.deepEqual({ b1: atk1('A1-030').b1, b2: atk1('A1-030').b2, et: atk1('A1-030').et }, { b1: 1, b2: 1, et: 0 }); // Lilligant [G]
+  assert.deepEqual({ b1: atk1('A2b-025').b1, b2: atk1('A2b-025').b2, et: atk1('A2b-025').et }, { b1: 1, b2: 1, et: 3 }); // Pachirisu [L]
+  assert.deepEqual({ b1: atk1('B2-065').b1, b2: atk1('B2-065').b2, et: atk1('B2-065').et }, { b1: 1, b2: 1, et: 4 }); // Gardevoir [P]
+  assert.deepEqual({ b1: atk1('B2b-021').b1, b2: atk1('B2b-021').b2, et: atk1('B2b-021').et }, { b1: 1, b2: 1, et: 2 }); // Phione [W]
+  assert.deepEqual({ b1: atk1('B4-035').b1, b2: atk1('B4-035').b2, et: atk1('B4-035').et }, { b1: 1, b2: 1, et: 2 }); // Mega Sharpedo ex [W]
+  assert.deepEqual({ b1: atk1('A4-032').b1, b2: atk1('A4-032').b2, et: atk1('A4-032').et }, { b1: 1, b2: 2, et: 1 }); // Magby Basic
+  assert.deepEqual({ b1: atk1('A4-066').b1, b2: atk1('A4-066').b2, et: atk1('A4-066').et }, { b1: 1, b2: 2, et: 3 }); // Pichu Basic
+  assert.deepEqual({ b1: atk1('A4a-023').b1, b2: atk1('A4a-023').b2, et: atk1('A4a-023').et }, { b1: 1, b2: 2, et: 2 }); // Mantyke Basic
+  assert.deepEqual({ b1: atk1('A2-075').b1, b2: atk1('A2-075').b2, aux: atk1('A2-075').aux, et: atk1('A2-075').et }, { b1: 1, b2: 3, aux: sh.mesprit, et: 4 }); // Uxie Mesprit/Azelf
+  assert.deepEqual({ b1: atk1('A1-047').b1, b2: atk1('A1-047').b2, et: atk1('A1-047').et }, { b1: 3, b2: 1, et: 1 }); // Moltres ex Benched [R]
+  assert.deepEqual({ b1: atk1('C1-057').b1, b2: atk1('C1-057').b2, et: atk1('C1-057').et }, { b1: 3, b2: 1, et: 4 }); // Mew ex C1 Benched [P]
+  assert.equal(atk1('A2-119').b2, 0); // Dialga ex any Bench
+
+  // 10. op=16 Tapu Koko [L] Bench filter & Jumpluff ex optional
+  assert.deepEqual({ b0: atk1('A3-068').b0, b1: atk1('A3-068').b1, b2: atk1('A3-068').b2, et: atk1('A3-068').et }, { b0: 0, b1: 1, b2: 0, et: 3 });
+  assert.deepEqual({ b0: atk1('A4a-003').b0, b1: atk1('A4a-003').b1, b2: atk1('A4a-003').b2 }, { b0: 0, b1: 0, b2: 1 });
+  assert.deepEqual({ b0: atk1('A1-115').b0, b1: atk1('A1-115').b1, b2: atk1('A1-115').b2 }, { b0: 0, b1: 0, b2: 0 });
+
+  // 11. op=12 Ho-Oh (Benched Basic) & Diancie ([P] Pokémon)
+  assert.deepEqual({ amt12: atk1('B1-032').amt12, m12: atk1('B1-032').m12, b2: atk1('B1-032').b2 }, { amt12: 30, m12: 4, b2: 2 });
+  assert.deepEqual({ amt12: atk1('B4-045').amt12, m12: atk1('B4-045').m12, b2: atk1('B4-045').b2 }, { amt12: 10, m12: 4, b2: 0 });
+  assert.deepEqual({ amt12: atk1('B3-067').amt12, m12: atk1('B3-067').m12, b2: atk1('B3-067').b2, et: atk1('B3-067').et }, { amt12: 20, m12: 3, b2: 1, et: 4 });
+  assert.deepEqual({ amt12: atk1('B3-140').amt12, m12: atk1('B3-140').m12, b2: atk1('B3-140').b2, et: atk1('B3-140').et }, { amt12: 10, m12: 3, b2: 0, et: 255 });
+
+  // 12. op=19 mode=5 Meloetta ([F]) vs Oricorio (any)
+  assert.deepEqual({ b0: atk1('B3-089').b0, b1: atk1('B3-089').b1, b2: atk1('B3-089').b2, et: atk1('B3-089').et }, { b0: 5, b1: 30, b2: 1, et: 5 });
+  assert.deepEqual({ b0: atk1('B2-022').b0, b1: atk1('B2-022').b1, b2: atk1('B2-022').b2, et: atk1('B2-022').et }, { b0: 5, b1: 20, b2: 0, et: 255 });
+
+  // 13. op=7 kind=18 Zarude ([D] KO) vs Marshadow (any KO)
+  assert.deepEqual({ b0: atk1('B3-114').b0, b1: atk1('B3-114').b1, b2: atk1('B3-114').b2, et: atk1('B3-114').et }, { b0: 18, b1: 80, b2: 7, et: 6 });
+  assert.deepEqual({ b0: atk1('A1a-047').b0, b1: atk1('A1a-047').b1, b2: atk1('A1a-047').b2, et: atk1('A1a-047').et }, { b0: 18, b1: 60, b2: 0, et: 255 });
+});

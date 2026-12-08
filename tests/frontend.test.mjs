@@ -425,6 +425,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlayActiveMenu = uiState.battle.playActiveMenu;
   const prevPlaySelectedSlot = uiState.battle.playSelectedSlot;
   const prevPlayInspectCardId = uiState.battle.playInspectCardId;
+  const prevPlayCoinDismissedId = uiState.battle.playCoinDismissedId;
   const prevPlayMenuOpen = uiState.battle.playMenuOpen;
   const prevPlayShowDrawer = uiState.battle.playShowDrawer;
   const prevPlayShowHint = uiState.battle.playShowHint;
@@ -833,27 +834,56 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.doesNotMatch(handPickHtml, /data-drag-kind="hand"/);
     abilitySession.pendingHandPick = null;
 
-    // need_choice: renders cardId thumbnail, energyKey token, and plain mode button inside .ptcgp-choice-card
+    // need_choice: renders cardId thumbnail, energyKey token, coin preview, and plain mode button inside .ptcgp-choice-card
     abilitySession.phase = 'need_choice';
     abilitySession.pendingChoice = {
       kind: 'multi_test',
-      sourceName: '效果選擇',
-      label: '請選擇要執行的效果',
+      sourceName: '比克提尼',
+      label: '是否發動「勝利之星」重擲硬幣？',
+      coins: [true, false, false],
       options: [
         { id: 'c_card', label: '快龍', cardId: 'A1-185' },
         { id: 'c_energy', label: '水能量', energyKey: 'water' },
-        { id: 'c_mode', label: '傷害 +10' }
+        { id: 'c_mode', label: '發動「勝利之星」重擲' }
       ]
     };
     const choiceHtml = renderBattle();
     assert.match(choiceHtml, /選擇效果/);
     assert.match(choiceHtml, /ptcgp-mat-overlay is-result is-choice/);
     assert.match(choiceHtml, /ptcgp-choice-card/);
+    assert.match(choiceHtml, /ptcgp-choice-coins/);
+    assert.match(choiceHtml, /ptcgp-coin is-heads"[^>]*aria-label="正面">正<\/span>/);
+    assert.match(choiceHtml, /ptcgp-coin is-tails"[^>]*aria-label="反面">反<\/span>/);
     assert.match(choiceHtml, /ptcgp-choice-btn has-thumb"[^>]*data-action="play-pick-choice" data-choice-id="c_card"[^>]*data-card-id="A1-185"/);
     assert.match(choiceHtml, /class="ptcgp-choice-thumb"/);
     assert.match(choiceHtml, /data-action="play-pick-choice" data-choice-id="c_energy"[\s\S]*?assets\/energy\/water\.png/);
-    assert.match(choiceHtml, /data-action="play-pick-choice" data-choice-id="c_mode"[\s\S]*?<span class="px-caret" aria-hidden="true">▶<\/span>\s*<span>傷害 \+10<\/span>/);
+    assert.match(choiceHtml, /data-action="play-pick-choice" data-choice-id="c_mode"[\s\S]*?<span class="px-caret" aria-hidden="true">▶<\/span>\s*<span>發動「勝利之星」重擲<\/span>/);
     abilitySession.pendingChoice = null;
+
+    // Coin flip theater banner (normal, rerollBy + prevFlips, and dismissed state)
+    const prevLastCoin = abilitySession.lastCoinFlip;
+    abilitySession.phase = 'player_turn';
+    abilitySession.cur = 0;
+    uiState.battle.playCoinDismissedId = null;
+    abilitySession.lastCoinFlip = {
+      id: 77,
+      sourceName: '火焰鳥ex · 烈火之舞',
+      flips: [true, true, false],
+      rerollBy: '比克提尼',
+      prevFlips: [false, false, true]
+    };
+    const coinBannerHtml = renderBattle();
+    assert.match(coinBannerHtml, /class="ptcgp-coin-banner"[^>]*data-action="play-dismiss-coin"[^>]*data-coin-id="77"/);
+    assert.match(coinBannerHtml, /火焰鳥ex · 烈火之舞/);
+    assert.match(coinBannerHtml, /class="ptcgp-coin-sum">2\/3 正面<\/span>/);
+    assert.match(coinBannerHtml, /class="ptcgp-coin-reroll-tag">比克提尼重擲<\/span>/);
+    assert.match(coinBannerHtml, /class="ptcgp-coin-prev"/);
+    assert.match(coinBannerHtml, /class="ptcgp-coin-row"/);
+    uiState.battle.playCoinDismissedId = 77;
+    const coinDismissedHtml = renderBattle();
+    assert.doesNotMatch(coinDismissedHtml, /class="ptcgp-coin-banner"/);
+    uiState.battle.playCoinDismissedId = null;
+    abilitySession.lastCoinFlip = prevLastCoin;
 
     // need_slot_pick: marks eligible board slots with play-pick-slot and optional skip button
     abilitySession.phase = 'need_slot_pick';
@@ -926,6 +956,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(play-finished)', finishedHtml],
       ['#battle(play-hand-pick)', handPickHtml],
       ['#battle(play-choice)', choiceHtml],
+      ['#battle(play-coin-banner)', coinBannerHtml],
       ['#battle(play-slot-pick)', slotPickHtml],
       ['#battle(play-stadium)', stadiumTurnHtml],
       ['customDuelReport', sampleCustomDuelReport],
@@ -986,6 +1017,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playActiveMenu = prevPlayActiveMenu;
     uiState.battle.playSelectedSlot = prevPlaySelectedSlot;
     uiState.battle.playInspectCardId = prevPlayInspectCardId;
+    uiState.battle.playCoinDismissedId = prevPlayCoinDismissedId;
     uiState.battle.playMenuOpen = prevPlayMenuOpen;
     uiState.battle.playShowDrawer = prevPlayShowDrawer;
     uiState.battle.playShowHint = prevPlayShowHint;
