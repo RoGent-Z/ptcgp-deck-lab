@@ -46,7 +46,7 @@ Project_03_ptcgp-deck-lab/
   - `tools/cards/*` 已生成完整 **4,577 张**繁中卡牌 `cards.json` 与 27 系列 `catalog.json`（52Poké 精准匹配 4,562 张 + 15 张官译兜底）；
   - 前端 6 大页面、数据卡面组件与 50 格点阵界面已完成真卡库实机验收，14 项单元测试全部通过；
   - `.github/workflows/test.yml` 与 `deploy.yml` 已按分层定时和 Pages Artifact 发布就位。
-- **对战版本** [v0.1.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.1.0) 记录胜率估计首次发布。[v0.2.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.2.0) 加入玩家模拟对战测试，该功能最早上线于 [v0.0.23](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.0.23)。
+- **对战版本** [v0.1.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.1.0) 加入胜率估计，[v0.2.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.2.0) 加入玩家模拟对战测试。每版的对应关系见 [版本沿革](docs/release-versions.md)。
 
 ## 本地对战策略训练
 
