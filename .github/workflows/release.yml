@@ -104,7 +104,7 @@ jobs:
         run: |
           RAW_APK="android/app/build/outputs/apk/release/app-release.apk"
           test -f "$RAW_APK"
-          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose "$RAW_APK"
+          "$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --verbose --print-certs "$RAW_APK"
           python3 - "$RAW_APK" <<'PY'
           import sys, zipfile
           apk = sys.argv[1]
@@ -139,7 +139,11 @@ jobs:
           echo "$BADGING" | grep -q "application-icon"
 
           if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
-            VER="${GITHUB_REF_NAME}"
+            VER="v$PKG_VER"
+            if [[ "$VER" != "$GITHUB_REF_NAME" ]]; then
+              echo "::error::Tag $GITHUB_REF_NAME does not match package version $VER"
+              exit 1
+            fi
           else
             VER="v${PKG_VER}-${GITHUB_SHA::7}"
           fi
@@ -162,34 +166,18 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          python3 - <<'PY'
-          import os, textwrap
-          ver = os.environ["RELEASE_VERSION"]
-          notes = textwrap.dedent(f"""\
-          ## Pocket Lab {ver}
-
-          寶可夢卡牌 Pocket 牌組構築、賽事主流原型與實戰對局研究工具（網站線上版 + Android 原生 App 同步發布）。
-
-          ### 線上與安裝方式
-          - **線上網頁版**：https://rogent-z.github.io/ptcgp-deck-lab/
-          - **Android 安裝包**：下載下方 `PocketLab-{ver}-android.apk` 直接安裝（應用圖示同步採用 Pocket Lab 網站瑞士紅白方正精靈球標誌）。
-
-          ### 版本內容摘要
-          - **瑞士紅白灰高對比設計系統**：4,577 張繁體中文卡牌圖鑑（支援簡體搜尋、能量屬性篩選與訓練家細分篩選）、27 系列卡包總覽、全能量與 2D 寶可夢像素圖示、PTCGP 官方預設牌組排序。
-          - **組牌工作台與未持有／缺卡標記**：20 張 / 同名上限 2 張 / 基礎寶可夢校驗，支援「批次管理收藏」與全站組牌／賽事抄牌缺卡紅色角標提示。
-          - **賽事環境對戰研究**：61 場公開賽事（537 個全譯繁體中文主流原型），支援單牌組複製、JSON 匯入／匯出（Android 支援系統分享儲存）。
-          - **會員註冊與本機雙向備份**：支援信箱註冊登入帳號與選配 Supabase 雲端同步，同時保留本機 `IndexedDB` 離線儲存與完整 JSON 備份。
-          """)
-          path = os.path.join(os.environ["RUNNER_TEMP"], "release-notes.md")
-          with open(path, "w", encoding="utf-8") as f:
-              f.write(notes)
-          PY
-
-          if gh release view "${RELEASE_VERSION}" >/dev/null 2>&1; then
-            gh release upload "${RELEASE_VERSION}" dist/*.apk dist/*.sha256 --clobber
-            gh release edit "${RELEASE_VERSION}" --title "Pocket Lab ${RELEASE_VERSION}" --notes-file "$RUNNER_TEMP/release-notes.md"
-          else
-            gh release create "${RELEASE_VERSION}" dist/*.apk dist/*.sha256 \
-              --title "Pocket Lab ${RELEASE_VERSION}" \
-              --notes-file "$RUNNER_TEMP/release-notes.md"
+          if gh release view "$RELEASE_VERSION" >/dev/null 2>&1; then
+            gh release upload "$RELEASE_VERSION" dist/*.apk dist/*.sha256 --clobber
+            exit 0
           fi
+
+          title="Pocket Lab $RELEASE_VERSION"
+          notes_file="docs/releases/$RELEASE_VERSION.md"
+          notes_args=(--generate-notes)
+          if [[ -f "$notes_file" ]]; then
+            IFS= read -r title < "$notes_file"
+            title="${title#\# }"
+            notes_args=(--notes-file "$notes_file")
+          fi
+          gh release create "$RELEASE_VERSION" dist/*.apk dist/*.sha256 \
+            --verify-tag --title "$title" "${notes_args[@]}"

@@ -9,7 +9,8 @@
 1. **繁中卡牌图鉴与组牌**：保留 52Poké 繁中卡名、招式与效果，支持简体中文（OpenCC 折叠）实时搜索，校验 20 张 / 同名跨异画上限 2 张 / 基础宝可梦 / 能量区（1–3 种）合法性。
 2. **本地牌组存储**：基于浏览器 IndexedDB（`ptcgp-deck-lab-v1`）保存草稿、多套牌组、收藏持卡量与对战批次元数据，支持标准 JSON 导入与导出。
 3. **实时赛事环境排行**：采集 Limitless 公开 Standard 单牌组赛事，支持按使用率、赛事胜率、冠军次数、八强次数切换排行，展示代表 20 张牌表及赛事出处并可一键克隆。
-4. **10 × 50 局对战模拟**：以 `deckgym-core`（AGPL-3.0）编译为浏览器 WASM 规则引擎，对当前使用率前十牌组各进行先手 25 局、后手 25 局（共 500 局）模拟，统计综合胜率、Wilson 95% 区间，并支持断点续跑与种子逐局回放。
+4. **对战胜率估计**：选择参战牌组，对阵赛事环境中的热门牌组，查看综合、环境加权与先攻／后攻胜率，并打开具体对局回放。
+5. **玩家模拟对战测试**：选择双方牌组和先后攻，亲自操作出牌、贴能量、进化和攻击，与 AI 进行一场对战。
 
 ## 目录结构
 
@@ -32,7 +33,7 @@ Project_03_ptcgp-deck-lab/
 ## 常用入口
 
 - **线上体验**：`https://rogent-z.github.io/ptcgp-deck-lab/`
-- **Android APK**：可至 GitHub Releases 下载 `PocketLab-v0.0.1-android.apk` 安装使用（基于 Capacitor 打包 `public/`，图标使用 `public/assets/mark.svg` 同款瑞士红白方块精灵球）。
+- **Android APK** 在 [GitHub 最新 Release](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/latest) 下载安装包和 SHA-256 校验文件。
 - **接手与架构文档**：[docs/00_接手指南.md](docs/00_接手指南.md)
 - **前端设计规范**：[docs/03_前端艺术设计规范.md](docs/03_前端艺术设计规范.md)
 - **本地预览**：运行 `node tmp/serve.mjs` 后浏览器打开 `http://127.0.0.1:4157/`（完整 4,577 张繁中卡牌与 61 场赛事环境已可正常交互；若要预览 M3 完成前的 500 格演示点阵可访问 `?fixture=1#battle`）。
@@ -45,7 +46,7 @@ Project_03_ptcgp-deck-lab/
   - `tools/cards/*` 已生成完整 **4,577 张**繁中卡牌 `cards.json` 与 27 系列 `catalog.json`（52Poké 精准匹配 4,562 张 + 15 张官译兜底）；
   - 前端 6 大页面、数据卡面组件与 50 格点阵界面已完成真卡库实机验收，14 项单元测试全部通过；
   - `.github/workflows/test.yml` 与 `deploy.yml` 已按分层定时和 Pages Artifact 发布就位。
-- **浏览器对战**：浏览器 WASM 接入与在线对战验收见 [接手指南](docs/00_接手指南.md)。
+- **对战版本** [v0.1.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.1.0) 记录胜率估计首次发布。[v0.2.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.2.0) 加入玩家模拟对战测试，该功能最早上线于 [v0.0.23](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.0.23)。
 
 ## 本地对战策略训练
 
