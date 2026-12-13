@@ -145,3 +145,24 @@ test("FastSim rounds the remaining HP down for Super Fang", () => {
     assert.equal(steps[i].board[1].hp, 70);
   }
 });
+
+test("FastSim can evolve Jangmo-o through both stages, with no unrelated parent", () => {
+  const mine = deck(["A3-127", "A3-126", "A3-125"], "Metal");
+  assert.equal(mine.packed[0].evoGroup, mine.packed[2].evoGroup);
+  assert.equal(mine.packed[0].evoGroup, mine.packed[4].evoGroup);
+  const weights = policy({0:1,2:10,3:5,4:30,6:2,7:10,13:20,14:20});
+  for (const parent of ["A3-125", "A1-001"]) {
+    const list = deck(["A3-127", "A3-126", parent], "Metal");
+    let complete = 0;
+    for (let seed = 1; seed <= 16; seed++) {
+      const steps = replay(list, deck(["P-B-024"]), weights, policy({0:8}), seed, seed & 1);
+      const evolved = steps.filter(s => !s.actor && s.kind === 5).map(s => list.slots[s.cardIdx]);
+      if (parent === "A1-001") assert.equal(evolved.length, 0);
+      if (evolved.includes("A3-127")) {
+        assert.ok(evolved.indexOf("A3-126") >= 0 && evolved.indexOf("A3-126") < evolved.indexOf("A3-127"));
+        complete++;
+      }
+    }
+    if (parent === "A3-125") assert.ok(complete > 0);
+  }
+});

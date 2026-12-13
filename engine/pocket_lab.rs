@@ -19,6 +19,13 @@ struct Entry { id: String, count: u8 }
 struct List { cards: Vec<Entry>, energy: Vec<String> }
 
 fn lookup(id: &str) -> Option<CardId> {
+    // The pinned database numbers the three First Partners Mew prints -03 through -01.
+    match id.trim() {
+        "SP1-028" => return Some(CardId::SP103Mew),
+        "SP1-029" => return Some(CardId::SP102Mew),
+        "SP1-030" => return Some(CardId::SP101Mew),
+        _ => {}
+    }
     let (set, number) = id.trim().rsplit_once('-')?;
     let n = number.parse::<u16>().ok()?;
     let set = match set { "PROMO-A" | "PROMOA" | "PA" => "P-A", "PROMO-B" | "PROMOB" | "PB" => "P-B", "PROMO-C" | "PROMOC" | "PC" => "P-C", other => other };

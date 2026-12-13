@@ -814,7 +814,10 @@ def main() -> int:
             "rarityCode": rarity_code,
             "weakness": row.get("weakness"),
             "retreat": row.get("retreatCost"),
-            "evolvesFrom": row.get("evolvesFrom"),
+            "evolvesFrom": row.get("evolvesFrom") or {
+                "A3-126": "Jangmo-o",
+                "A3-127": "Hakamo-o",
+            }.get(cid),
             "abilities": wiki["abilities"] if (moves_match and is_pokemon) else [],
             "attacks": wiki["attacks"] if (moves_match and is_pokemon) else [],
             "effect": (wiki["effect"] if (moves_match and not is_pokemon) else "") or "",
