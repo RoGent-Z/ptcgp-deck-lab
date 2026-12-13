@@ -1,0 +1,186 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { setCardMechanicsDb } from '../public/app/core.mjs';
+import { applyPlayAction, createPlaySession, ENERGY_KEYS, getLegalActions } from '../public/app/play-engine.mjs';
+
+const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
+setCardMechanicsDb(read('card-mechanics'));
+const cardById = new Map(read('cards').map(c => [c.id, c]));
+const blank = createPlaySession().board[0][0];
+let uid = 100;
+
+function card(id) {
+  const playerDeck = { cards: [{ id, count: 1 }], energy: ['psychic'] };
+  return { ...createPlaySession({ playerDeck, cardById }).originDecks[0][0], uid: ++uid };
+}
+
+function put(s, side, index, id, energy = []) {
+  const c = card(id);
+  const ePack = energy.reduce((v, t) => v + (1 << (4 * ENERGY_KEYS.indexOf(t))), 0) >>> 0;
+  return s.board[side][index] = { ...blank, occ: true, card: c, hp: c.hp, maxHp: c.hp, ePack, energy: energy.length, prevCards: [] };
+}
+
+function game(cur = 0) {
+  const s = createPlaySession({ cardById, seed: 918 });
+  Object.assign(s, { cur, phase: cur ? 'ai_turn' : 'player_turn', turn: 5, sideTurns: [3, 2], turnEnergyType: ENERGY_KEYS.indexOf('psychic') });
+  for (const side of [0, 1]) {
+    put(s, side, 0, 'A1-183');
+    s.libs[side].push(card('A1-001'), card('A1-033'));
+  }
+  return s;
+}
+
+function act(s, kind, filter = () => true) {
+  const action = getLegalActions(s).find(a => a.kind === kind && filter(a));
+  assert.ok(action, 'Expected legal action ' + kind);
+  applyPlayAction(s, s.cur, action);
+}
+
+test('Prank Spinner samples one card from the combined remaining hands, reveals it and returns it to its owner', () => {
+  for (const side of [0, 1]) {
+    const selected = new Set();
+    for (let roll = 0; roll < 3; ++roll) {
+      const s = game(side);
+      s.hands[side].push(card('B1-213'), card('A1-006'));
+      s.hands[1-side].push(card('A1-007'), card('A1-008'));
+      s.rng.nextU32 = () => roll;
+      act(s, 'trainer', a => a.card.cardId === 'B1-213');
+      assert.equal(s.hands.flat().length, 2);
+      assert.equal(s.libs.flat().length, 5);
+      const owner = s.libs.findIndex(cards => cards.length === 3);
+      const returned = s.libs[owner].find(c => ['A1-006','A1-007','A1-008'].includes(c.cardId));
+      selected.add(returned.cardId);
+      assert.equal(returned.cardId, ['A1-006','A1-007','A1-008'][roll]);
+      assert.equal(owner, returned.cardId === 'A1-006' ? side : 1-side);
+      assert.ok(s.logs.some(e => e.text.includes(returned.name)));
+      assert.ok(s.discards[side].some(c => c.cardId === 'B1-213'));
+    }
+    assert.equal(selected.size, 3);
+    const s = game(side);
+    s.hands[side].push(card('B1-213'), card('A1-006'));
+    act(s, 'trainer');
+    assert.equal(s.libs[side].length, 3);
+  }
+});
+
+test('Gale Thrust only counts a switch after Scizor evolves', () => {
+  for (const id of ['A4-123','A4-180']) {
+    for (const order of ['switch-first','evolve-first','no-switch']) {
+      const s = game();
+      if (order !== 'no-switch') put(s, 0, 0, 'A1-183', ['metal']);
+      put(s, 0, order === 'no-switch' ? 0 : 1, 'A4-006', ['metal','metal']);
+      const target = put(s, 1, 0, 'P-B-024');
+      s.hands[0].push(card(id));
+      if (order === 'switch-first') act(s, 'retreat');
+      act(s, 'evolve');
+      if (order === 'evolve-first') act(s, 'retreat');
+      act(s, 'attack');
+      assert.equal(target.maxHp - target.hp, order === 'evolve-first' ? 100 : 50);
+    }
+  }
+});
+
+test('Electromagnetic Wall responds to ordinary and ability-based attachments from the Energy Zone', () => {
+  for (const side of [0, 1]) for (const kind of ['attach_energy','ability']) for (const index of [0,1]) {
+    const s = game(side);
+    const target = put(s, side, 0, 'A2b-035');
+    put(s, 1-side, index, 'B1-081');
+    act(s, kind, a => a.boardSlot === 0);
+    assert.equal(target.energy, 1);
+    assert.equal(target.hp, index === 0 ? 130 : 150);
+    assert.equal(s.cur, kind === 'ability' ? 1-side : side);
+  }
+  const s = game();
+  put(s, 0, 0, 'A2b-035').hp = 20;
+  put(s, 1, 0, 'B1-081');
+  act(s, 'ability');
+  assert.equal(s.points[1], 2);
+  assert.equal(s.winner, 1);
+});
+
+test('Iris gives Haxorus its extra point on a knockout and ends the game', () => {
+  for (const id of ['B2b-110', 'B4b-176']) {
+    const s = game();
+    s.points[0] = 1;
+    put(s, 0, 0, id, ['fighting','metal','fire']);
+    put(s, 1, 0, 'A1-119').hp = 60;
+    put(s, 1, 1, 'A1-001');
+    s.hands[0].push(card('B2b-067'));
+    act(s, 'trainer');
+    act(s, 'attack');
+    assert.equal(s.points[0], 3);
+    assert.equal(s.winner, 0);
+  }
+});
+
+test('Will guarantees the first coin and is consumed by the attack', () => {
+  const s = game();
+  put(s, 0, 0, 'A1-203', ['fire']);
+  const target = put(s, 1, 0, 'C1-100');
+  s.hands[0].push(card('A4-156'));
+  act(s, 'trainer');
+  assert.equal(s.guaranteedHeads, true);
+  act(s, 'attack');
+  assert.equal(target.maxHp - target.hp, 30);
+  assert.equal(s.guaranteedHeads, false);
+});
+
+test('First-turn attacks are available at zero cost or once Misty pays the cost', () => {
+  for (const side of [0,1]) {
+    const s = game(side);
+    Object.assign(s, { turn: 1, turnEnergyType: 255 });
+    put(s, side, 0, 'A4-070');
+    put(s, 1-side, 1, 'A1-001');
+    assert.ok(getLegalActions(s).some(a => a.kind === 'attack'));
+    const target = put(s, side, 0, 'A1-053');
+    put(s, 1-side, 0, 'B1-081');
+    assert.ok(!getLegalActions(s).some(a => a.kind === 'attack'));
+    s.hands[side].push(card('A1-220'));
+    const flips = [true, false];
+    s.rng.flipCoin = () => flips.shift();
+    act(s, 'trainer');
+    assert.equal(target.energy, 1);
+    assert.equal(target.maxHp - target.hp, 20);
+    act(s, 'attack');
+    assert.equal(s.cur, 1-side);
+  }
+});
+
+test('Flame Patch attaches discarded energy without triggering Electromagnetic Wall', () => {
+  const s = game();
+  const target = put(s, 0, 0, 'A1-033');
+  put(s, 1, 0, 'B1-081');
+  s.discardedEnergies[0][1] = 1;
+  s.hands[0].push(card('B1-217'));
+  act(s, 'trainer');
+  assert.equal(target.energy, 1);
+  assert.equal(target.hp, target.maxHp);
+});
+
+test('Bench damage reduction can prevent the winning knockout', () => {
+  for (const [target, expected] of [['A1-182', 10], ['P-B-024', 0]]) {
+    const s = game();
+    s.points[0] = 2;
+    put(s, 0, 0, 'A1-071', ['water', 'water', 'water']);
+    put(s, 1, 0, 'P-B-024');
+    put(s, 1, 1, target).hp = 40;
+    const attack = getLegalActions(s).find(a => a.kind === 'attack');
+    assert.ok(attack);
+    applyPlayAction(s, 0, { ...attack, targetSlot: 1 });
+    const bench = s.board[1][1];
+    assert.equal(bench.occ ? bench.hp : 0, expected);
+    assert.equal(s.points[0], expected ? 2 : 3);
+    assert.equal(s.winner, expected ? null : 0);
+  }
+});
+
+test('Blizzard applies protection to each defending Pokémon separately', () => {
+  const s = game();
+  put(s, 0, 0, 'A1-084', ['water', 'water', 'water']);
+  const protectedSlot = put(s, 1, 1, 'A3-066');
+  const normal = put(s, 1, 2, 'A1-001');
+  act(s, 'attack', a => a.atkIdx === 1);
+  assert.equal(protectedSlot.hp, protectedSlot.maxHp);
+  assert.equal(normal.hp, normal.maxHp - 10);
+});

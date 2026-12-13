@@ -1,0 +1,109 @@
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import test from "node:test";
+import { encodeCardForFastSim, encodeDeckEnergyMask, setCardMechanicsDb } from "../public/app/core.mjs";
+import { instantiateFastSim } from "../public/battle/fastsim-runtime.mjs";
+
+const asset = name => readFile(new URL("../public/" + name, import.meta.url));
+const cards = JSON.parse(await asset("data/cards.json"));
+const byId = new Map(cards.map(c => [c.id, c]));
+setCardMechanicsDb(JSON.parse(await asset("data/card-mechanics.json")));
+const run = await instantiateFastSim(await asset("battle/fastsim.wasm"));
+const policy = p => Object.assign(Array(22).fill(0), p);
+
+// Fill the decks with unrelated Stage 2 cards to keep the active lines predictable.
+function deck(ids, energy = "Grass") {
+  const names = new Set(ids.map(id => byId.get(id).limitName));
+  const group = [...ids];
+  for (const c of cards) {
+    if (group.length === 10) break;
+    if (c.stage !== "stage2" || c.abilities.length || names.has(c.limitName)
+      || names.has(c.evolvesFrom) || group.some(id => byId.get(id).evolvesFrom === c.nameEn)) continue;
+    names.add(c.limitName);
+    group.push(c.id);
+  }
+  const slots = group.flatMap(id => [id, id]);
+  const compact = slots.map(id => encodeCardForFastSim(byId.get(id), 0, byId));
+  const deckEnergyMask = encodeDeckEnergyMask([energy], compact);
+  return { slots, packed: compact.map(c => ({ ...c, deckEnergyMask })) };
+}
+
+function replay(mine, enemy, weights, enemy_weights, seed, first = 0) {
+  const game = run({ op: "replay_game", deck: mine.packed, enemy: enemy.packed, weights,
+    enemy_weights, seed_base: seed, game_idx: first, total_per_opp: 2 });
+  assert.ifError(game.error);
+  return game.steps;
+}
+
+test("FastSim permits paid attacks on the opening turn but skips normal energy generation", () => {
+  for (const id of ["A4-101", "A1-001"]) {
+    const mine = deck([id], "Grass");
+    const steps = replay(mine, deck(["B4-120"]), policy({0:1, 2:12, 9:40, 10:25, 21:40}), policy({0:1}), 1);
+    const turn = steps.filter(s => s.turn === 1);
+    assert.ok(turn.length);
+    assert.equal(turn.some(s => s.kind === 8), false);
+    assert.equal(turn.some(s => s.kind === 10), id === "A4-101");
+    if (id === "A4-101") assert.equal(turn.find(s => s.kind === 10).aux1, 20);
+  }
+});
+
+test("Prank Spinner removes one card from the combined remaining hands", () => {
+  const mine = deck(["B1-213", "B4-120"]);
+  const enemy = deck(["B4-120", "P-B-024", "A1-128", "B4-124", "A2-147", "A2-148", "A2-149", "B2-154"]);
+  const weights = policy({0:-2, 2:32, 3:5, 4:5, 6:12, 7:14, 13:1, 14:3, 19:10, 21:15});
+  const owners = new Set();
+  for (let seed = 1; seed <= 64; seed++) {
+    const steps = replay(mine, enemy, weights, weights, seed, seed & 1);
+    const i = steps.findIndex(s => s.actor === 0 && s.kind === 6 && mine.slots[s.cardIdx] === "B1-213");
+    if (i < 1) continue;
+    const before = steps[i - 1].board;
+    const after = steps[i].board;
+    const spent = before.map((b, p) => b.hand - Number(p === 0) - after[p].hand);
+    assert.deepEqual(spent, after.map((b, p) => b.deck - before[p].deck));
+    assert.equal(spent[0] + spent[1], 1);
+    if (before[0].hand > 1 && before[1].hand > 0) owners.add(spent.indexOf(1));
+  }
+  assert.deepEqual(owners, new Set([0, 1]));
+});
+
+test("Electromagnetic Wall reacts to Giratina ex's Energy Zone ability and normal attachment", () => {
+  const mine = deck(["B1-081", "B1-184"], "Lightning");
+  const enemy = deck(["A2b-035"], "Psychic");
+  const seen = new Set();
+  for (let seed = 1; seed <= 16 && seen.size < 2; seed++) {
+    const steps = replay(mine, enemy, policy({4:20, 5:3}), policy({6:7, 13:10, 14:8, 15:4}), seed);
+    for (const [i, s] of steps.entries()) {
+      if (!i || s.actor !== 1 || s.aux1 !== 0 || enemy.slots[s.cardIdx] !== "A2b-035") continue;
+      if (!(s.kind === 8 || (s.kind === 7 && (s.aux2 & 65535) === 1027))) continue;
+      const [own, target] = steps[i - 1].board;
+      if (mine.slots[own.cardIdx] !== "B1-081" || target.hp <= 20) continue;
+      assert.equal(s.board[1].energy, target.energy + 1);
+      const reaction = steps[i + 1];
+      assert.equal(reaction.actor, 0);
+      assert.equal(reaction.aux2 & 255, 22);
+      assert.equal(reaction.board[1].hp, target.hp - 20);
+      seen.add(s.kind);
+    }
+  }
+  assert.deepEqual(seen, new Set([7, 8]));
+});
+
+test("Gale Thrust grants its bonus only if Scizor itself switched in", () => {
+  const mine = deck(["A4-123", "A4-006", "A1-001"], "Metal");
+  const weights = policy({2:6,4:7,6:4,9:4,10:3,13:16,15:8,17:16,18:1,19:2,21:4});
+  const enemy = deck(["A1-211"]);
+  const seen = new Set();
+  for (const seed of [69, 3, 2]) {
+    const steps = replay(mine, enemy, weights, policy({0:8}), seed, 1);
+    for (const [i, s] of steps.entries()) {
+      if (s.actor || s.kind !== 10 || mine.slots[s.cardIdx] !== "A4-123") continue;
+      const before = steps.slice(0, i).filter(t => t.actor === 0 && s.turn === t.turn);
+      const switched = before.find(t => t.kind === 9);
+      const incoming = switched ? mine.slots[switched.aux2] : null;
+      if (incoming === "A4-006") assert.ok(before.some(t => t.kind === 5 && t.aux1 === 0));
+      assert.equal(s.aux1, incoming === "A4-123" ? 100 : 50);
+      seen.add(incoming);
+    }
+  }
+  assert.deepEqual(seen, new Set(["A4-123", "A4-006", null]));
+});

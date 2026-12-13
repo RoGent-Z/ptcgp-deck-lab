@@ -2302,6 +2302,38 @@ fn main(
 
 
 const WGSL_MAIN = /* wgsl */ `${WGSL_COMMON}${WGSL_COMBAT}
+// Prefer an opposing tool, then the stadium, then one of our own tools.
+// Slots 0..3 and 4..7 belong to players 0 and 1. 8 is the stadium, 9 means no target.
+fn field_blower_target(cur: u32, foe: u32) -> u32 {
+  for (var s = 0u; s < 4u; s = s + 1u) {
+    if (g.board[foe][s].occ == 1 && s_tool_cnt(g.board[foe][s]) > 0) { return 4u * foe + s; }
+  }
+  if (g.stadium != 0) { return 8u; }
+  for (var s = 0u; s < 4u; s = s + 1u) {
+    if (g.board[cur][s].occ == 1 && s_tool_cnt(g.board[cur][s]) > 0) { return 4u * cur + s; }
+  }
+  return 9u;
+}
+
+fn prank_spinner(cur: u32, foe: u32) {
+  // The item has already left the hand. Draw once from all remaining cards.
+  let total = g.hand_len[cur] + g.hand_len[foe];
+  if (total == 0u) { return; }
+  var pp = cur;
+  var ri = rng_next() % total;
+  if (ri >= g.hand_len[cur]) {
+    ri = ri - g.hand_len[cur];
+    pp = foe;
+  }
+  let rb = g.hands[pp][ri];
+  g.hand_len[pp] = g.hand_len[pp] - 1u;
+  g.hands[pp][ri] = g.hands[pp][g.hand_len[pp]];
+  if (g.lib_len[pp] < 20u) {
+    g.libs[pp][g.lib_len[pp]] = rb;
+    g.lib_len[pp] = g.lib_len[pp] + 1u;
+  }
+  shuffle_deck(pp);
+}
 @compute @workgroup_size(64)
 fn main(
   @builtin(global_invocation_id) gid: vec3<u32>,
@@ -2730,7 +2762,8 @@ fn main(
             else if (sub == 5) { playable = g.hand_len[foe] > 3u; }
             else if (sub == 6) { playable = g.hand_len[foe] > u32(max(1, 3 - g.points[foe])); }
             else if (sub == 7) { playable = g.hand_len[foe] > 4u; }
-            else if (sub == 8 || sub == 9) { playable = g.hand_len[foe] > 0u; }
+            else if (sub == 8) { playable = g.hand_len[foe] > 0u; }
+            else if (sub == 9) { playable = g.hand_len[cur] + g.hand_len[foe] > 1u; }
             else if (sub == 10) {
               var ht = false;
               for (var pp = 0u; pp < 2u; pp = pp + 1u) {
@@ -2740,8 +2773,7 @@ fn main(
               }
               playable = ht;
             } else if (sub == 11) {
-              var ht = g.stadium != 0; for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && s_tool_cnt(g.board[foe][s]) > 0) { ht = true; break; } }
-              playable = ht;
+              playable = field_blower_target(cur, foe) < 9u;
             } else if (sub == 12) {
               let et = c_ab_trn_etype(c);
               if (tv == 1 && et < 8u) { playable = g.board[foe][0].occ == 1 && e_cnt(g.board[foe][0].e_pack, et) > 0; }
@@ -2995,7 +3027,7 @@ fn main(
 
       // 7. Dual-Attack Selection (+ Memory Light / Celebi prev_ci attacks)
       let cant_atk = g.board[cur][0].occ == 1 && (g.board[cur][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP)) != 0u;
-      if (turn >= 2u && g.board[cur][0].occ == 1 && !cant_atk) {
+      if (g.board[cur][0].occ == 1 && !cant_atk) {
         let atk_c = wg_cards[g.board[cur][0].ci];
         let my_barry = select(0, barry_disc, barry_disc > 0 && c_matches_hashes(atk_c, barry_h1, barry_h2));
         var has_prev_atk = s_has_tool(g.board[cur][0], 28);
@@ -3008,7 +3040,8 @@ fn main(
         for (var ai = 0u; ai < max_ai + dz; ai = ai + 1u) {
           if (ai == 0u && (g.board[cur][0].status & ST_CANT_USE_A1) != 0u) { continue; }
           if (ai == 1u && (g.board[cur][0].status & ST_CANT_USE_A2) != 0u) { continue; }
-          let src_c = select(atk_c, wg_cards[g.board[cur][0].prev_ci], ai >= 2u);
+          var src_c = atk_c;
+          if (ai >= 2u) { src_c = wg_cards[g.board[cur][0].prev_ci]; }
           let is_a1 = (ai == 0u || ai == 2u);
           let ac = select(c_a2_cost(src_c), c_a1_cost(src_c), is_a1);
           let aec = select(c_a2_ecost(src_c), c_a1_ecost(src_c), is_a1);
@@ -3417,14 +3450,7 @@ fn main(
                 }
               }
               case 9: {
-                for (var pp = 0u; pp < 2u; pp = pp + 1u) {
-                  if (g.hand_len[pp] > 0u) {
-                    let ri = rng_next() % g.hand_len[pp];
-                    let rb = g.hands[pp][ri]; g.hand_len[pp] = g.hand_len[pp] - 1u; g.hands[pp][ri] = g.hands[pp][g.hand_len[pp]];
-                    if (g.lib_len[pp] < 20u) { g.libs[pp][g.lib_len[pp]] = rb; g.lib_len[pp] = g.lib_len[pp] + 1u; }
-                    shuffle_deck(pp);
-                  }
-                }
+                prank_spinner(cur, foe);
               }
               case 10: {
                 for (var pp = 0u; pp < 2u; pp = pp + 1u) {
@@ -3453,23 +3479,21 @@ fn main(
                 }
               }
               case 11: {
-                var did = false;
-                for (var s = 0u; s < 4u; s = s + 1u) {
-                  if (g.board[foe][s].occ == 1 && (g.board[foe][s].tool != 0 || g.board[foe][s].tool2 != 0)) {
-                    if (g.board[foe][s].tool != 0) {
-                      let tci = g.board[foe][s].tool_ci;
-                      g.board[foe][s].tool = 0; g.board[foe][s].tool_ci = 255u;
-                      if (tci < 41u) { record_discard_card(foe, tci); }
-                    } else {
-                      let tci2 = g.board[foe][s].tool2_ci;
-                      g.board[foe][s].tool2 = 0; g.board[foe][s].tool2_ci = 255u;
-                      if (tci2 < 41u) { record_discard_card(foe, tci2); }
-                    }
-                    sync_team_hp(foe, turn_i);
-                    did = true; break;
+                let pick = field_blower_target(cur, foe);
+                if (pick < 8u) {
+                  let pp = pick / 4u;
+                  let s = pick % 4u;
+                  if (g.board[pp][s].tool != 0) {
+                    let tci = g.board[pp][s].tool_ci;
+                    g.board[pp][s].tool = 0; g.board[pp][s].tool_ci = 255u;
+                    if (tci < 41u) { record_discard_card(pp, tci); }
+                  } else {
+                    let tci2 = g.board[pp][s].tool2_ci;
+                    g.board[pp][s].tool2 = 0; g.board[pp][s].tool2_ci = 255u;
+                    if (tci2 < 41u) { record_discard_card(pp, tci2); }
                   }
-                }
-                if (!did && g.stadium != 0) {
+                  sync_team_hp(pp, turn_i);
+                } else if (pick == 8u) {
                   g.stadium = 0; g.stadium_owner = 255u;
                   sync_team_hp(0u, turn_i); sync_team_hp(1u, turn_i);
                 }
@@ -4162,7 +4186,8 @@ fn main(
   if (g.pending_atk >= 0) {
         let atk_idx = u32(g.pending_atk);
         let atk_c = wg_cards[g.board[cur][0].ci];
-        let src_atk_c = select(atk_c, wg_cards[g.board[cur][0].prev_ci], atk_idx >= 2u && g.board[cur][0].prev_ci < 41u);
+        var src_atk_c = atk_c;
+        if (atk_idx >= 2u && g.board[cur][0].prev_ci < 41u) { src_atk_c = wg_cards[g.board[cur][0].prev_ci]; }
         let is_a1 = (atk_idx == 0u || atk_idx == 2u);
         var ac = select(c_a2_cost(src_atk_c), c_a1_cost(src_atk_c), is_a1);
         var aec = select(c_a2_ecost(src_atk_c), c_a1_ecost(src_atk_c), is_a1);

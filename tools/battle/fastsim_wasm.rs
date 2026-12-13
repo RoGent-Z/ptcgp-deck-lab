@@ -2685,6 +2685,31 @@ fn simulate_i32_impl<const RECORD: bool>(
             _ => {}
         }
 
+        // Resolve Electromagnetic Wall after the attachment is logged, including
+        // ability attachments. Moving existing energy or recovering it never triggers it.
+        macro_rules! zone_reaction {
+            ($slot:expr, $count:expr) => {{
+                let recipient = $slot;
+                if board[foe][0].occ && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 20 {
+                    let jdmg = board[foe][0].card.ab_val as i16 * $count;
+                    if !bench_dmg_blocked(&board, cur, recipient, false, stadium, turn) {
+                        board[cur][recipient].hp -= jdmg;
+                        if recipient == 0 {
+                            handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                        } else {
+                            handle_bench_ko(cur, foe, recipient, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                        }
+                    }
+                    if RECORD { push_replay_step(turn, foe, 7, board[foe][0].card.slot_id as i32, recipient as i32, 22 | ((jdmg as i32) << 8), &points, &board, &hand_len, &lib_len); }
+                    let w_res = check_winner_tiebreak(&points, &board);
+                    if w_res != 255 {
+                        *points_out = points;
+                        return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
+                    }
+                }
+            }};
+        }
+
         let mut energy_attached = turn == 1;
         let turn_etype: u8 = if turn >= 2 {
             let mut et = if next_zone_scramble[cur] {
@@ -3496,7 +3521,8 @@ fn simulate_i32_impl<const RECORD: bool>(
 
             // 7. Dual-Attack Selection (+ Memory Light tool 28 / Celebi ab_op=15 val=10 prev_card attacks!)
             let cant_atk = board[cur][0].occ && (board[cur][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP)) != 0;
-            if turn >= 2 && board[cur][0].occ && !cant_atk {
+            // Turn 1 skips normal energy generation, not the attack payment check.
+            if board[cur][0].occ && !cant_atk {
                 let atk_c = board[cur][0].card;
                 let can_prev_atk = board[cur][0].has_prev && (board[cur][0].has_tool(28) || (ab_active(&board, cur, 0, stadium, turn) && atk_c.ab_op == 15 && atk_c.ab_val == 10));
                 let max_ai: usize = if can_prev_atk { 4 } else { 2 };
@@ -3616,7 +3642,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     board[cur][best_b].has_prev = true;
                     board[cur][best_b].prev_card = old_c;
                     board[cur][best_b].card = c;
-                    board[cur][best_b].status &= !ST_SPECIAL_MASK;
+                    board[cur][best_b].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                     board[cur][best_b].turn_placed = turn;
                     ability_used_mask &= !(1u8 << best_b);
                     hand_len[cur] -= 1;
@@ -4033,18 +4059,21 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if did { shuffle_deck(&mut libs, &lib_len, foe, &mut rng); }
                                 }
                                 9 => {
-                                    // Prank Spinner: shuffle 1 random card from BOTH hands into their owners' decks!
-                                    if hand_len[foe] > 0 {
-                                        let idx_r = (rng.next_u32() as usize) % hand_len[foe];
-                                        let rb = hands[foe][idx_r]; hand_len[foe] -= 1; hands[foe][idx_r] = hands[foe][hand_len[foe]];
-                                        if lib_len[foe] < 20 { libs[foe][lib_len[foe]] = rb; lib_len[foe] += 1; }
-                                        shuffle_deck(&mut libs, &lib_len, foe, &mut rng);
-                                    }
-                                    if hand_len[cur] > 0 {
-                                        let idx_r = (rng.next_u32() as usize) % hand_len[cur];
-                                        let rb = hands[cur][idx_r]; hand_len[cur] -= 1; hands[cur][idx_r] = hands[cur][hand_len[cur]];
-                                        if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = rb; lib_len[cur] += 1; }
-                                        shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
+                                    // One uniform choice over the remaining cards, not over players.
+                                    let total = hand_len[cur] + hand_len[foe];
+                                    if total > 0 {
+                                        let pick = (rng.next_u32() as usize) % total;
+                                        let (owner, idx) = if pick < hand_len[cur] {
+                                            (cur, pick)
+                                        } else {
+                                            (foe, pick - hand_len[cur])
+                                        };
+                                        let card = hands[owner][idx];
+                                        hand_len[owner] -= 1;
+                                        hands[owner][idx] = hands[owner][hand_len[owner]];
+                                        libs[owner][lib_len[owner]] = card;
+                                        lib_len[owner] += 1;
+                                        shuffle_deck(&mut libs, &lib_len, owner, &mut rng);
                                     }
                                 }
                                 10 => {
@@ -4318,7 +4347,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                     board[cur][s].has_prev = true;
                                                     board[cur][s].prev_card = old_c;
                                                     board[cur][s].card = evc;
-                                                    board[cur][s].status &= !ST_SPECIAL_MASK;
+                                                    board[cur][s].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                                                     board[cur][s].turn_placed = turn;
                                                     ability_used_mask &= !(1u8 << s);
                                                     hand_len[cur] -= 1;
@@ -4355,7 +4384,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 board[cur][s].has_prev = true;
                                                 board[cur][s].prev_card = bc;
                                                 board[cur][s].card = evc;
-                                                board[cur][s].status &= !ST_SPECIAL_MASK;
+                                                board[cur][s].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                                                 board[cur][s].turn_placed = turn;
                                                 ability_used_mask &= !(1u8 << s);
                                                 lib_len[cur] -= 1;
@@ -4555,8 +4584,12 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let unlimited_ab = (ab_op == 14 && ((ab_val >> 8) & 0xff) == 5) || (ab_op == 16 && ab_val == 3);
                     if !unlimited_ab { ability_used_mask |= 1u8 << best_a; }
                     let mut end_turn_now = false;
+                    let mut zone_attachment = None;
                     match ab_op {
                         3 => {
+                            if matches!(ab_val, 1 | 3 | 4) {
+                                zone_attachment = Some((best_a, if ab_val == 3 { 2 } else { 1 }));
+                            }
                             match ab_val {
                                 1 => { slot_add_e(&mut board[cur][best_a], ab_et, 1); cure_status_immunity_team(&mut board, cur, stadium, turn); }
                                 2 => {
@@ -4595,12 +4628,14 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 for k in 0..4 {
                                     if board[cur][k].occ && board[cur][k].card.has_type(0) {
                                         slot_add_e(&mut board[cur][k], 0, 1);
+                                        zone_attachment = Some((k, 1));
                                         cure_status_immunity_team(&mut board, cur, stadium, turn);
                                         break;
                                     }
                                 }
                             } else if board[cur][0].occ && (ab_et >= 8 || board[cur][0].card.has_type(ab_et as u8)) {
                                 slot_add_e(&mut board[cur][0], ab_et, 1);
+                                zone_attachment = Some((0, 1));
                                 cure_status_immunity_team(&mut board, cur, stadium, turn);
                             }
                         }
@@ -4945,6 +4980,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                         *points_out = points;
                         return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
                     }
+                    if let Some((slot, count)) = zone_attachment {
+                        zone_reaction!(slot, count);
+                    }
                     if end_turn_now { break; }
                 }
                 5 => {
@@ -4989,7 +5027,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     board[cur][best_a].has_prev = true;
                                     board[cur][best_a].prev_card = tgt_card;
                                     board[cur][best_a].card = evc;
-                                    board[cur][best_a].status &= !ST_SPECIAL_MASK;
+                                    board[cur][best_a].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                                     board[cur][best_a].turn_placed = turn;
                                     ability_used_mask &= !(1u8 << best_a);
                                     lib_len[cur] -= 1;
@@ -5002,24 +5040,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         }
                     }
 
-                    // Opponent Jolteon ex (ab_op == 20): 20 dmg to the Pokémon receiving energy!
-                    if board[foe][0].occ && ab_active(&board, foe, 0, stadium, turn) && board[foe][0].card.ab_op == 20 {
-                        let jdmg = board[foe][0].card.ab_val as i16;
-                        if !bench_dmg_blocked(&board, cur, best_a, false, stadium, turn) {
-                            board[cur][best_a].hp -= jdmg;
-                            if best_a == 0 {
-                                handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
-                            } else {
-                                handle_bench_ko(cur, foe, best_a, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
-                            }
-                        }
-                        if RECORD { push_replay_step(turn, foe, 7, board[foe][0].card.slot_id as i32, 0, 22 | ((jdmg as i32) << 8), &points, &board, &hand_len, &lib_len); }
-                        let w_res = check_winner_tiebreak(&points, &board);
-                        if w_res != 255 {
-                            *points_out = points;
-                            return finish_game(w_res, turn, track_feat, feat_cnt, &feat_sum, feat_out);
-                        }
-                    }
+                    zone_reaction!(best_a, 1);
                 }
                 6 => {
                     retreated = true;
@@ -6562,7 +6583,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                     board[cur][0].has_prev = true;
                                                     board[cur][0].prev_card = bc;
                                                     board[cur][0].card = evc;
-                                                    board[cur][0].status &= !ST_SPECIAL_MASK;
+                                                    board[cur][0].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                                                     board[cur][0].turn_placed = turn;
                                                     lib_len[cur] -= 1; libs[cur][li] = libs[cur][lib_len[cur]];
                                                     sync_team_hp(&mut board, cur, stadium, turn);
@@ -6661,7 +6682,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     board[foe][0].has_prev = true;
                     board[foe][0].prev_card = bc;
                     board[foe][0].card = evc;
-                    board[foe][0].status &= !ST_SPECIAL_MASK;
+                    board[foe][0].status &= !(ST_SPECIAL_MASK | ST_SWITCHED_IN);
                     board[foe][0].turn_placed = turn;
                     lib_len[foe] -= 1; libs[foe][li] = libs[foe][lib_len[foe]];
                     sync_team_hp(&mut board, foe, stadium, turn);

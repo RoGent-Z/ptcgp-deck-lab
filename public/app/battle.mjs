@@ -59,10 +59,9 @@ export async function probeEngine() {
   engineProbePromise = (async () => {
     try {
       const mobile = isAndroidOrMobileEnv();
-      const [fastModRes, fastWasmRes, gpuEngine] = await Promise.all([
+      const [fastModRes, fastWasmRes] = await Promise.all([
         import('../battle/fastsim-runtime.mjs'),
-        fetch('battle/fastsim.wasm'),
-        mobile ? Promise.resolve(null) : probeWebGPU().catch(() => null)
+        fetch('battle/fastsim.wasm')
       ]);
       if (!fastWasmRes.ok) throw Error(`未找到 fastsim.wasm (${fastWasmRes.status})`);
       const fastBytes = await fastWasmRes.arrayBuffer();
@@ -72,13 +71,20 @@ export async function probeEngine() {
       state.fastSimModule = fastCompiled;
       state.fastSimFn = fastFn;
       state.fastSimReady = true;
-      state.gpuSim = gpuEngine || null;
-      state.gpuReady = Boolean(gpuEngine?.ready);
-      state.gpuAdapterName = gpuEngine?.adapterName || '';
+      state.gpuSim = null;
+      state.gpuReady = false;
+      state.gpuAdapterName = '';
       state.engineReady = true;
       state.engineError = '';
 
       if (!mobile) {
+        // 首次編譯可能需要數分鐘。已開始的對局沿用啟動時選定的引擎。
+        probeWebGPU().then(engine => {
+          if (!engine?.ready || state.fastSimFn !== fastFn) return;
+          state.gpuSim = engine;
+          state.gpuReady = true;
+          state.gpuAdapterName = engine.adapterName || '';
+        }).catch(() => null);
         // 桌面端背景補充載入 DeckGym 覆蓋率引擎與詞條庫，不阻塞啟動
         Promise.all([import('../battle/runtime.mjs'), fetch('battle/deckgym.wasm')])
           .then(async ([modRes, wasmRes]) => {
