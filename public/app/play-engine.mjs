@@ -735,6 +735,31 @@ function cureOneRandomStatus(sl, rng) {
   return true;
 }
 
+function changeMaxHp(slot, delta) {
+  const oldMax = slot.maxHp;
+  slot.maxHp = Math.max(10, oldMax + delta);
+  if (slot.hp > 0) {
+    slot.hp += slot.maxHp - oldMax;
+    if (slot.hp <= 0) slot.lostHpBonus = true;
+  }
+}
+
+function removeStadium(session) {
+  if (session.stadium === 3) {
+    for (const team of session.board) for (const sl of team) {
+      if (sl.occ && sl.card.stage === 0) changeMaxHp(sl, -20);
+    }
+  }
+  if (session.stadiumCard && session.stadiumOwner >= 0) {
+    recordDiscardCard(session, session.stadiumCard, session.stadiumOwner);
+  }
+  session.stadium = 0;
+  session.stadiumName = '';
+  session.stadiumCardId = '';
+  session.stadiumOwner = -1;
+  session.stadiumCard = null;
+}
+
 function syncDynamicHpAuras(session, side) {
   if (!session?.board?.[side]) return;
   const { board, stadium, turn } = session;
@@ -757,9 +782,7 @@ function syncDynamicHpAuras(session, side) {
     const delta = want - prev;
     if (delta !== 0) {
       sl.hpAuraBonus = want;
-      sl.maxHp = Math.max(10, sl.maxHp + delta);
-      if (delta > 0) sl.hp += delta;
-      else sl.hp = Math.min(sl.hp, sl.maxHp);
+      changeMaxHp(sl, delta);
     }
   }
 }
@@ -1266,7 +1289,7 @@ function evalCountOp6(session, sub, extra, aux, effEtype, cur, foe) {
     }
     case 7: return board[foe][0].occ ? effEnergy(board, foe, 0, stadium, turn) : 0;
     case 8: return board[foe].reduce((a, x, s) => a + (x.occ ? effEnergy(board, foe, s, stadium, turn) : 0), 0);
-    case 9: return board[foe][0].occ ? board[foe][0].card.retreat : 0;
+    case 9: return board[foe][0].occ ? effRetreatCost(session, foe) : 0;
     case 10: return points[cur];
     case 11: return points[foe];
     case 12: return koCount[cur];
@@ -1603,6 +1626,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
 
   board[victim][0] = makeEmptySlot();
   syncDynamicHpAuras(session, victim);
+  settleLostHpBonuses(session, victim);
   const benchCount = countBench(board[victim]);
   if (benchCount > 0 && points[winner] < 3) {
     if (victim === 0 && !session.autoPromotePlayer) {
@@ -1659,8 +1683,22 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
   return true;
 }
 
+// Handle only knockouts caused by a lost bonus. Direct hits have their own
+// timing for survival effects, retaliation and extra points.
+function settleLostHpBonuses(session, side) {
+  const team = session.board[side];
+  for (;;) {
+    const index = team.findLastIndex(sl => sl.occ && sl.lostHpBonus && sl.hp <= 0);
+    if (index < 0) return;
+    if (index > 0) handleBenchKo(session, side, 1 - side, index, false);
+    else handleActiveKo(session, side, 1 - side, false);
+  }
+}
+
 function checkGameOutcome(session) {
   if (session.phase === 'finished') return true;
+  settleLostHpBonuses(session, 0);
+  settleLostHpBonuses(session, 1);
   const { points, board } = session;
   points[0] = Math.min(3, Math.max(0, points[0]));
   points[1] = Math.min(3, Math.max(0, points[1]));
@@ -2148,6 +2186,7 @@ export function getLegalActions(session, side = session.cur) {
     for (let hi = 0; hi < hands[side].length; hi++) {
       const c = hands[side][hi];
       if (c.isPokemon === 1 && c.stage === 0) {
+        if (isFossil(c) && itemLock[side] === 1) continue;
         if (side === 1 && seen.has(c.cardId)) continue;
         seen.add(c.cardId);
         actions.push({
@@ -2329,7 +2368,7 @@ export function getLegalActions(session, side = session.cur) {
             playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && !isFossil(x));
           } else {
             // 寶可夢通信: requires >=1 Pokémon in hand AND deck cards
-            playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1) && (side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && !isFossil(x)));
+            playable = hands[side].some((x, k) => k !== hi && x.isPokemon === 1 && !isFossil(x)) && (side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && !isFossil(x)));
           }
         }
         else if (sub === 6) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x) && x.hp <= 50);
@@ -2842,7 +2881,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.card = evoCard;
   sl.hpAuraBonus = 0;
   sl.maxHp = evoCard.hp + bhp;
-  sl.hp = sl.maxHp - dmgTaken;
+  sl.hp = sl.maxHp;
   sl.status &= ~(ST_SWITCHED_IN | ST_SPECIAL_MASK | ST_CANT_RETREAT | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP | ST_CANT_USE_A1 | ST_CANT_USE_A2 | ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP | ST_NO_ABILITY | ST_NO_ENERGY_ATTACH | ST_ATTACH_SLEEP | ST_RETREAT_TRAP);
   sl.weaken = 0;
   sl.costTax = 0;
@@ -2854,6 +2893,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${prevName}」進化成「${evoCard.name}」！`, 'evolve');
 
   syncDynamicHpAuras(session, side);
+  sl.hp = sl.maxHp - dmgTaken;
   cureImmuneStatuses(session, side);
 
   const foe = 1 - side;
@@ -3480,7 +3520,7 @@ export function applyPlayAction(session, side, action) {
             }
             if (got > 0) {
               if (side === 0) pushLog(session, 0, `「${c.name}」從牌庫抽到：${drawnNames.join('、')}`, 'trainer');
-              const eligibleUids = hands[side].filter((x) => x.isPokemon === 1).map((x) => x.uid);
+              const eligibleUids = hands[side].filter((x) => x.isPokemon === 1 && !isFossil(x)).map((x) => x.uid);
               const needRet = Math.min(got, eligibleUids.length);
               if (side === 0 && !session.autoPromotePlayer && needRet > 0) {
                 session.pendingHandPick = {
@@ -3502,7 +3542,7 @@ export function applyPlayAction(session, side, action) {
                 };
               } else {
                 for (let k = 0; k < needRet; k++) {
-                  const pi = hands[side].findIndex((x) => x.isPokemon === 1);
+                  const pi = hands[side].findIndex((x) => x.isPokemon === 1 && !isFossil(x));
                   if (pi >= 0 && libs[side].length < 20) libs[side].push(hands[side].splice(pi, 1)[0]);
                 }
                 shuffleArr(libs[side], session.rng);
@@ -3512,7 +3552,7 @@ export function applyPlayAction(session, side, action) {
             }
           } else {
             // 寶可夢通信: choose 1 Pokémon from hand FIRST -> remove -> search random Pokémon from deck (excluding returned) -> push returned -> shuffleArr
-            const eligibleUids = hands[side].filter((x) => x.isPokemon === 1).map((x) => x.uid);
+            const eligibleUids = hands[side].filter((x) => x.isPokemon === 1 && !isFossil(x)).map((x) => x.uid);
             if (eligibleUids.length > 0) {
               if (side === 0 && !session.autoPromotePlayer) {
                 session.pendingHandPick = {
@@ -3534,7 +3574,7 @@ export function applyPlayAction(session, side, action) {
                   }
                 };
               } else {
-                const pi = hands[side].findIndex((x) => x.isPokemon === 1);
+                const pi = hands[side].findIndex((x) => x.isPokemon === 1 && !isFossil(x));
                 const [retC] = hands[side].splice(pi, 1);
                 searchDeckToHand(session, side, 1);
                 if (retC && libs[side].length < 20) libs[side].push(retC);
@@ -3928,21 +3968,21 @@ export function applyPlayAction(session, side, action) {
                 // 小菊兒: return Tools to owners' hands!
                 if (sl.toolCard1 && hands[pp].length < 12) hands[pp].push(sl.toolCard1);
                 if (sl.toolCard2 && hands[pp].length < 12) hands[pp].push(sl.toolCard2);
+              } else {
+                recordDiscardCard(session, sl.toolCard1, pp);
+                recordDiscardCard(session, sl.toolCard2, pp);
               }
               sl.tool = 0; sl.tool2 = 0;
               sl.toolName1 = ''; sl.toolName2 = '';
               sl.toolCard1 = null; sl.toolCard2 = null;
-              if (hb > 0) { sl.maxHp = Math.max(10, sl.maxHp - hb); sl.hp = Math.min(sl.hp, sl.maxHp); }
+              if (hb > 0) changeMaxHp(sl, -hb);
             }
           }
         } else if (sub === 11) {
           const removeOneTarget = (sess, targetId) => {
             if (targetId === 'stadium') {
-              if (sess.stadium === 3) {
-                for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (sess.board[pp][ss].occ && sess.board[pp][ss].card.stage === 0) { sess.board[pp][ss].maxHp = Math.max(10, sess.board[pp][ss].maxHp - 20); sess.board[pp][ss].hp = Math.min(sess.board[pp][ss].hp, sess.board[pp][ss].maxHp); }
-              }
               const oldName = sess.stadiumName || '競技場';
-              sess.stadium = 0; sess.stadiumName = ''; sess.stadiumCardId = ''; sess.stadiumOwner = -1;
+              removeStadium(sess);
               pushLog(sess, side, `「${c.name}」丟棄了競技場「${oldName}」`, 'trainer');
             } else if (targetId.startsWith('tool:')) {
               const [, ppStr, sStr, idxStr] = targetId.split(':');
@@ -3952,8 +3992,9 @@ export function applyPlayAction(session, side, action) {
                 const tv = tidx === 1 ? sl.tool : sl.tool2;
                 const tName = tidx === 1 ? (sl.toolName1 || '道具') : (sl.toolName2 || '道具');
                 const hb = toolHpBonus(tv, sl.card);
+                recordDiscardCard(sess, tidx === 1 ? sl.toolCard1 : sl.toolCard2, pp);
                 if (tidx === 1) { sl.tool = 0; sl.toolName1 = ''; sl.toolCard1 = null; } else { sl.tool2 = 0; sl.toolName2 = ''; sl.toolCard2 = null; }
-                if (hb > 0) { sl.maxHp = Math.max(10, sl.maxHp - hb); sl.hp = Math.min(sl.hp, sl.maxHp); }
+                if (hb > 0) changeMaxHp(sl, -hb);
                 pushLog(sess, side, `「${c.name}」丟棄了「${sl.card.name}」身上的「${tName}」`, 'trainer');
               }
             }
@@ -4334,14 +4375,14 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 16) { session.barryDisc = 2; session.barryH1 = c.trnH1; session.barryH2 = c.trnH2; }
       } else if (c.trnKind === 7) {
         const newSt = c.trnVal;
-        if (session.stadium === 3 && newSt !== 3) {
-          for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (board[pp][ss].occ && board[pp][ss].card.stage === 0) { board[pp][ss].maxHp = Math.max(10, board[pp][ss].maxHp - 20); board[pp][ss].hp = Math.min(board[pp][ss].hp, board[pp][ss].maxHp); }
-        } else if (session.stadium !== 3 && newSt === 3) {
+        removeStadium(session);
+        if (newSt === 3) {
           for (let pp = 0; pp < 2; pp++) for (let ss = 0; ss < 4; ss++) if (board[pp][ss].occ && board[pp][ss].card.stage === 0) { board[pp][ss].maxHp += 20; board[pp][ss].hp += 20; }
         }
         session.stadium = newSt;
         session.stadiumName = c.name;
         session.stadiumCardId = c.cardId;
+        session.stadiumCard = c;
         session.stadiumOwner = side;
         session.stadiumUsedThisTurn = false;
       } else if (c.trnKind === 8) {
@@ -4774,7 +4815,7 @@ function executeAttackAction(session, cur, foe, action) {
         slF.tool = 0; slF.tool2 = 0;
         slF.toolName1 = ''; slF.toolName2 = '';
         slF.toolCard1 = null; slF.toolCard2 = null;
-        if (hb > 0) { slF.maxHp = Math.max(10, slF.maxHp - hb); slF.hp = Math.min(slF.hp, slF.maxHp); }
+        if (hb > 0) changeMaxHp(slF, -hb);
       }
     }
     if (shuffledBack) shuffleArr(session.libs[foe], session.rng);
@@ -5171,20 +5212,31 @@ function executeAttackAction(session, cur, foe, action) {
 
     if (ao1 === 19 && (av1 & 0xff) === 8 && missFlag === 0) {
       const d2Raw = (av1 >>> 8) & 0xff;
+      reactToActiveHit();
       if (board[foe][0].occ && board[foe][0].hp <= 0) {
         const k1 = handleActiveKo(session, foe, cur, true, extraPt);
         if (k1.recoil > 0) atkSlot.hp -= k1.recoil;
         if (k1.cursolaKo) atkSlot.hp = 0;
       }
       if (board[foe][0].occ && session.points[cur] < 3 && atkSlot.hp > 0) {
-        const d2 = applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
-        totalDmg += d2;
+        totalDmg += applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
+      } else if (session.pendingPromoteSide === foe && session.points[cur] < 3 && atkSlot.hp > 0) {
+        session.afterPromotionHit = () => {
+          const hit = applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
+          pushLog(session, cur, '「' + action.name + '」第 2 擊造成 ' + hit + ' 點傷害！', 'attack');
+          reactToActiveHit();
+          settleAttackKnockouts();
+        };
       }
     }
 
     pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}的「${atkC.name}」使用「${action.name}」${totalDmg > 0 ? `，造成 ${totalDmg} 點傷害！` : ''}`, 'attack');
 
-    if (activeTookDmg && board[foe][0].occ) {
+    reactToActiveHit();
+
+    function reactToActiveHit() {
+      if (!activeTookDmg || !board[foe][0].occ) return;
+      activeTookDmg = false;
       if (hasTool(board[foe][0], 5)) { atkSlot.hp -= 20; pushLog(session, foe, '對手凹凸頭盔反彈 20 點傷害！', 'effect'); }
       if (hasTool(board[foe][0], 6)) applyStatus(board, cur, 0, ST_POISON, stadium, turn, false);
       if (hasTool(board[foe][0], 26) && hasType(board[foe][0].card, 6) && session.hands[cur].length > 0) {
@@ -6005,7 +6057,7 @@ function executeAttackAction(session, cur, foe, action) {
           }
         } else if (p0 === 16) {
           if (session.stadium > 0 && (p1 !== 1 || session.stadiumOwner === foe)) {
-            session.stadium = 0; session.stadiumName = ''; session.stadiumCardId = ''; session.stadiumOwner = -1;
+            removeStadium(session);
           }
         } else if (p0 === 17 && board[foe][0].occ && board[foe][0].hp > 0 && board[foe][0].card.stage > 0 && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
           const slF = board[foe][0];
@@ -6114,13 +6166,18 @@ function executeAttackAction(session, cur, foe, action) {
   }
 
   atkSlot.status |= ST_HAS_ATTACKED;
-  if (board[foe][0].occ && board[foe][0].hp <= 0) {
-    const koRes = handleActiveKo(session, foe, cur, true, extraPt);
-    if (koRes.recoil > 0 && board[cur][0].occ) board[cur][0].hp -= koRes.recoil;
-    if (koRes.cursolaKo && board[cur][0].occ) board[cur][0].hp = 0;
-  }
-  if (board[cur][0].occ && board[cur][0].hp <= 0) {
-    handleActiveKo(session, cur, foe, false, 0);
+  settleAttackKnockouts();
+
+  function settleAttackKnockouts() {
+    if (board[foe][0].occ && board[foe][0].hp <= 0) {
+      const byAttack = !board[foe][0].lostHpBonus;
+      const koRes = handleActiveKo(session, foe, cur, byAttack, byAttack ? extraPt : 0);
+      if (koRes.recoil > 0 && board[cur][0].occ) board[cur][0].hp -= koRes.recoil;
+      if (koRes.cursolaKo && board[cur][0].occ) board[cur][0].hp = 0;
+    }
+    if (board[cur][0].occ && board[cur][0].hp <= 0) {
+      handleActiveKo(session, cur, foe, false, 0);
+    }
   }
 }
 
@@ -6334,6 +6391,9 @@ export function resolvePromoteChoice(session, benchSlot) {
   session.board[0][0].status &= ~ST_HAS_ATTACKED;
   session.pendingPromoteSide = null;
   pushLog(session, 0, `你派出「${session.board[0][0].card.name}」接替出戰`, 'switch');
+  const followUp = session.afterPromotionHit;
+  session.afterPromotionHit = null;
+  if (followUp) followUp();
   resumeAfterInteractivePick(session);
   return true;
 }

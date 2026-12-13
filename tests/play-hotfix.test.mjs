@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, createPlaySession, ENERGY_KEYS, getLegalActions } from '../public/app/play-engine.mjs';
+import { applyPlayAction, createPlaySession, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -231,5 +231,84 @@ test('A once-per-turn ability follows its Pokémon when two copies switch places
     assert.deepEqual(abilities(), []);
     s.turn += 2;
     assert.deepEqual(abilities(), [0, 1]);
+  }
+});
+
+test('Removing Starting Plains or Giant Cape keeps the damage and discards the right card', () => {
+  for (const [bonus, removal] of [['B2-154', 'B4-154'], ['B2-154', 'B3-147'], ['A2-147', 'B3-147']]) {
+    for (const damage of [40, 70]) {
+      const s = game();
+      const target = put(s, 0, 0, 'A1-001');
+      s.hands[0].push(card(bonus));
+      s.hands[1].push(card(removal));
+      act(s, 'trainer');
+      assert.equal(target.maxHp, 90);
+      target.hp -= damage;
+      act(s, 'end_turn');
+      act(s, 'trainer', a => a.card.cardId === removal);
+      assert.equal(s.board[0][0].hp, 70 - damage);
+      assert.equal(s.points[1], damage === 70 ? 1 : 0);
+      assert.equal(s.winner, damage === 70 ? 1 : null);
+      assert.equal(s.discards[0].filter(c => c.cardId === bonus).length, 1);
+    }
+  }
+});
+
+test('Knocking out Lilligant removes its HP bonus before the next Active is chosen', () => {
+  const s = game(1);
+  put(s, 1, 0, 'B1-017');
+  const bench = put(s, 1, 1, 'A1-001');
+  put(s, 0, 0, 'A1-145', ['fighting','fighting','fighting']);
+  s.hands[1].push(card('B1-018'));
+  act(s, 'evolve');
+  assert.equal(bench.maxHp, 90);
+  bench.hp -= 70;
+  act(s, 'end_turn');
+  act(s, 'attack');
+  assert.equal(s.points[0], 2);
+  assert.equal(s.winner, 0);
+  assert.equal(s.pendingPromoteSide, null);
+});
+
+test('Fossils in hand obey item locks and are not Pokémon Communication costs', () => {
+  for (const side of [0, 1]) {
+    const s = game(side);
+    s.hands[side].push(card('A1-218'), card('A2-146'));
+    assert.ok(getLegalActions(s).some(a => a.kind === 'place_basic'));
+    assert.ok(!getLegalActions(s).some(a => a.kind === 'trainer'));
+    s.hands[side].push(card('A1-011'));
+    s.itemLock[side] = 1;
+    const place = getLegalActions(s).filter(a => a.kind === 'place_basic');
+    assert.deepEqual(place.map(a => a.card.cardId), ['A1-011']);
+  }
+});
+
+test('Grass Knot uses the current retreat cost after abilities', () => {
+  for (const [support, expected] of [['A2a-069',50], [null,90], ['B1a-006',130]]) {
+    const s = game();
+    put(s, 0, 0, 'A4-005', ['grass','grass','grass']);
+    if (support) put(s, support === 'A2a-069' ? 1 : 0, 1, support);
+    const target = put(s, 1, 0, 'P-B-024');
+    act(s, 'attack');
+    assert.equal(target.maxHp - target.hp, expected);
+  }
+});
+
+test('Double-Punching Family resumes exactly once after a manual promotion', () => {
+  for (const pick of [1, 2]) for (const remaining of [40, 100]) {
+    const s = game(1);
+    put(s, 1, 0, 'B2-127', ['fire','fire','fire']);
+    put(s, 0, 0, 'A1-001');
+    const targets = [null, put(s, 0, 1, 'A1-211'), put(s, 0, 2, 'A1-211')];
+    targets[pick].hp = remaining;
+    act(s, 'attack');
+    assert.equal(s.phase, 'need_promote');
+    assert.equal(resolvePromoteChoice(s, 3), false);
+    assert.ok(resolvePromoteChoice(s, pick));
+    assert.equal(targets[pick].hp, remaining - 40);
+    assert.equal(s.points[1], remaining === 40 ? 2 : 1);
+    if (remaining === 40) assert.ok(resolvePromoteChoice(s, 3 - pick));
+    assert.equal(targets[3-pick].hp, targets[3-pick].maxHp);
+    assert.equal(s.cur, 0);
   }
 });
