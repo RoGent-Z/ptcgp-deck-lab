@@ -51,13 +51,14 @@ const ST_IMMUNE_LE40 = 1 << 24;
 const ST_SURVIVE_10 = 1 << 25;
 const ST_RETREAT_TRAP = 1 << 26;
 const ST_DAMAGED_LAST = 1 << 27;
+const ST_PREVENT_DAMAGE = 1 << 28;
 
 const ST_LEAVE_ACTIVE_CLEAR = ST_SPECIAL_MASK
   | ST_CANT_RETREAT | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP
   | ST_CANT_USE_A1 | ST_CANT_USE_A2
   | ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP
   | ST_NO_WEAKNESS | ST_NO_ABILITY | ST_ATTACH_SLEEP | ST_NO_ENERGY_ATTACH
-  | ST_IMMUNE_BASIC | ST_IMMUNE_LE40 | ST_RETREAT_TRAP;
+  | ST_IMMUNE_BASIC | ST_IMMUNE_LE40 | ST_PREVENT_DAMAGE | ST_RETREAT_TRAP;
 
 const H_ARCEUS = 1861;
 const H_ARCEUS_EX = 7482;
@@ -1108,7 +1109,7 @@ function damageReduction(session, foe, target, atkC) {
       else if (mode === 1) {
         if (tf === 7) { if (hasType(defC, 7) && !metalApplied) { red += amt; metalApplied = true; } }
         else if (tf === 255 || hasType(defC, tf)) red += amt;
-      } else if (mode === 2 && k === target) red += amt;
+      } else if (mode === 2 && k === 0) red += amt;
       else if (mode === 3 && k === target && (hasType(atkC, 1) || hasType(atkC, 2))) red += amt;
       else if (mode === 4 && k === target && hasType(atkC, 5)) red += amt;
     }
@@ -2159,7 +2160,7 @@ function beginTurn(session, side) {
     sl.vulnSelf = 0;
     sl.shieldEx = 0;
     sl.counter = 0;
-    sl.status &= ~(ST_INVULN | ST_NO_WEAKNESS | ST_IMMUNE_BASIC | ST_IMMUNE_LE40 | ST_SURVIVE_10 | ST_RETREAT_TRAP);
+    sl.status &= ~(ST_INVULN | ST_PREVENT_DAMAGE | ST_NO_WEAKNESS | ST_IMMUNE_BASIC | ST_IMMUNE_LE40 | ST_SURVIVE_10 | ST_RETREAT_TRAP);
   }
   session.ptsLastTurn[side] = 0;
   session.sweetsUsedThisTurn = 0;
@@ -2953,6 +2954,53 @@ export function getRecommendedAction(session, side = session.cur, weights = sess
   return best;
 }
 
+function offerOptionalAbility(session, side, card, resolve) {
+  if (side !== 0 || session.autoPromotePlayer) {
+    resolve(session);
+    return;
+  }
+  const name = card.card?.abilities?.[0]?.name || '特性';
+  session.pendingChoice = {
+    kind: card.abOp === 5 ? 'evolution_ability' : 'entry_ability',
+    sourceName: card.name,
+    label: `是否使用「${card.name}」的特性「${name}」？`,
+    options: [{ id: 'activate', label: '使用特性' }, { id: 'skip', label: '不使用' }],
+    onSelect: (sess, choice) => {
+      if (choice === 'activate') resolve(sess);
+    }
+  };
+}
+
+function inspectOpponentHand(session, cur, sourceName, discardSupporter) {
+  const foe = 1 - cur;
+  const hand = session.hands[foe];
+  if (!hand.length) return;
+  const candidates = discardSupporter ? hand.filter(isSupporter) : hand;
+  if (cur === 0) pushLog(session, cur, `「${sourceName}」查看對手手牌：${hand.map(c => c.name).join('、')}`, 'effect');
+  if (!candidates.length) return;
+  const take = (sess, id) => {
+    const index = sess.hands[foe].findIndex(c => String(c.uid) === id);
+    if (index < 0) return;
+    const [selected] = sess.hands[foe].splice(index, 1);
+    if (discardSupporter) recordDiscardCard(sess, selected, foe);
+    else {
+      sess.libs[foe].push(selected);
+      shuffleArr(sess.libs[foe], sess.rng);
+    }
+    pushLog(sess, cur, `「${sourceName}」將「${selected.name}」${discardSupporter ? '丟棄' : '洗回牌庫'}`, 'effect');
+  };
+  if (cur === 0 && !session.autoPromotePlayer) {
+    session.pendingChoice = {
+      kind: 'attack_hand_choice', sourceName,
+      label: discardSupporter ? '選擇對手的 1 張支援者卡丟棄' : '選擇對手的 1 張手牌洗回牌庫',
+      options: candidates.map(c => ({ id: String(c.uid), cardId: c.cardId, label: c.name })),
+      onSelect: take
+    };
+  } else {
+    take(session, String(candidates[0].uid));
+  }
+}
+
 function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) {
   const sl = session.board[side][slotIdx];
   const dmgTaken = Math.max(0, sl.maxHp - sl.hp);
@@ -2986,20 +3034,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
     return;
   }
   if (!fromHand || evoCard.abOp !== 5) return;
-  if (side === 0 && !session.autoPromotePlayer) {
-    const name = evoCard.card?.abilities?.[0]?.name || '進化特性';
-    session.pendingChoice = {
-      kind: 'evolution_ability',
-      sourceName: evoCard.name,
-      label: `「${evoCard.name}」已進化，是否使用特性「${name}」？`,
-      options: [{ id: 'activate', label: '使用特性' }, { id: 'skip', label: '不使用' }],
-      onSelect: (sess, choice) => {
-        if (choice === 'activate') resolveEvolutionAbility(sess, side, slotIdx, evoCard);
-      }
-    };
-    return;
-  }
-  resolveEvolutionAbility(session, side, slotIdx, evoCard);
+  offerOptionalAbility(session, side, evoCard, sess => resolveEvolutionAbility(sess, side, slotIdx, evoCard));
 }
 
 function resolveEvolutionAbility(session, side, slotIdx, evoCard) {
@@ -3286,14 +3321,24 @@ export function applyPlayAction(session, side, action) {
             pushLog(session, side, `「${c.name}」聚集場上能量直接出戰！`, 'ability');
           }
         } else if (c.abVal === 2 && countBench(board[foe]) > 0) {
-          if (foe === 0 && !session.autoPromotePlayer && countBench(board[0]) > 1) {
-            session.pendingGust = { by: 1, cardName: c.name, options: [1, 2, 3].filter((bs) => board[0][bs].occ) };
-          } else {
-            const pick = bestBenchPromote(board[foe]);
-            if (pick > 0) swapActiveWithBench(board, foe, pick);
-          }
-        } else if (c.abVal === 3 && !healBlocked && board[side][0].occ && hasType(board[side][0].card, 0)) {
-          board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 20);
+          offerOptionalAbility(session, side, c, sess => {
+            if (foe === 0 && !sess.autoPromotePlayer && countBench(sess.board[0]) > 1) {
+              sess.pendingGust = { by: 1, cardName: c.name, options: [1, 2, 3].filter((bs) => sess.board[0][bs].occ) };
+            } else {
+              const pick = bestBenchPromote(sess.board[foe]);
+              if (pick > 0) swapActiveWithBench(sess.board, foe, pick);
+            }
+          });
+        } else if (c.abVal === 3 && !healBlocked && board[side][0].occ && hasType(board[side][0].card, 0)
+            && board[side][0].hp < board[side][0].maxHp) {
+          offerOptionalAbility(session, side, c, sess => {
+            const target = sess.board[side][0];
+            target.hp = Math.min(target.maxHp, target.hp + 20);
+          });
+        } else if (c.abVal === 4 && side === 0 && hands[foe].length) {
+          offerOptionalAbility(session, side, c, sess => {
+            pushLog(sess, side, `「${c.name}」查看對手手牌：${sess.hands[foe].map(x => x.name).join('、')}`, 'ability');
+          });
         }
       }
       break;
@@ -4929,7 +4974,7 @@ function executeAttackAction(session, cur, foe, action) {
     const applyProtectedActiveHit = (baseHit, { usePassiveMods = false, addNextMod = 0 } = {}) => {
       if (!board[foe][0].occ || baseHit <= 0) return 0;
       const curExBlk = abActive(board, foe, 0, stadium, turn) && board[foe][0].card.abOp === 10 && isEx(atkC);
-      const invuln = !ignEff && (board[foe][0].status & ST_INVULN) !== 0;
+      const invuln = !ignEff && (board[foe][0].status & (ST_INVULN | ST_PREVENT_DAMAGE)) !== 0;
       const immBasic = !ignEff && (board[foe][0].status & ST_IMMUNE_BASIC) !== 0 && atkC.stage === 0;
       const disguise = !ignEff && abActive(board, foe, 0, stadium, turn) && board[foe][0].card.abOp === 21 && board[foe][0].card.abVal === 1 && !(board[foe][0].status & ST_DISGUISE_USED);
       let dodge = false;
@@ -4993,6 +5038,10 @@ function executeAttackAction(session, cur, foe, action) {
       } else rawD = ad + b1 * heads;
     } else if (ao1 === 6) {
       const cnt = evalCountOp6(session, b0, b2, aaux, aet, cur, foe);
+      if (b0 === 23 || b0 === 29) {
+        const shown = session.hands[cur].filter(c => b0 === 23 ? hasPuppy(c) : c.nameHash === H_SWEET_HONEY);
+        if (shown.length) pushLog(session, cur, `「${atkSrcName}」展示手牌：${shown.map(c => c.name).join('、')}`, 'effect');
+      }
       if (b0 === 30) shuffleArr(session.libs[cur], session.rng);
       if (b0 === 26) {
         const disc = discardSlotTypedE(session, cur, atkSlot, 1, 99) + discardSlotTypedE(session, cur, atkSlot, 3, 99);
@@ -5890,7 +5939,13 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p1 === 4) atkSlot.status |= ST_IMMUNE_LE40;
         else if (p1 === 5) atkSlot.status |= ST_IMMUNE_BASIC;
         else if (p1 === 6) atkSlot.counter = p0;
-        else if (p1 === 7) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[cur][0].occ) board[cur][0].status |= ST_INVULN; });
+        else if (p1 === 7) {
+          // Defense Curl and Iron Defense share Dig's opcode but only prevent damage.
+          const damageOnly = moveC.card?.attacks?.[atkIdx]?.effect?.includes('不會受到招式的傷害。');
+          resolvePostCoins({ count: 1 }, (fl) => {
+            if (fl[0] && board[cur][0].occ) board[cur][0].status |= damageOnly ? ST_PREVENT_DAMAGE : ST_INVULN;
+          });
+        }
         else if (p1 === 8) atkSlot.status |= ST_INVULN;
         else if (p1 === 9) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[cur][0].occ) board[cur][0].shield += p0; });
         else if (p1 === 10) atkSlot.vulnSelf = (atkSlot.vulnSelf || 0) + p0;
@@ -6033,10 +6088,7 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p0 === 6) { session.itemLock[foe] = 1; session.suppLock[foe] = 1; }
         else if (p0 === 7) session.evoLock[foe] = 1;
         else if (p0 === 8) {
-          const doDiscSupp = () => {
-            const si = session.hands[foe].findIndex((x) => isSupporter(x));
-            if (si >= 0) recordDiscardCard(session, session.hands[foe].splice(si, 1)[0], foe);
-          };
+          const doDiscSupp = () => inspectOpponentHand(session, cur, atkSrcName, true);
           if (p1 > 0) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0]) doDiscSupp(); });
           else doDiscSupp();
         } else if (p0 === 10 && session.hands[foe].length > 0) {
@@ -6055,12 +6107,16 @@ function executeAttackAction(session, cur, foe, action) {
           };
           if (p1 === 1) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0]) doDiscHand(); });
           else doDiscHand();
+        } else if (p0 === 11 && moveC.card?.attacks?.[atkIdx]?.effect?.includes('選擇其中')) {
+          inspectOpponentHand(session, cur, atkSrcName, false);
         } else if (p0 === 11) {
           const doShufBack = (cnt) => {
             let moved = 0;
             for (let k = 0; k < cnt && session.hands[foe].length > 0; k++) {
               const ri = session.rng.nextU32() % session.hands[foe].length;
-              session.libs[foe].push(session.hands[foe].splice(ri, 1)[0]);
+              const [returned] = session.hands[foe].splice(ri, 1);
+              pushLog(session, cur, `「${atkSrcName}」查看「${returned.name}」並洗回對手牌庫`, 'effect');
+              session.libs[foe].push(returned);
               moved++;
             }
             if (moved > 0) shuffleArr(session.libs[foe], session.rng);
@@ -6130,6 +6186,8 @@ function executeAttackAction(session, cur, foe, action) {
             slF.card = { ...slF.card, stage: slF.card.stage - 1 };
           }
           syncDynamicHpAuras(session, foe);
+        } else if (p0 === 18 && cur === 0) {
+          pushLog(session, cur, `「${atkSrcName}」查看對手手牌：${session.hands[foe].map(c => c.name).join('、') || '無'}`, 'effect');
         }
       } else if (op === 18) {
         if (p0 === 1) for (let k = 0; k < Math.max(1, p1); k++) drawOne(session, cur);

@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, applyPlayerChoice, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
+import { applyPlayAction, applyPlayerChoice, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_POISON } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -200,6 +200,91 @@ test('Porygon2 chooses among matching evolution cards and keeps unrelated cards 
     assert.equal(s.board[0][0].energy, 1);
   }
   assert.deepEqual(outcomes, new Set(['A2-129', 'A4-137']));
+});
+
+test('Chansey and Nosepass prevent damage but still take poison, while Dig prevents both', () => {
+  for (const id of ['A4-131', 'P-A-045', 'A1-140']) {
+    for (const heads of [true, false]) {
+      const s = game();
+      const guard = put(s, 0, 0, id, ['fighting', 'fighting']);
+      put(s, 1, 0, 'A1-063', ['water', 'water']);
+      s.rng.flipCoin = () => heads;
+      act(s, 'attack');
+      act(s, 'attack');
+      const poisoned = !heads || id !== 'A1-140';
+      assert.equal(Boolean(guard.status & ST_POISON), poisoned);
+      assert.equal(guard.maxHp - guard.hp, (heads ? 0 : 50) + (poisoned ? 10 : 0));
+    }
+  }
+});
+
+test('Luxray reduces spread damage for all targets only while active', () => {
+  for (const active of [true, false]) {
+    const s = game();
+    put(s, 0, 0, 'C1-035', ['water', 'water', 'water']);
+    const lead = put(s, 1, 0, active ? 'A3a-015' : 'P-B-024');
+    const bench = put(s, 1, 1, 'A1-001');
+    if (!active) put(s, 1, 2, 'A3a-015');
+    act(s, 'attack');
+    assert.deepEqual([lead.maxHp - lead.hp, bench.maxHp - bench.hp], active ? [40, 0] : [60, 20]);
+  }
+});
+
+test('Roaring Moon, Poltchageist and Misdreavus wait for the player before using entry abilities', () => {
+  for (const id of ['B3a-047', 'B4-017', 'A4a-032']) {
+    for (const activate of [true, false]) {
+      const s = game();
+      const lead = put(s, 0, 0, 'A1-001');
+      lead.hp -= 30;
+      const foe = s.board[1][0];
+      put(s, 1, 1, 'A1-033');
+      const hidden = card('P-A-001');
+      s.hands[1].push(hidden);
+      s.hands[0].push(card(id));
+      act(s, 'place_basic');
+      assert.equal(s.phase, 'need_choice');
+      assert.ok(applyPlayerChoice(s, activate ? 'activate' : 'skip'));
+      assert.equal(s.phase, 'player_turn');
+      assert.equal(s.board[1][0] !== foe, activate && id === 'B3a-047');
+      assert.equal(lead.maxHp - lead.hp, activate && id === 'B4-017' ? 10 : 30);
+      assert.equal(s.logs.some(e => e.text.includes(hidden.name)), activate && id === 'A4a-032');
+    }
+  }
+});
+
+test('Darkness Claw and Interrupt wait for the selected opposing card before ending the turn', () => {
+  for (const id of ['B1-151', 'A2-140']) {
+    const s = game();
+    put(s, 0, 0, id, ['darkness', 'darkness', 'darkness']);
+    put(s, 1, 0, 'P-B-024');
+    const cards = ['P-A-001', 'P-A-007', 'A1-220'].map(card);
+    s.hands[1].push(...cards);
+    act(s, 'attack');
+    assert.equal(s.phase, 'need_choice');
+    assert.deepEqual(s.pendingChoice.options.map(o => o.cardId),
+      cards.slice(id === 'B1-151' ? 1 : 0).map(c => c.cardId));
+    assert.deepEqual(s.hands[1], cards);
+    assert.ok(applyPlayerChoice(s, String(cards[2].uid)));
+    assert.equal(s.cur, 1);
+    assert.equal(s.discards[1].includes(cards[2]), id === 'B1-151');
+    assert.equal(s.libs[1].length, id === 'B1-151' ? 1 : 2);
+    assert.ok(s.hands[1].includes(cards[1]));
+  }
+});
+
+test('Astonish reveals only the returned card and Puppy Pile reveals only matching cards', () => {
+  for (const id of ['A2a-031', 'B3-137']) {
+    const s = game(1);
+    put(s, 1, 0, id, ['water', 'water']);
+    const shown = card(id === 'A2a-031' ? 'P-A-001' : 'B3b-010');
+    const privateCard = card('A1-220');
+    s.hands[id === 'A2a-031' ? 0 : 1].push(shown, privateCard);
+    s.rng.flipCoin = () => true;
+    s.rng.nextU32 = () => 0;
+    act(s, 'attack');
+    assert.ok(s.logs.some(e => e.text.includes(shown.name)));
+    assert.ok(!s.logs.some(e => e.text.includes(privateCard.name)));
+  }
 });
 
 test('Gale Thrust only counts a switch after Scizor evolves', () => {
