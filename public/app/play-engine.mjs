@@ -1441,8 +1441,10 @@ function pushLog(session, actor, text, kind = 'info') {
   });
 }
 
+const HAND_LIMIT = 10;
+
 function drawOne(session, p, silent = false) {
-  if (session.libs[p].length > 0 && session.hands[p].length < 12) {
+  if (session.libs[p].length > 0 && session.hands[p].length < HAND_LIMIT) {
     const c = session.libs[p].pop();
     session.hands[p].push(c);
     if (!silent) {
@@ -1468,7 +1470,7 @@ function shuffleHandIntoDeck(session, p) {
 }
 
 function searchDeckToHand(session, p, mode, h1 = 0, h2 = 0) {
-  if (session.hands[p].length >= 12 || session.libs[p].length === 0) return null;
+  if (session.hands[p].length >= HAND_LIMIT || session.libs[p].length === 0) return null;
   const matches = [];
   for (let i = 0; i < session.libs[p].length; i++) {
     const c = session.libs[p][i];
@@ -3465,10 +3467,12 @@ export function applyPlayAction(session, side, action) {
         } else if (val === 17 && libs[foe].length > 0) recordDiscardCard(session, libs[foe].pop(), foe);
         else if (val === 18 && board[foe][0].occ) {
           const hb = toolHpBonus(board[foe][0].tool, board[foe][0].card) + toolHpBonus(board[foe][0].tool2, board[foe][0].card);
+          recordDiscardCard(session, board[foe][0].toolCard1, foe);
+          recordDiscardCard(session, board[foe][0].toolCard2, foe);
           board[foe][0].tool = 0; board[foe][0].tool2 = 0;
           board[foe][0].toolName1 = ''; board[foe][0].toolName2 = '';
           board[foe][0].toolCard1 = null; board[foe][0].toolCard2 = null;
-          if (hb > 0) { board[foe][0].maxHp = Math.max(10, board[foe][0].maxHp - hb); board[foe][0].hp = Math.min(board[foe][0].hp, board[foe][0].maxHp); }
+          if (hb > 0) changeMaxHp(board[foe][0], -hb);
           if (sl.energy > 0) recordDiscardedSlotEnergies(session, side, sl);
           recordDiscardCard(session, ac, side);
           board[side][action.boardSlot] = makeEmptySlot();
@@ -3679,46 +3683,15 @@ export function applyPlayAction(session, side, action) {
             return hasType(rc, 2);
           };
           const doRecover = (wantN) => {
-            const matchIndices = [];
-            for (let di = 0; di < session.discards[side].length; di++) {
-              if (matchFn(session.discards[side][di])) matchIndices.push(di);
-            }
-            if (wantN > 0 && matchIndices.length > 0) {
-              if (side === 0 && !session.autoPromotePlayer && wantN === 1 && matchIndices.length >= 2) {
-                session.pendingChoice = {
-                  kind: 'discard_recover_poke',
-                  sourceName: c.name,
-                  label: `「${c.name}」— 請從棄牌區選擇 1 張寶可夢卡加入手牌`,
-                  options: matchIndices.map((di) => ({
-                    id: String(di),
-                    label: session.discards[0][di].name,
-                    cardId: session.discards[0][di].cardId
-                  })),
-                  onSelect: (sess, choiceId) => {
-                    const rec = removeDiscardCardAt(sess, 0, Number(choiceId));
-                    if (rec && sess.hands[0].length < 12) {
-                      sess.hands[0].push(rec);
-                      pushLog(sess, 0, `從棄牌區回收了「${rec.name}」`, 'trainer');
-                    }
-                  }
-                };
-              } else {
-                let got = 0;
-                while (got < wantN && hands[side].length < 12) {
-                  const curMatches = [];
-                  for (let di = 0; di < session.discards[side].length; di++) {
-                    if (matchFn(session.discards[side][di])) curMatches.push(di);
-                  }
-                  if (!curMatches.length) break;
-                  const pickDi = curMatches[session.rng.nextU32() % curMatches.length];
-                  const rec = removeDiscardCardAt(session, side, pickDi);
-                  if (rec) {
-                    hands[side].push(rec);
-                    got++;
-                    pushLog(session, side, `${side === 0 ? '你' : 'AI '}從棄牌區回收了「${rec.name}」`, 'trainer');
-                  }
-                }
-              }
+            // Each successful draw removes a uniformly chosen eligible card.
+            for (let got = 0; got < wantN && hands[side].length < HAND_LIMIT; got++) {
+              const matches = [];
+              session.discards[side].forEach((rc, index) => { if (matchFn(rc)) matches.push(index); });
+              if (!matches.length) break;
+              const pick = matches[session.rng.nextU32() % matches.length];
+              const rec = removeDiscardCardAt(session, side, pick);
+              hands[side].push(rec);
+              pushLog(session, side, (side === 0 ? '你' : 'AI ') + '從棄牌區回收了「' + rec.name + '」', 'trainer');
             }
           };
           if (c.trnVal === 3) {
@@ -6121,7 +6094,7 @@ function executeAttackAction(session, cur, foe, action) {
           }
           if (put > 0) { shuffleArr(session.libs[cur], session.rng); syncDynamicHpAuras(session, cur); }
         } else if (p0 === 4) { const want = session.hands[foe].length; shuffleHandIntoDeck(session, cur); for (let k = 0; k < want; k++) drawOne(session, cur, true); }
-        else if (p0 === 5) { while (session.hands[cur].length < session.hands[foe].length && session.libs[cur].length > 0) drawOne(session, cur); }
+        else if (p0 === 5) { while (session.hands[cur].length < Math.min(HAND_LIMIT, session.hands[foe].length) && session.libs[cur].length > 0) drawOne(session, cur); }
         else if (p0 === 6) {
           const nPooch = board[cur].filter((sl) => sl.occ && sl.card.nameHash === H_POOCHYENA).length;
           for (let k = 0; k < nPooch; k++) drawOne(session, cur);

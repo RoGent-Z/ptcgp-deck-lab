@@ -1776,8 +1776,9 @@ for (const c of cards) {
     isEx = /\sex$/i.test(nameEn) || isMega ? 1 : 0;
     prize = isMega ? 3 : isEx ? 2 : 1;
     isUb = ULTRA_BEAST_NAMES.has(baseEn) || (c.tags || []).includes('ultra_beast') ? 1 : 0;
-    isAnc = ANCIENT_NAMES.has(baseEn) || (c.tags || []).includes('ancient') ? 1 : 0;
-    isFut = FUTURE_NAMES.has(baseEn) || (c.tags || []).includes('future') ? 1 : 0;
+    // The two B2a prints lack the labels found on the later ex cards.
+    isAnc = (c.tags || []).includes('ancient') || (c.id !== 'B2a-063' && ANCIENT_NAMES.has(baseEn)) ? 1 : 0;
+    isFut = (c.tags || []).includes('future') || (c.id !== 'B2a-045' && FUTURE_NAMES.has(baseEn)) ? 1 : 0;
     isTr = /^team rocket['’]s\s/i.test(nameEn) || (c.tags || []).includes('team_rocket') ? 1 : 0;
     isEeveeEvo = normKey(c.evolvesFrom) === 'eevee' ? 1 : 0;
 

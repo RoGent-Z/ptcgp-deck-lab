@@ -312,3 +312,50 @@ test('Double-Punching Family resumes exactly once after a manual promotion', () 
     assert.equal(s.cur, 0);
   }
 });
+
+test('Pay Day leaves the deck untouched with a full hand', () => {
+  for (const count of [9, 10]) {
+    const s = game();
+    put(s, 0, 0, 'A1-196', ['fire']);
+    s.hands[0].push(...Array.from({ length: count }, () => card('A1-001')));
+    act(s, 'attack');
+    assert.equal(s.hands[0].length, 10);
+    assert.equal(s.libs[0].length, count === 10 ? 2 : 1);
+  }
+});
+
+test('Klefki discards Giant Cape and scores the resulting knockout', () => {
+  const s = game(1);
+  put(s, 1, 0, 'A1-001');
+  s.hands[1].push(card('A2-147'));
+  act(s, 'trainer');
+  s.board[1][0].hp = 20;
+  act(s, 'end_turn');
+  put(s, 0, 1, 'B1-120');
+  act(s, 'ability');
+  assert.equal(s.winner, 0);
+  assert.equal(s.points[0], 1);
+  assert.ok(s.discards[0].some(c => c.cardId === 'B1-120'));
+  assert.ok(s.discards[1].some(c => c.cardId === 'A2-147'));
+});
+
+test('Random recovery samples the eligible discard pile without a manual pick', () => {
+  for (const id of ['A2a-073','A3-143','A4-159']) for (const pick of [0, 1]) {
+    const s = game();
+    s.discards[0].push(card('A1-053'), card('A2-147'), card('A1-074'));
+    s.hands[0].push(card(id));
+    const flips = [true, false, false];
+    s.rng.flipCoin = () => flips.shift();
+    s.rng.nextU32 = () => pick;
+    act(s, 'trainer');
+    assert.ok(!s.pendingChoice);
+    assert.deepEqual(s.hands[0].map(c => c.cardId), [pick ? 'A1-074' : 'A1-053']);
+    assert.ok(s.discards[0].some(c => c.cardId === 'A2-147'));
+  }
+});
+
+test('Ancient and Future labels apply to the printed ex cards only', () => {
+  for (const [id, tags] of [['B2a-063',0],['B2a-045',0],['B3a-036',1],['B3a-019',2]]) {
+    assert.equal(card(id).tagBits & 3, tags, id);
+  }
+});
