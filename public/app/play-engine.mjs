@@ -1461,6 +1461,17 @@ function evalLiveAttackDmgV3(session, cur, foe, cost, ecost, effEtype, baseDmg, 
   }
 }
 
+function discardPokemonWithoutKo(session, side, index) {
+  const source = session.board[side][index];
+  if (!source.occ) return;
+  if (source.energy > 0) recordDiscardedSlotEnergies(session, side, source);
+  recordDiscardCard(session, source.card, side);
+  for (const previous of source.prevCards || []) recordDiscardCard(session, previous, side);
+  recordDiscardCard(session, source.toolCard1, side);
+  recordDiscardCard(session, source.toolCard2, side);
+  session.board[side][index] = makeEmptySlot();
+}
+
 function recordDiscardCard(session, c, p) {
   if (!c) return;
   session.discards[p].push(c);
@@ -1581,6 +1592,7 @@ function swapActiveWithBench(board, side, benchSlot) {
   board[side][0].costTax = 0;
   board[side][0].retreatTax = 0;
   board[side][0].nextAtkMod = 0;
+  board[side][0].delayedEffect = false;
   board[side][0].stackBoost = 0;
   board[side][0].vulnSelf = 0;
   board[side][0].vulnFoeNext = 0;
@@ -1981,6 +1993,7 @@ export function createPlaySession({
     discQuickGrow: [0, 0],
     discVolbeat: [0, 0],
     delayedSlot: [4, 4],
+    delayedByPosition: [false, false],
     delayedDmg: [0, 0],
     stadium: 0,
     stadiumName: '',
@@ -2444,7 +2457,7 @@ export function getLegalActions(session, side = session.cur) {
       case 1: {
         const sub = c.trnSub;
         if (sub === 2) playable = side === 0 ? libs[side].length > 0 : libs[side].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
-        else if (sub === 3) playable = hands[foe].length > 0;
+        else if (sub === 3) playable = hands[foe].length > 0 || hands[side].length > 1;
         else if (sub === 5) {
           if (c.trnVal === 2) {
             // 小遙 (May): draws up to 2 Pokémon first, then returns that many — does NOT require Pokémon already in hand
@@ -2468,7 +2481,7 @@ export function getLegalActions(session, side = session.cur) {
             return hasType(x, 2); // 釣魚者 (val=3): ANY Water Pokémon (Basic/Stage 1/Stage 2)
           });
         }
-        else if (sub === 21) playable = session.discards[foe].some((x) => isItem(x));
+        else if (sub === 21) playable = session.discards[foe].some((x) => isItem(x) && !(x.trnKind === 1 && x.trnSub === 21));
         else if (sub === 22) playable = hands[side].length >= 3 && libs[side].length > 0;
         else playable = libs[side].length > 0;
         break;
@@ -3017,6 +3030,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.costTax = 0;
   sl.retreatTax = 0;
   sl.nextAtkMod = 0;
+  sl.delayedEffect = false;
   sl.stackBoost = 0;
   sl.turnPlaced = session.turn;
   sl.abilityUsedTurn = null;
@@ -3846,9 +3860,10 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 21) {
           const itemIndices = [];
           for (let di = 0; di < session.discards[foe].length; di++) {
-            if (isItem(session.discards[foe][di])) itemIndices.push(di);
+            const item = session.discards[foe][di];
+            if (isItem(item) && !(item.trnKind === 1 && item.trnSub === 21)) itemIndices.push(di);
           }
-          if (itemIndices.length > 0 && hands[side].length < 12) {
+          if (itemIndices.length > 0 && hands[side].length < HAND_LIMIT) {
             const pickDi = itemIndices[session.rng.nextU32() % itemIndices.length];
             const rec = removeDiscardCardAt(session, foe, pickDi);
             if (rec) {
@@ -4032,6 +4047,7 @@ export function applyPlayAction(session, side, action) {
           }
         } else if (sub === 8) {
           const sups = hands[foe].filter((x) => isSupporter(x));
+          if (side === 0) pushLog(session, side, `「${c.name}」查看對手手牌：${hands[foe].map(x => x.name).join('、')}`, 'trainer');
           if (side === 0 && !session.autoPromotePlayer && sups.length >= 1) {
             session.pendingChoice = {
               kind: 'silver_pick_supporter',
@@ -4211,6 +4227,7 @@ export function applyPlayAction(session, side, action) {
           }
         } else if (sub === 18) {
           // 火箭隊的老大: peek opponent hand, place any number of Basic Pokémon onto opponent Bench
+          if (side === 0) pushLog(session, side, `「${c.name}」查看對手手牌：${hands[foe].map(x => x.name).join('、')}`, 'trainer');
           const promptNextRocketBasic = (sess) => {
             const bs = [1, 2, 3].find((s) => !sess.board[foe][s].occ);
             const basics = sess.hands[foe].filter((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x));
@@ -4257,7 +4274,13 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 19 && board[side][0].occ) {
           const bs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].energy > 0);
           if (bs && board[foe][bs]?.occ && board[foe][bs].energy > 0) {
-            slotMoveTypedE(board[foe][bs], board[foe][0], 255, 1);
+            const src = board[foe][bs], dst = board[foe][0];
+            const energies = decodeSlotEnergyList(src);
+            const type = ENERGY_KEYS.indexOf(energies[session.rng.nextU32() % energies.length]);
+            if (type < 8) slotMoveTypedE(src, dst, type, 1);
+            else { src.energy--; slotAddE(dst, 9, 1); }
+            syncDynamicHpAuras(session, foe);
+            cureImmuneStatuses(session, foe);
             pushLog(session, side, `「${c.name}」將對手「${board[foe][bs].card.name}」的 1 顆能量改附至對手戰鬥寶可夢`, 'trainer');
           }
         } else if (sub === 20) {
@@ -4571,7 +4594,7 @@ export function applyPlayAction(session, side, action) {
       const oldName = board[side][0].card.name;
       const newName = board[side][action.benchSlot].card.name;
       const pay = Math.max(0, effRetreatCost(session, side));
-      const hadTrap = (board[side][0].status & ST_RETREAT_TRAP) !== 0;
+      const hadTrap = (board[foe][0].status & ST_RETREAT_TRAP) !== 0;
       if (pay > 0) {
         discardSlotAnyE(session, side, board[side][0], pay, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
       }
@@ -4812,9 +4835,7 @@ function executeAttackAction(session, cur, foe, action) {
           let disc = 0;
           for (const bs of selectedSlots) {
             if (sess.board[0][bs]?.occ) {
-              if (sess.board[0][bs].energy > 0) recordDiscardedSlotEnergies(sess, 0, sess.board[0][bs]);
-              recordDiscardCard(sess, sess.board[0][bs].card, 0);
-              sess.board[0][bs] = makeEmptySlot();
+              discardPokemonWithoutKo(sess, 0, bs);
               disc++;
             }
           }
@@ -5042,7 +5063,11 @@ function executeAttackAction(session, cur, foe, action) {
         const shown = session.hands[cur].filter(c => b0 === 23 ? hasPuppy(c) : c.nameHash === H_SWEET_HONEY);
         if (shown.length) pushLog(session, cur, `「${atkSrcName}」展示手牌：${shown.map(c => c.name).join('、')}`, 'effect');
       }
-      if (b0 === 30) shuffleArr(session.libs[cur], session.rng);
+      if (b0 === 30) {
+        const top = session.libs[cur].slice(-(b2 & 0xf)).reverse();
+        if (top.length) pushLog(session, cur, `「${atkSrcName}」翻開：${top.map(c => c.name).join('、')}`, 'effect');
+        shuffleArr(session.libs[cur], session.rng);
+      }
       if (b0 === 26) {
         const disc = discardSlotTypedE(session, cur, atkSlot, 1, 99) + discardSlotTypedE(session, cur, atkSlot, 3, 99);
         syncDynamicHpAuras(session, cur);
@@ -5063,9 +5088,8 @@ function executeAttackAction(session, cur, foe, action) {
         } else {
           let disc = 0;
           for (let s = 1; s < 4; s++) if (board[cur][s].occ && hasType(board[cur][s].card, 2)) {
-            if (board[cur][s].energy > 0) recordDiscardedSlotEnergies(session, cur, board[cur][s]);
-            recordDiscardCard(session, board[cur][s].card, cur);
-            board[cur][s] = makeEmptySlot(); disc++;
+            discardPokemonWithoutKo(session, cur, s);
+            disc++;
           }
           syncDynamicHpAuras(session, cur);
           rawD = ad + disc * b1;
@@ -5079,9 +5103,7 @@ function executeAttackAction(session, cur, foe, action) {
         } else {
           const bs = [1, 2, 3].find((s) => board[cur][s].occ && board[cur][s].card.stage === 0 && hasType(board[cur][s].card, 0));
           if (bs) {
-            if (board[cur][bs].energy > 0) recordDiscardedSlotEnergies(session, cur, board[cur][bs]);
-            recordDiscardCard(session, board[cur][bs].card, cur);
-            board[cur][bs] = makeEmptySlot();
+            discardPokemonWithoutKo(session, cur, bs);
             syncDynamicHpAuras(session, cur);
             rawD = ad + b1;
           }
@@ -5194,7 +5216,8 @@ function executeAttackAction(session, cur, foe, action) {
       } else if (b0 === 12) {
         directActive = false;
         const cand = [0, 1, 2, 3].filter((s) => board[foe][s].occ);
-        // b2 === 0: Active-only (Mismagius); b2 >= 1: any opponent Pokémon (Armaldo / Meowscarada ex)
+        // Mismagius targets the Pokémon. Armaldo and Meowscarada ex target the position.
+        session.delayedByPosition[foe] = b2 >= 1;
         if (manualPlayer && b2 >= 1 && cand.length >= 2) {
           session.pendingSlotPick = {
             kind: 'attack_delayed_target',
@@ -5213,6 +5236,7 @@ function executeAttackAction(session, cur, foe, action) {
           };
         } else {
           session.delayedSlot[foe] = 0;
+          if (b2 === 0) board[foe][0].delayedEffect = !blocksAttackEffects(board, foe, 0, stadium, turn);
           session.delayedDmg[foe] = b2 === 1 ? 9999 : b1;
         }
       } else if (b0 === 14) {
@@ -5295,11 +5319,8 @@ function executeAttackAction(session, cur, foe, action) {
       else if (b0 === 2) {
         // Guzzlord Breakcore / Scream Tail: DISCARD opponent's Active (not shuffle into deck!)
         const ok = (preOp20Flips || []).length > 0 && (preOp20Flips || []).every(Boolean);
-        if (ok && board[foe][0].occ) {
-          const bounced = board[foe][0].card;
-          if (board[foe][0].energy > 0) recordDiscardedSlotEnergies(session, foe, board[foe][0]);
-          recordDiscardCard(session, bounced, foe);
-          board[foe][0] = makeEmptySlot();
+        if (ok && board[foe][0].occ && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
+          discardPokemonWithoutKo(session, foe, 0);
           syncDynamicHpAuras(session, foe);
           if (countBench(board[foe]) > 0) {
             if (foe === 0 && !session.autoPromotePlayer) session.pendingPromoteSide = 0;
@@ -5355,7 +5376,9 @@ function executeAttackAction(session, cur, foe, action) {
       if (hasTool(board[foe][0], 6)) applyStatus(board, cur, 0, ST_POISON, stadium, turn, false);
       if (hasTool(board[foe][0], 26) && hasType(board[foe][0].card, 6) && session.hands[cur].length > 0) {
         const ri = session.rng.nextU32() % session.hands[cur].length;
-        session.libs[cur].push(session.hands[cur].splice(ri, 1)[0]);
+        const [returned] = session.hands[cur].splice(ri, 1);
+        pushLog(session, foe, `「暗黑吊墜」查看「${returned.name}」並洗回對手牌庫`, 'effect');
+        session.libs[cur].push(returned);
         shuffleArr(session.libs[cur], session.rng);
       }
       if (board[foe][0].counter > 0) atkSlot.hp -= board[foe][0].counter;
@@ -5952,7 +5975,7 @@ function executeAttackAction(session, cur, foe, action) {
         else if (p1 === 11 && board[foe][0].occ) {
           board[foe][0].vulnFoeNext = (board[foe][0].vulnFoeNext || 0) + p0;
           board[foe][0].vulnFoeTurn = turn;
-        } else if (p1 === 12 && board[foe][0].occ) board[foe][0].status |= ST_RETREAT_TRAP;
+        } else if (p1 === 12) atkSlot.status |= ST_RETREAT_TRAP;
       } else if (op === 15 && board[foe][0].occ && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
         if (p1 === 0) board[foe][0].weaken += p0;
         else if (p1 === 1) board[foe][0].status |= ST_OPP_MISS_FLIP;
@@ -6198,7 +6221,7 @@ function executeAttackAction(session, cur, foe, action) {
             for (let li = 0; li < session.libs[cur].length; li++) {
               const x = session.libs[cur][li];
               if (x.isPokemon !== 1 || isFossil(x)) continue;
-              if (p1 === 1 && aet < 8 && !hasType(x, aet)) continue;
+              if (p1 === 1 && aet < 10 && !hasType(x, aet)) continue;
               if (p1 === 2 && aaux && x.evolvesFromHash !== aaux) continue;
               matches.push(li);
             }
@@ -6264,13 +6287,13 @@ function executeAttackAction(session, cur, foe, action) {
         if (p0 === 1) atkSlot.status |= ST_CANT_ATK_SELF;
         else if (p0 === 2) atkSlot.status |= (atkIdx === 0 ? ST_CANT_USE_A1 : ST_CANT_USE_A2);
         else if (p0 === 3) resolvePostCoins({ count: 1 }, (fl) => { if (!fl[0] && board[cur][0].occ) board[cur][0].status |= ST_CANT_ATK_SELF; });
-        else if (p0 === 4) atkSlot.nextAtkMod = p1;
+        else if (p0 === 4) { atkSlot.nextAtkMod = p1; atkSlot.nextAtkModTurn = turn + 2; }
         else if (p0 === 5) {
           session.nextTeamBoost[cur] = p1;
           session.nextTeamBoostType[cur] = p2 === 1 ? aet : 255;
           session.nextTeamBoostTurn[cur] = turn;
         } else if (p0 === 6) atkSlot.stackBoost = Math.min(180, atkSlot.stackBoost + p1);
-        else if (p0 === 7) atkSlot.nextAtkMod = -p1;
+        else if (p0 === 7) { atkSlot.nextAtkMod = -p1; atkSlot.nextAtkModTurn = turn + 2; }
       }
     }
   } else if (missFlag === 0) {
@@ -6301,10 +6324,16 @@ function finishTurnCheckup(session) {
   const healBlocked = healingBlocked(board);
 
   session.sweetsUsedLast[cur] = session.sweetsUsedThisTurn;
+  for (const sl of board[cur]) {
+    if (sl.nextAtkModTurn <= turn) sl.nextAtkMod = 0;
+  }
   if (session.delayedSlot[cur] < 4 && session.delayedDmg[cur] > 0) {
     const ds = session.delayedSlot[cur], dd = session.delayedDmg[cur];
     session.delayedSlot[cur] = 4; session.delayedDmg[cur] = 0;
-    if (board[cur][ds].occ) {
+    const byPosition = session.delayedByPosition[cur];
+    session.delayedByPosition[cur] = false;
+    if (board[cur][ds].occ && (byPosition || board[cur][ds].delayedEffect)) {
+      board[cur][ds].delayedEffect = false;
       if (dd >= 9000) board[cur][ds].hp = 0; else board[cur][ds].hp -= dd;
       if (ds === 0) handleActiveKo(session, cur, foe, false, 0);
       else handleBenchKo(session, cur, foe, ds, false);

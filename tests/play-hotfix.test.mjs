@@ -287,6 +287,53 @@ test('Astonish reveals only the returned card and Puppy Pile reveals only matchi
   }
 });
 
+test('Retreat cancels delayed damage on the old active and triggers the opposing retreat trap', () => {
+  for (const id of ['A4a-033', 'B2-117']) {
+    for (const retreat of [false, true]) {
+      const s = game();
+      put(s, 0, 0, id, ['psychic', 'metal']);
+      const old = put(s, 1, 0, 'A1-183', ['fire', 'fire']);
+      const next = put(s, 1, 1, 'P-B-024');
+      act(s, 'attack');
+      const hp = old.hp;
+      if (retreat) act(s, 'retreat');
+      act(s, 'end_turn');
+      assert.equal(next.maxHp - next.hp, retreat && id === 'B2-117' ? 40 : 0);
+      if (retreat || id === 'B2-117') assert.equal(old.hp, hp);
+      else assert.equal(s.points[0], 1);
+    }
+  }
+});
+
+test('Wild Spin expires if the attacker passes its next turn', () => {
+  for (const skip of [true, false]) {
+    const s = game();
+    put(s, 0, 0, 'B1-134', ['fighting']);
+    const lead = put(s, 1, 0, 'P-B-024');
+    const bench = put(s, 1, 1, 'P-B-024');
+    act(s, 'attack');
+    act(s, 'end_turn');
+    if (skip) { act(s, 'end_turn'); act(s, 'end_turn'); }
+    act(s, 'attack');
+    assert.deepEqual([lead.maxHp - lead.hp, bench.maxHp - bench.hp], skip ? [40, 40] : [60, 60]);
+  }
+});
+
+test('Forced discard sends the whole evolution line and attached tools to discard without scoring', () => {
+  const s = game();
+  put(s, 0, 0, 'B2-109', Array(4).fill('darkness'));
+  const target = put(s, 1, 0, 'A1-003', ['water']);
+  target.prevCards = [card('A1-001'), card('A1-002')];
+  target.toolCard1 = card('A2-147');
+  put(s, 1, 1, 'A1-033');
+  s.rng.flipCoin = () => true;
+  act(s, 'attack');
+  assert.deepEqual(s.discards[1].map(c => c.cardId).sort(), ['A1-001', 'A1-002', 'A1-003', 'A2-147']);
+  assert.equal(s.discardedEnergies[1][2], 1);
+  assert.equal(s.points[0], 0);
+  assert.equal(s.board[1][0].card.cardId, 'A1-033');
+});
+
 test('Gale Thrust only counts a switch after Scizor evolves', () => {
   for (const id of ['A4-123','A4-180']) {
     for (const order of ['switch-first','evolve-first','no-switch']) {
