@@ -1965,7 +1965,7 @@ export function renderPlayArenaSection() {
   const activeReady = Boolean(s.board[0][0]?.occ);
 
   const slotUsableAbilities = selectedSlot != null ? (abilitiesBySlot.get(selectedSlot) || []) : [];
-  const slotAbilityUsed = selectedSlot != null && ((s.abilityUsedMask || 0) & (1 << selectedSlot)) !== 0;
+  const slotAbilityUsed = selectedSlot != null && s.board[0][selectedSlot]?.abilityUsedTurn === s.turn;
   const slotAbilityBtnsHtml = slotUsableAbilities.length
     ? slotUsableAbilities.map((ab) => {
         const abTitle = ab.card?.card?.abilities?.[0]?.name || selectedSlotCard?.abilities?.[0]?.name || '特性';

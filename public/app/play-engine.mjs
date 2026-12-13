@@ -1888,7 +1888,6 @@ export function createPlaySession({
     nextEnergyType: [pickDeckEtype(pDeck.energyMask, rng), pickDeckEtype(aDeck.energyMask, rng)],
     supporterUsed: false,
     retreated: false,
-    abilityUsedMask: 0,
     dmgBoost: 0,
     dmgBoostEx: 0,
     dmgBoostFire: 0,
@@ -2098,7 +2097,6 @@ function beginTurn(session, side) {
 
   session.supporterUsed = false;
   session.retreated = false;
-  session.abilityUsedMask = 0;
   session.dmgBoost = 0;
   session.dmgBoostEx = 0;
   session.dmgBoostFire = 0;
@@ -2176,7 +2174,7 @@ export function getLegalActions(session, side = session.cur) {
         const bc = board[side][s].card;
         const canT1 = s === 0 && abActive(board, side, 0, stadium, turn) && bc.abOp === 15 && bc.abVal === 1;
         if (!canT1 && (session.sideTurns[side] < 2 || board[side][s].turnPlaced >= turn)) continue;
-        if (side === 1 && abActive(board, side, s, stadium, turn) && bc.abOp === 3 && bc.abVal === 1 && !(session.abilityUsedMask & (1 << s))) continue;
+        if (side === 1 && abActive(board, side, s, stadium, turn) && bc.abOp === 3 && bc.abVal === 1 && board[side][s].abilityUsedTurn !== turn) continue;
         const evoOk = evoGroupMatches(c, bc);
         if (bc.stage + 1 === c.stage && evoOk) {
           actions.push({
@@ -2210,7 +2208,7 @@ export function getLegalActions(session, side = session.cur) {
         label: `捨棄化石（${fc.name}）`
       });
     }
-    if (!abActive(board, side, s, stadium, turn) || (session.abilityUsedMask & (1 << s))) continue;
+    if (!abActive(board, side, s, stadium, turn) || board[side][s].abilityUsedTurn === turn) continue;
     const ac = board[side][s].card;
     const op = ac.abOp, val = ac.abVal;
     let valid = false;
@@ -2844,7 +2842,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.card = evoCard;
   sl.hpAuraBonus = 0;
   sl.maxHp = evoCard.hp + bhp;
-  sl.hp = Math.max(10, sl.maxHp - dmgTaken);
+  sl.hp = sl.maxHp - dmgTaken;
   sl.status &= ~(ST_SWITCHED_IN | ST_SPECIAL_MASK | ST_CANT_RETREAT | ST_CANT_ATK_SELF | ST_CANT_ATK_OPP | ST_CANT_USE_A1 | ST_CANT_USE_A2 | ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP | ST_NO_ABILITY | ST_NO_ENERGY_ATTACH | ST_ATTACH_SLEEP | ST_RETREAT_TRAP);
   sl.weaken = 0;
   sl.costTax = 0;
@@ -2852,13 +2850,19 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.nextAtkMod = 0;
   sl.stackBoost = 0;
   sl.turnPlaced = session.turn;
-  session.abilityUsedMask &= ~(1 << slotIdx);
+  sl.abilityUsedTurn = null;
   pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${prevName}」進化成「${evoCard.name}」！`, 'evolve');
 
   syncDynamicHpAuras(session, side);
   cureImmuneStatuses(session, side);
 
   const foe = 1 - side;
+  // Only the evolved card's final HP bonuses count toward surviving evolution.
+  if (sl.hp <= 0) {
+    if (slotIdx === 0) handleActiveKo(session, side, foe, false);
+    else handleBenchKo(session, side, foe, slotIdx, false);
+    return;
+  }
   const healBlocked = healingBlocked(session.board);
   if (fromHand && evoCard.abOp === 5) {
     const v = evoCard.abVal;
@@ -3185,7 +3189,11 @@ export function applyPlayAction(session, side, action) {
       }
       const op = ac.abOp, val = ac.abVal, et = ac.abTrnEtype;
       const unlimitedAbility = side === 0 && ((op === 16 && val === 3) || (op === 14 && ((val >>> 8) & 0xff) === 5));
-      if (!unlimitedAbility) session.abilityUsedMask |= (1 << action.boardSlot);
+      // The slot object moves with the Pokémon when it switches or is promoted.
+      if (!unlimitedAbility) {
+        if (sl.abilityUsedTurn === session.turn) break;
+        sl.abilityUsedTurn = session.turn;
+      }
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}發動「${ac.name}」特性`, 'ability');
       if (op === 3) {
         if (val === 1) slotAddE(sl, et, 1);
@@ -5145,9 +5153,10 @@ function executeAttackAction(session, cur, foe, action) {
         } else missFlag = 1;
       } else if (b0 === 3) {
         if ((preOp20Flips || []).length >= 2 && preOp20Flips.every(Boolean)) { totalDmg = board[foe][0].hp; board[foe][0].hp = 0; } else missFlag = 1;
-      } else if (b0 === 4) {
-        const dealt = Math.max(10, Math.floor((board[foe][0].hp / 2) / 10) * 10);
-        board[foe][0].hp -= dealt; totalDmg = dealt; activeTookDmg = dealt > 0;
+      } else if (b0 === 4 && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
+        const hp = board[foe][0].hp;
+        board[foe][0].hp = Math.floor(hp / 20) * 10;
+        totalDmg = hp - board[foe][0].hp;
       } else if (b0 === 5) {
         if (preOp20Flips?.[0]) {
           const dealt = Math.max(0, board[foe][0].hp - 10);

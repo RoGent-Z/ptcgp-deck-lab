@@ -1219,6 +1219,13 @@ fn search_deck_to_hand(
 }
 
 #[inline(always)]
+fn blocks_attack_effects(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, turn: u8) -> bool {
+    let sl = &board[p][s];
+    !sl.occ || (sl.status & ST_INVULN) != 0 || sl.has_tool(15) ||
+        (ab_active(board, p, s, stadium, turn) && sl.card.ab_op == 11 && ((sl.card.ab_val >> 8) & 0xff) == 7)
+}
+
+#[inline]
 fn has_status_immunity(board: &[[Slot; 4]; 2], p: usize, s: usize, stadium: u8, turn: u8, by_attack: bool) -> bool {
     let sl = board[p][s];
     if !sl.occ { return true; }
@@ -3639,6 +3646,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 2 => {
                     let c = hands[cur][best_a];
                     let old_c = board[cur][best_b].card;
+                    let damage = board[cur][best_b].max_hp - board[cur][best_b].hp;
                     board[cur][best_b].has_prev = true;
                     board[cur][best_b].prev_card = old_c;
                     board[cur][best_b].card = c;
@@ -3650,11 +3658,22 @@ fn simulate_i32_impl<const RECORD: bool>(
                     sync_team_hp(&mut board, cur, stadium, turn);
                     cure_status_immunity_team(&mut board, cur, stadium, turn);
 
-                    let evo_trig = exec_on_evolve_ab5(
-                        &c, cur, foe, best_b, stadium, turn, heal_blocked, &mut guaranteed_heads,
-                        &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
-                        &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng,
-                    );
+                    // Preserve damage across changes in eligibility for HP bonuses.
+                    board[cur][best_b].hp = board[cur][best_b].max_hp - damage;
+                    let evo_trig = if board[cur][best_b].hp <= 0 {
+                        if best_b == 0 {
+                            handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                        } else {
+                            handle_bench_ko(cur, foe, best_b, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                        }
+                        0
+                    } else {
+                        exec_on_evolve_ab5(
+                            &c, cur, foe, best_b, stadium, turn, heal_blocked, &mut guaranteed_heads,
+                            &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
+                            &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng,
+                        )
+                    };
                     if RECORD { push_replay_step(turn, cur, 5, c.slot_id as i32, best_b as i32, evo_trig, &points, &board, &hand_len, &lib_len); }
                     let w_res = check_winner_tiebreak(&points, &board);
                     if w_res != 255 {
@@ -5603,7 +5622,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     op1_heads = heads;
                                     if heads == 0 && ((af & AF_FLIP_2_BOTH_TAILS_FAIL) != 0 || (af & AF_FLIP_3_ALL_TAILS_FAIL) != 0) {
                                         direct_active = false; miss_flag = 1; eff_tag = 30;
-                                    } else if heads > 0 && board[foe][0].energy > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) {
+                                    } else if heads > 0 && board[foe][0].energy > 0 && !blocks_attack_effects(&board, foe, 0, stadium, turn) {
                                         let d = slot_rem_rand_e_disc(&mut board[foe][0], heads, &mut rng, &mut ds.e_pack, &mut ds.e_c, foe);
                                         if d > 0 { eff_tag = 19; eff_num = d; }
                                     }
@@ -5633,7 +5652,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     1 => { total_dmg = board[foe][0].hp; board[foe][0].hp = 0; eff_tag = 25; }
                                     2 => {
                                         let ok = if b1 >= 2 { rng.flip_all_heads_reroll(&mut guaranteed_heads, &mut has_victini, 2) } else { rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) };
-                                        if ok && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
+                                        if ok && !blocks_attack_effects(&board, foe, 0, stadium, turn) {
                                             let fsl = board[foe][0];
                                             record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, foe, &fsl);
                                             if !fsl.card.is_fossil() { record_discard_card(&fsl.card, foe, &mut ds); }
@@ -5652,9 +5671,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         } else { miss_flag = 1; eff_tag = 30; }
                                     }
                                     4 => {
-                                        let cut = ((board[foe][0].hp / 2) / 10) * 10;
-                                        let dealt = cut.max(10);
-                                        board[foe][0].hp -= dealt; total_dmg = dealt; eff_tag = 25;
+                                        if !blocks_attack_effects(&board, foe, 0, stadium, turn) {
+                                            let hp = board[foe][0].hp;
+                                            board[foe][0].hp = (hp / 20) * 10;
+                                            total_dmg = hp - board[foe][0].hp; eff_tag = 25;
+                                        }
                                     }
                                     5 => {
                                         if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
@@ -5679,7 +5700,8 @@ fn simulate_i32_impl<const RECORD: bool>(
                             if invuln || (!ign_eff && ex_blk_now) || imm_basic || disguise || dodge {
                                 if disguise { board[foe][0].status |= ST_DISGUISE_USED; }
                                 total_dmg = 0;
-                                if invuln || imm_basic || disguise || dodge { miss_flag = 1; eff_tag = 29; }
+                                // Protection applies to this hit. Costs and effects on other targets still resolve.
+                                eff_tag = 29;
                             } else {
                                 let (mod_net, wb) = calc_passive_dmg_mods(
                                     &board, cur, foe, af, raw_d, dmg_boost, dmg_boost_fire, dmg_boost_ex, dmg_boost_ex_f,
@@ -5830,7 +5852,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         6 => { do_st = op1_heads >= 2; }
                                         7 => { do_st = op1_heads >= 1; }
-                                        8 => { do_st = false; if !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 { board[foe][0].status |= ST_ATTACH_SLEEP; } }
+                                        8 => { do_st = false; if !blocks_attack_effects(&board, foe, 0, stadium, turn) { board[foe][0].status |= ST_ATTACH_SLEEP; } }
                                         _ => {}
                                     }
                                     if do_st && board[foe][0].occ {
@@ -6058,7 +6080,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 11 => {
                                     // Discard Opponent Active Energy (modes 4 & 5 already ran in Phase 1!)
-                                    if p0 != 4 && p0 != 5 && board[foe][0].occ && board[foe][0].energy > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
+                                    if p0 != 4 && p0 != 5 && board[foe][0].occ && board[foe][0].energy > 0 && !blocks_attack_effects(&board, foe, 0, stadium, turn) {
                                         let mut disc = 0i32;
                                         match p0 {
                                             1 => {
@@ -6295,7 +6317,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 15 => {
                                     // Disrupt opponent attack (respects Clear Veil / Regice / Invuln!)
-                                    if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
+                                    if board[foe][0].occ && !blocks_attack_effects(&board, foe, 0, stadium, turn) {
                                         match p1 {
                                             0 => { board[foe][0].weaken += p0 as i16; eff_tag = 12; eff_num = p0; }
                                             1 => { board[foe][0].status |= ST_OPP_MISS_FLIP; eff_tag = 12; eff_num = 99; }
@@ -6364,7 +6386,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 17 => {
                                     // Opponent Locks / Disruption / Mill / Switch / Devolve
                                     match p0 {
-                                        1 => { if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 { board[foe][0].status |= ST_CANT_RETREAT; if eff_tag == 0 { eff_tag = 14; } } }
+                                        1 => { if board[foe][0].occ && !blocks_attack_effects(&board, foe, 0, stadium, turn) { board[foe][0].status |= ST_CANT_RETREAT; if eff_tag == 0 { eff_tag = 14; } } }
                                         2 => {
                                             let pick = best_bench_promote(&board[foe]);
                                             if pick < 4 { board[foe][0].status &= !ST_LEAVE_ACTIVE_CLEAR; board[foe][0].stack_boost = 0; board[foe][0].vuln_foe = 0; board[foe].swap(0, pick); board[foe][0].status &= !ST_HAS_ATTACKED; eff_tag = 15; }
@@ -6430,7 +6452,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         12 => {
                                             // Aerodactyl (p1=0: shuffle into deck) vs Fan Rotom (p1=1: return to hand); 0 Bench = attacker wins!
-                                            if board[foe][0].occ && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0
+                                            if board[foe][0].occ && !blocks_attack_effects(&board, foe, 0, stadium, turn)
                                                 && rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) {
                                                 let fsl = board[foe][0];
                                                 record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, foe, &fsl);
@@ -6490,7 +6512,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         17 => {
                                             // Celebi A4a-006: real devolve using prev_card (return highest evo to opp hand!)
-                                            if board[foe][0].occ && board[foe][0].card.stage > 0 && !has_status_immunity(&board, foe, 0, stadium, turn, true) && (board[foe][0].status & ST_INVULN) == 0 {
+                                            if board[foe][0].occ && board[foe][0].card.stage > 0 && !blocks_attack_effects(&board, foe, 0, stadium, turn) {
                                                 let dmg_on = (board[foe][0].max_hp - board[foe][0].hp).max(0);
                                                 if board[foe][0].has_prev {
                                                     let evo_c = board[foe][0].card;

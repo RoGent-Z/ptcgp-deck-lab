@@ -184,3 +184,52 @@ test('Blizzard applies protection to each defending Pokémon separately', () => 
   assert.equal(protectedSlot.hp, protectedSlot.maxHp);
   assert.equal(normal.hp, normal.maxHp - 10);
 });
+
+test('Evolution keeps accumulated damage when Starting Plains stops applying', () => {
+  for (const slot of [0, 1]) for (const damage of [60, 70]) {
+    const s = game();
+    s.points[1] = 2;
+    const horsea = put(s, 0, slot, 'A1-070');
+    s.hands[0].push(card('B2-154'), card('A1-071'));
+    act(s, 'trainer');
+    assert.equal(horsea.maxHp, 80);
+    horsea.hp -= damage;
+    act(s, 'evolve', a => a.boardSlot === slot);
+    assert.equal(s.points[1], damage === 70 ? 3 : 2);
+    assert.equal(s.winner, damage === 70 ? 1 : null);
+    if (damage === 60) assert.equal(s.board[0][slot].hp, 10);
+    else assert.equal(s.board[0][slot].occ, false);
+  }
+});
+
+test('Super Fang rounds the remaining HP down and respects effect protection', () => {
+  for (const id of ['A2-135', 'A2-177', 'B1-316']) {
+    for (const [hp, expected] of [[150, 70], [80, 40], [70, 30], [10, 0], [90, 90]]) {
+      const s = game();
+      put(s, 0, 0, id, ['fire', 'fire']);
+      put(s, 1, 0, hp === 90 ? 'A2-034' : 'P-B-024').hp = hp;
+      act(s, 'attack');
+      assert.equal(s.board[1][0].occ ? s.board[1][0].hp : 0, expected);
+      assert.equal(s.points[0], expected ? 0 : 3); // Mega Latios ex
+    }
+  }
+});
+
+test('A once-per-turn ability follows its Pokémon when two copies switch places', () => {
+  for (const side of [0, 1]) {
+    const s = game(side);
+    const first = put(s, side, 0, 'A1-098', ['grass', 'grass', 'grass']);
+    const second = put(s, side, 1, 'A1-098');
+    act(s, 'ability', a => a.boardSlot === 1);
+    act(s, 'retreat', a => a.benchSlot === 1);
+    const abilities = () => getLegalActions(s).filter(a => a.kind === 'ability').map(a => a.boardSlot);
+    assert.equal(second.energy, 1);
+    assert.deepEqual(abilities(), [1]);
+    const before = first.energy;
+    act(s, 'ability', a => a.boardSlot === 1);
+    assert.equal(first.energy, before + 1);
+    assert.deepEqual(abilities(), []);
+    s.turn += 2;
+    assert.deepEqual(abilities(), [0, 1]);
+  }
+});

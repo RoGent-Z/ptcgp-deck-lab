@@ -1114,6 +1114,12 @@ fn search_deck_to_hand(p: u32, mode: i32, h1: i32, h2: i32) -> bool {
   return false;
 }
 
+fn blocks_attack_effects(p: u32, s: u32, turn: i32) -> bool {
+  let sl = g.board[p][s];
+  if (sl.occ == 0 || (sl.status & ST_INVULN) != 0u || s_has_tool(sl, 15)) { return true; }
+  let c = wg_cards[sl.ci];
+  return ab_active(p, s, turn) && c_ab_op(c) == 11 && ((c.r18 >> 8u) & 255) == 7;
+}
 fn has_status_immunity(p: u32, s: u32, turn: i32, by_atk: bool) -> bool {
   let sl = g.board[p][s];
   if (sl.occ == 0) { return true; }
@@ -3126,15 +3132,21 @@ fn main(
         g.board[cur][best_b].ci = ci;
         g.board[cur][best_b].stage_ov = -1;
         g.board[cur][best_b].max_hp = c.r5;
-        g.board[cur][best_b].hp = max(10, c.r5 - dmg_taken);
-        g.board[cur][best_b].status = g.board[cur][best_b].status & (~ST_SPECIAL_MASK);
+        g.board[cur][best_b].hp = c.r5;
+        g.board[cur][best_b].status = g.board[cur][best_b].status & (~(ST_SPECIAL_MASK | ST_SWITCHED_IN));
         g.board[cur][best_b].turn_placed = turn_i;
         g.hand_len[cur] = g.hand_len[cur] - 1u;
         g.hands[cur][best_a] = g.hands[cur][g.hand_len[cur]];
         sync_ab(turn_i);
         sync_team_hp(cur, turn_i);
         cure_status_immunity_team(cur, turn_i);
-        exec_on_evolve_ab5(cur, foe, best_b, turn_i, heal_blocked, &guar_heads);
+        g.board[cur][best_b].hp = g.board[cur][best_b].max_hp - dmg_taken;
+        if (g.board[cur][best_b].hp <= 0) {
+          if (best_b == 0u) { _ = handle_active_ko(cur, foe, false, 0, turn_i); }
+          else { _ = handle_bench_ko(cur, foe, best_b, false, turn_i); }
+        } else {
+          exec_on_evolve_ab5(cur, foe, best_b, turn_i, heal_blocked, &guar_heads);
+        }
         let w_res = check_winner_tiebreak();
         if (w_res != 255u) { g.done = 1u; g.outcome = w_res; g.end_turn = turn; states_buf[slot] = g; return; }
       } else if (best_kind == 3u) {
@@ -4597,7 +4609,7 @@ fn main(
                 op1_heads = heads;
                 if (heads == 0 && ((af & AF_FLIP_2_BOTH_TAILS_FAIL) != 0 || (af & AF_FLIP_3_ALL_TAILS_FAIL) != 0)) {
                   direct_active = false; miss = true;
-                } else if (heads > 0 && g.board[foe][0].energy > 0 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                } else if (heads > 0 && g.board[foe][0].energy > 0 && !blocks_attack_effects(foe, 0u, turn_i)) {
                   slot_rem_rand_e_disc(foe, 0u, heads);
                 }
               }
@@ -4622,7 +4634,7 @@ fn main(
                 var ok = false;
                 if (b1 >= 2) { ok = flip_all_heads_reroll(2, &guar_heads, &has_victini); }
                 else { ok = flip_one_reroll(&guar_heads, &has_victini); }
-                if (ok && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                if (ok && !blocks_attack_effects(foe, 0u, turn_i)) {
                   let fsl = g.board[foe][0];
                   record_disc_slot_all_e(foe, fsl);
                   if (!c_is_fossil(wg_cards[fsl.ci])) { record_discard_card(foe, fsl.ci); }
@@ -4636,9 +4648,10 @@ fn main(
               } else if (b0 == 3) {
                 if (flip_all_heads_reroll(2, &guar_heads, &has_victini)) { total_dmg = g.board[foe][0].hp; g.board[foe][0].hp = 0; active_took_dmg = true; }
                 else { miss = true; }
-              } else if (b0 == 4) {
-                let cut = max(10, ((g.board[foe][0].hp / 2) / 10) * 10);
-                g.board[foe][0].hp = g.board[foe][0].hp - cut; total_dmg = cut; active_took_dmg = true;
+              } else if (b0 == 4 && !blocks_attack_effects(foe, 0u, turn_i)) {
+                let hp = g.board[foe][0].hp;
+                g.board[foe][0].hp = (hp / 20) * 10;
+                total_dmg = hp - g.board[foe][0].hp;
               } else if (b0 == 5) {
                 if (flip_one_reroll(&guar_heads, &has_victini)) {
                   let dealt = max(0, g.board[foe][0].hp - 10);
@@ -4661,7 +4674,7 @@ fn main(
             if (invuln || (!ign_eff && ex_blk_now) || imm_b || disg || dodge) {
               if (disg) { g.board[foe][0].status = g.board[foe][0].status | ST_DISGUISE_USED; }
               total_dmg = 0;
-              if (invuln || imm_b || disg || dodge) { miss = true; }
+              // The hit is blocked, but costs and effects on other targets still resolve.
             } else {
               let mod_net = calc_passive_dmg_mods(cur, foe, af, raw_d, dmg_boost, dmg_boost_fire, dmg_boost_ex, dmg_boost_ex_f, named_boost, named_h1, named_h2, named_flags, eevee_boost, cur_team_boost, cur_team_boost_type, turn_i);
               var df = max(0, raw_d + mod_net + cur_next_mod);
@@ -4785,7 +4798,7 @@ fn main(
                   }
                 } else if (p1 == 6) { do_st = op1_heads >= 2; }
                 else if (p1 == 7) { do_st = op1_heads >= 1; }
-                else if (p1 == 8) { do_st = false; if (!has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) { g.board[foe][0].status = g.board[foe][0].status | ST_ATTACH_SLEEP; } }
+                else if (p1 == 8) { do_st = false; if (!blocks_attack_effects(foe, 0u, turn_i)) { g.board[foe][0].status = g.board[foe][0].status | ST_ATTACH_SLEEP; } }
                 if (do_st && g.board[foe][0].occ == 1) { apply_status(foe, 0u, mask, turn_i, true); }
               }
               case 2: {
@@ -4922,11 +4935,11 @@ fn main(
                   }
                 } else if (p1 == 5) {
                   if (g.board[cur][0].energy > 0) { slot_rem_rand_e_disc(cur, 0u, 1); }
-                  if (g.board[foe][0].occ == 1 && g.board[foe][0].energy > 0 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) { slot_rem_rand_e_disc(foe, 0u, 1); }
+                  if (g.board[foe][0].occ == 1 && g.board[foe][0].energy > 0 && !blocks_attack_effects(foe, 0u, turn_i)) { slot_rem_rand_e_disc(foe, 0u, 1); }
                 }
               }
               case 11: {
-                if (p0 != 4 && p0 != 5 && g.board[foe][0].occ == 1 && g.board[foe][0].energy > 0 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                if (p0 != 4 && p0 != 5 && g.board[foe][0].occ == 1 && g.board[foe][0].energy > 0 && !blocks_attack_effects(foe, 0u, turn_i)) {
                   if (p0 == 1) {
                     if (aet < 8u) { slot_rem_typed_e_disc(foe, 0u, aet, 1); }
                     else { slot_rem_rand_e_disc(foe, 0u, 1); }
@@ -5068,7 +5081,7 @@ fn main(
                 else if (p1 == 8) { g.board[cur][0].status = g.board[cur][0].status | ST_INVULN; }
                 else if (p1 == 9) { if (flip_one_reroll(&guar_heads, &has_victini)) { g.board[cur][0].shield = g.board[cur][0].shield + p0; } }
                 else if (p1 == 10) { g.board[cur][0].shield = g.board[cur][0].shield - p0; }
-                else if (p1 == 11 && g.board[foe][0].occ == 1 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                else if (p1 == 11 && g.board[foe][0].occ == 1 && !blocks_attack_effects(foe, 0u, turn_i)) {
                   let cur_hi = g.board[foe][0].vuln_foe >> 16u;
                   let nxt_hi = min(65535u, cur_hi + u32(p0));
                   g.board[foe][0].vuln_foe = (g.board[foe][0].vuln_foe & 65535u) | (nxt_hi << 16u);
@@ -5076,7 +5089,7 @@ fn main(
                 else if (p1 == 12 && g.board[foe][0].occ == 1) { g.board[foe][0].status = g.board[foe][0].status | ST_RETREAT_TRAP; }
               }
               case 15: {
-                if (g.board[foe][0].occ == 1 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                if (g.board[foe][0].occ == 1 && !blocks_attack_effects(foe, 0u, turn_i)) {
                   if (p1 == 0) { g.board[foe][0].weaken = g.board[foe][0].weaken + p0; }
                   else if (p1 == 1) { g.board[foe][0].status = g.board[foe][0].status | ST_OPP_MISS_FLIP; }
                   else if (p1 == 2) { g.board[foe][0].status = g.board[foe][0].status | ST_PERM_MISS_FLIP; }
@@ -5130,7 +5143,7 @@ fn main(
                 }
               }
               case 17: {
-                if (p0 == 1 && g.board[foe][0].occ == 1 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) { g.board[foe][0].status = g.board[foe][0].status | ST_CANT_RETREAT; }
+                if (p0 == 1 && g.board[foe][0].occ == 1 && !blocks_attack_effects(foe, 0u, turn_i)) { g.board[foe][0].status = g.board[foe][0].status | ST_CANT_RETREAT; }
                 else if (p0 == 2 || (p0 == 3 && p1 == 1 && flip_one_reroll(&guar_heads, &has_victini))) {
                   let pk = best_bench_promote(foe);
                   if (pk < 4u) { g.board[foe][0].status = g.board[foe][0].status & (~ST_LEAVE_ACTIVE_CLEAR); g.board[foe][0].stack_boost = 0; g.board[foe][0].vuln_foe = 0u; let t = g.board[foe][0]; g.board[foe][0] = g.board[foe][pk]; g.board[foe][pk] = t; g.board[foe][0].status = g.board[foe][0].status & (~ST_HAS_ATTACKED); }
@@ -5170,7 +5183,7 @@ fn main(
                   }
                   if (moved) { shuffle_deck(foe); }
                 } else if (p0 == 12) {
-                  if (g.board[foe][0].occ == 1 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u && flip_one_reroll(&guar_heads, &has_victini)) {
+                  if (g.board[foe][0].occ == 1 && !blocks_attack_effects(foe, 0u, turn_i) && flip_one_reroll(&guar_heads, &has_victini)) {
                     let fsl = g.board[foe][0];
                     let bci = fsl.ci;
                     record_disc_slot_all_e(foe, fsl);
@@ -5203,7 +5216,7 @@ fn main(
                     g.stadium = 0; g.stadium_owner = 255u;
                     sync_ab(turn_i); sync_team_hp(0u, turn_i); sync_team_hp(1u, turn_i);
                   }
-                } else if (p0 == 17 && g.board[foe][0].occ == 1 && s_stage(g.board[foe][0]) > 0 && !has_status_immunity(foe, 0u, turn_i, true) && (g.board[foe][0].status & ST_INVULN) == 0u) {
+                } else if (p0 == 17 && g.board[foe][0].occ == 1 && s_stage(g.board[foe][0]) > 0 && !blocks_attack_effects(foe, 0u, turn_i)) {
                   let dmg_on = max(0, g.board[foe][0].max_hp - g.board[foe][0].hp);
                   if (g.board[foe][0].prev_ci < 41u) {
                     let top_ci = g.board[foe][0].ci;

@@ -107,3 +107,41 @@ test("Gale Thrust grants its bonus only if Scizor itself switched in", () => {
   }
   assert.deepEqual(seen, new Set(["A4-123", "A4-006", null]));
 });
+
+test("FastSim preserves damage through evolution and scores a lost HP bonus", () => {
+  const mine = deck(["A1-071", "A1-070", "B2-154"], "Fire");
+  // One of each Pokémon, so neither can be replaced by a second Horsea.
+  mine.packed.splice(3, 1);
+  mine.packed.splice(1, 1);
+  const filler = encodeCardForFastSim(byId.get("A3a-056"), 0, byId);
+  for (let i = 0; i < 2; i++) mine.packed.push({ ...filler, deckEnergyMask: mine.packed[0].deckEnergyMask });
+  const weights = policy({0:5,2:3,4:38,7:39,9:-80,13:7,14:6,17:-20,20:25});
+  const steps = replay(mine, deck(["A1-211"]), weights, Object.assign([...weights], {9:22}), 31, 1);
+  const i = steps.findIndex(s => s.actor === 0 && s.kind === 5 && s.cardIdx === 0);
+  assert.ok(i > 0);
+  assert.equal(steps[i-1].board[0].maxHp, 80);
+  assert.equal(steps[i-1].board[0].hp, 10);
+  assert.equal(steps[i].points[1], 1);
+  assert.equal(steps[i].board[0].hp, 0);
+});
+
+test("FastSim discards Charizard ex's two Fire Energy after a protected hit", () => {
+  const mine = deck(["A1-036", "A1-034", "A1-033", "A3-144"], "Fire");
+  const weights = policy({0:1,2:4,4:38,6:30,7:36,8:12,9:22,10:24,13:40,14:45,17:-30,19:22,20:20,21:20});
+  const steps = replay(mine, deck(["A2-042"], "Water"), weights, Object.assign([...weights], {2:18,6:10}), 3, 1);
+  const i = steps.findIndex(s => s.turn === 8 && s.kind === 10 && s.actor === 0);
+  assert.ok(i > 0);
+  assert.equal(mine.slots[steps[i].cardIdx], "A1-036");
+  assert.equal(steps[i].board[1].hp, steps[i-1].board[1].hp);
+  assert.equal(steps[i].board[0].energy, steps[i-1].board[0].energy - 2);
+});
+
+test("FastSim rounds the remaining HP down for Super Fang", () => {
+  for (const id of ["A2-135", "A2-177", "B1-316"]) {
+    const steps = replay(deck([id]), deck(["B2-109"]), policy({0:1,9:20,10:20,13:40,14:45}), policy({0:8}), 1, 1);
+    const i = steps.findIndex(s => !s.actor && s.kind === 10);
+    assert.ok(i > 0);
+    assert.equal(steps[i-1].board[1].hp, 150);
+    assert.equal(steps[i].board[1].hp, 70);
+  }
+});
