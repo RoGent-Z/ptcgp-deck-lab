@@ -1106,7 +1106,10 @@ function calcPassiveDmgMods(session, cur, foe, atkFlags, rawD) {
   } = session;
   const atkSlot = board[cur][0];
   const defSlot = board[foe][0];
-  const atkC = atkSlot.card;
+  // Dual Type grants a second type only while the ability works. Printed types persist.
+  const atkC = atkSlot.card.abOp === 22 && !abActive(board, cur, 0, stadium, turn)
+    ? { ...atkSlot.card, typeCode: ENERGY_KEYS.indexOf(atkSlot.card.card.types[0]), type2Code: 255 }
+    : atkSlot.card;
   const defC = defSlot.occ ? defSlot.card : null;
   const ignWeak = (atkFlags & AF_IGNORE_WEAKNESS) !== 0 || (defSlot.occ && (defSlot.status & ST_NO_WEAKNESS) !== 0);
   const ignEff = (atkFlags & AF_IGNORE_EFFECTS) !== 0;
@@ -2957,136 +2960,153 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
     else handleBenchKo(session, side, foe, slotIdx, false);
     return;
   }
-  const healBlocked = healingBlocked(session.board);
-  if (fromHand && evoCard.abOp === 5) {
-    const v = evoCard.abVal;
-    if (v === 1 && session.board[side][0].occ && hasType(session.board[side][0].card, 1)) {
-      slotAddE(session.board[side][0], evoCard.abTrnEtype, 1);
-      syncDynamicHpAuras(session, side);
-      cureImmuneStatuses(session, side);
-      pushLog(session, side, `進化特性為戰鬥場附著 1 顆[${ENERGY_ZH[evoCard.abTrnEtype] || '火'}]能量`, 'ability');
-      applyElectromagneticWall(session, side, 0);
-    } else if (v === 2) { drawOne(session, side); drawOne(session, side); }
-    else if (v === 3) {
-      const bs = [1, 2, 3].find((k) => !session.board[side][k].occ);
-      if (bs !== undefined) {
-        const li = session.libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === 1 && evoGroupMatches(evoCard, x));
-        if (li >= 0) {
-          const [cloneC] = session.libs[side].splice(li, 1);
-          session.board[side][bs] = { ...makeEmptySlot(), occ: true, card: cloneC, hp: cloneC.hp, maxHp: cloneC.hp, turnPlaced: session.turn };
-          syncDynamicHpAuras(session, side);
-        }
+  if (!fromHand || evoCard.abOp !== 5) return;
+  if (side === 0 && !session.autoPromotePlayer) {
+    const name = evoCard.card?.abilities?.[0]?.name || '進化特性';
+    session.pendingChoice = {
+      kind: 'evolution_ability',
+      sourceName: evoCard.name,
+      label: `「${evoCard.name}」已進化，是否使用特性「${name}」？`,
+      options: [{ id: 'activate', label: '使用特性' }, { id: 'skip', label: '不使用' }],
+      onSelect: (sess, choice) => {
+        if (choice === 'activate') resolveEvolutionAbility(sess, side, slotIdx, evoCard);
       }
-    } else if (v === 4 || v === 5) {
-      const dAmt = v === 5 ? 30 : 20;
-      if (session.board[foe][0].occ) {
-        session.board[foe][0].hp -= dAmt;
-        handleActiveKo(session, foe, side, false, 0);
-      }
-    } else if (v === 6) {
-      shuffleHandIntoDeck(session, foe);
-      const want = Math.max(1, 3 - session.points[foe]);
-      for (let k = 0; k < want; k++) drawOne(session, foe, true);
-    } else if (v === 7) {
-      // 伽勒爾喵頭目:抓取 — recover up to 2 random Tools from discard pile
-      let got = 0;
-      for (let k = 0; k < 2 && session.hands[side].length < 12; k++) {
-        const toolIdx = [];
-        for (let di = 0; di < session.discards[side].length; di++) {
-          if (isTool(session.discards[side][di])) toolIdx.push(di);
-        }
-        if (!toolIdx.length) break;
-        const pickDi = toolIdx[session.rng.nextU32() % toolIdx.length];
-        const rec = removeDiscardCardAt(session, side, pickDi);
-        if (rec) {
-          session.hands[side].push(rec);
-          got++;
-          pushLog(session, side, `${side === 0 ? '你' : 'AI '}透過「${evoCard.name}」從棄牌區回收道具「${rec.name}」`, 'ability');
-        }
-      }
-      void got;
-    } else if (v === 8 && session.board[foe][0].occ) {
-      const h = session.rng.flipCoin(session);
-      recordCoinBatch(session, side, evoCard.name, [h]);
-      if (h) applyStatus(session.board, foe, 0, ST_PARALYZE, session.stadium, session.turn, false);
-    } else if (v === 9) {
-      // 拉達:集寶 — inspect at most top 4 cards, take Items, shuffle remaining back into deck
-      const inspectN = Math.min(4, session.libs[side].length);
-      const top = [];
-      for (let k = 0; k < inspectN; k++) top.push(session.libs[side].pop());
-      for (const tc of top) {
-        if (isItem(tc) && session.hands[side].length < 12) session.hands[side].push(tc);
-        else if (session.libs[side].length < 20) session.libs[side].push(tc);
-      }
-      shuffleArr(session.libs[side], session.rng);
-    } else if (v === 10 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
-      discardRandomEnergy(session, [foe], 1, session.board[foe][0]);
-      syncDynamicHpAuras(session, foe);
-    } else if (v === 11 && session.hands[side].length < 12) {
-      const supIndices = [];
-      for (let i = 0; i < session.discards[side].length; i++) {
-        if (isSupporter(session.discards[side][i])) supIndices.push(i);
-      }
-      if (supIndices.length > 0) {
-        if (side === 0 && !session.autoPromotePlayer) {
-          session.pendingChoice = {
-            kind: 'discard_supporter_pick',
-            sourceName: evoCard.name,
-            label: `「${evoCard.name}」— 請從棄牌區選擇 1 張支援者卡加入手牌`,
-            options: supIndices.map((di) => ({
-              id: String(di),
-              label: session.discards[0][di].name,
-              cardId: session.discards[0][di].cardId
-            })),
-            onSelect: (sess, choiceId) => {
-              const pickIdx = Number(choiceId);
-              const recovered = removeDiscardCardAt(sess, 0, pickIdx);
-              if (recovered && sess.hands[0].length < 12) {
-                sess.hands[0].push(recovered);
-                pushLog(sess, 0, `透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
-              }
-            }
-          };
-        } else {
-          const recovered = removeDiscardCardAt(session, side, supIndices[supIndices.length - 1]);
-          if (recovered) {
-            session.hands[side].push(recovered);
-            pushLog(session, side, `${side === 0 ? '你' : 'AI '}透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
-          }
-        }
-      }
-    } else if (v === 12 && !healBlocked) {
-      const cand = [0, 1, 2, 3].filter((s) => session.board[side][s].occ && hasType(session.board[side][s].card, 2) && session.board[side][s].hp < session.board[side][s].maxHp);
-      if (cand.length > 0) {
-        if (side === 0 && !session.autoPromotePlayer && cand.length >= 2) {
-          session.pendingSlotPick = {
-            kind: 'evolve_heal_water',
-            sourceName: evoCard.name,
-            label: `「${evoCard.name}」— 請選擇 1 隻[水]寶可夢回復 60 HP`,
-            side: 0,
-            options: cand,
-            remaining: 1,
-            optional: false,
-            selectedSlots: [],
-            onEachPick: (sess, pickedSlot) => {
-              const tgt = sess.board[0][pickedSlot];
-              if (tgt?.occ) {
-                tgt.hp = Math.min(tgt.maxHp, tgt.hp + 60);
-                pushLog(sess, 0, `「${evoCard.name}」為「${tgt.card.name}」回復 60 HP`, 'heal');
-              }
-            }
-          };
-        } else {
-          const ts = cand[0];
-          session.board[side][ts].hp = Math.min(session.board[side][ts].maxHp, session.board[side][ts].hp + 60);
-          pushLog(session, side, `「${evoCard.name}」為「${session.board[side][ts].card.name}」回復 60 HP`, 'heal');
-        }
-      }
-    } else if (v === 13) applyStatus(session.board, foe, 0, ST_POISON | ST_BURN, session.stadium, session.turn, false);
-    else if (v === 14 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
-      slotMoveTypedE(session.board[foe][0], session.board[side][slotIdx], 255, 1);
-    } else if (v === 15) session.board[side][slotIdx].status |= ST_INVULN;
+    };
+    return;
   }
+  resolveEvolutionAbility(session, side, slotIdx, evoCard);
+}
+
+function resolveEvolutionAbility(session, side, slotIdx, evoCard) {
+  const foe = 1 - side;
+  const healBlocked = healingBlocked(session.board);
+  const v = evoCard.abVal;
+  if (v === 1 && session.board[side][0].occ && hasType(session.board[side][0].card, 1)) {
+    slotAddE(session.board[side][0], evoCard.abTrnEtype, 1);
+    syncDynamicHpAuras(session, side);
+    cureImmuneStatuses(session, side);
+    pushLog(session, side, `進化特性為戰鬥場附著 1 顆[${ENERGY_ZH[evoCard.abTrnEtype] || '火'}]能量`, 'ability');
+    applyElectromagneticWall(session, side, 0);
+  } else if (v === 2) { drawOne(session, side); drawOne(session, side); }
+  else if (v === 3) {
+    const bs = [1, 2, 3].find((k) => !session.board[side][k].occ);
+    if (bs !== undefined) {
+      const li = session.libs[side].findIndex((x) => x.isPokemon === 1 && x.stage === 1 && evoGroupMatches(evoCard, x));
+      if (li >= 0) {
+        const [cloneC] = session.libs[side].splice(li, 1);
+        session.board[side][bs] = { ...makeEmptySlot(), occ: true, card: cloneC, hp: cloneC.hp, maxHp: cloneC.hp, turnPlaced: session.turn };
+        syncDynamicHpAuras(session, side);
+      }
+    }
+  } else if (v === 4 || v === 5) {
+    const dAmt = v === 5 ? 30 : 20;
+    if (session.board[foe][0].occ) {
+      session.board[foe][0].hp -= dAmt;
+      handleActiveKo(session, foe, side, false, 0);
+    }
+  } else if (v === 6) {
+    shuffleHandIntoDeck(session, foe);
+    const want = Math.max(1, 3 - session.points[foe]);
+    for (let k = 0; k < want; k++) drawOne(session, foe, true);
+  } else if (v === 7) {
+    // 伽勒爾喵頭目:抓取 — recover up to 2 random Tools from discard pile
+    let got = 0;
+    for (let k = 0; k < 2 && session.hands[side].length < HAND_LIMIT; k++) {
+      const toolIdx = [];
+      for (let di = 0; di < session.discards[side].length; di++) {
+        if (isTool(session.discards[side][di])) toolIdx.push(di);
+      }
+      if (!toolIdx.length) break;
+      const pickDi = toolIdx[session.rng.nextU32() % toolIdx.length];
+      const rec = removeDiscardCardAt(session, side, pickDi);
+      if (rec) {
+        session.hands[side].push(rec);
+        got++;
+        pushLog(session, side, `${side === 0 ? '你' : 'AI '}透過「${evoCard.name}」從棄牌區回收道具「${rec.name}」`, 'ability');
+      }
+    }
+    void got;
+  } else if (v === 8 && session.board[foe][0].occ) {
+    const h = session.rng.flipCoin(session);
+    recordCoinBatch(session, side, evoCard.name, [h]);
+    if (h) applyStatus(session.board, foe, 0, ST_PARALYZE, session.stadium, session.turn, false);
+  } else if (v === 9) {
+    // 拉達:集寶 — inspect at most top 4 cards, take Items, shuffle remaining back into deck
+    const inspectN = Math.min(4, session.libs[side].length);
+    const top = [];
+    for (let k = 0; k < inspectN; k++) top.push(session.libs[side].pop());
+    for (const tc of top) {
+      if (isItem(tc) && session.hands[side].length < HAND_LIMIT) session.hands[side].push(tc);
+      else if (session.libs[side].length < 20) session.libs[side].push(tc);
+    }
+    shuffleArr(session.libs[side], session.rng);
+  } else if (v === 10 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
+    discardRandomEnergy(session, [foe], 1, session.board[foe][0]);
+    syncDynamicHpAuras(session, foe);
+  } else if (v === 11 && session.hands[side].length < HAND_LIMIT) {
+    const supIndices = [];
+    for (let i = 0; i < session.discards[side].length; i++) {
+      if (isSupporter(session.discards[side][i])) supIndices.push(i);
+    }
+    if (supIndices.length > 0) {
+      if (side === 0 && !session.autoPromotePlayer) {
+        session.pendingChoice = {
+          kind: 'discard_supporter_pick',
+          sourceName: evoCard.name,
+          label: `「${evoCard.name}」— 請從棄牌區選擇 1 張支援者卡加入手牌`,
+          options: supIndices.map((di) => ({
+            id: String(di),
+            label: session.discards[0][di].name,
+            cardId: session.discards[0][di].cardId
+          })),
+          onSelect: (sess, choiceId) => {
+            const pickIdx = Number(choiceId);
+            const recovered = removeDiscardCardAt(sess, 0, pickIdx);
+            if (recovered && sess.hands[0].length < HAND_LIMIT) {
+              sess.hands[0].push(recovered);
+              pushLog(sess, 0, `透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
+            }
+          }
+        };
+      } else {
+        const recovered = removeDiscardCardAt(session, side, supIndices[supIndices.length - 1]);
+        if (recovered) {
+          session.hands[side].push(recovered);
+          pushLog(session, side, `${side === 0 ? '你' : 'AI '}透過「${evoCard.name}」從棄牌區回收了「${recovered.name}」`, 'ability');
+        }
+      }
+    }
+  } else if (v === 12 && !healBlocked) {
+    const cand = [0, 1, 2, 3].filter((s) => session.board[side][s].occ && hasType(session.board[side][s].card, 2) && session.board[side][s].hp < session.board[side][s].maxHp);
+    if (cand.length > 0) {
+      if (side === 0 && !session.autoPromotePlayer && cand.length >= 2) {
+        session.pendingSlotPick = {
+          kind: 'evolve_heal_water',
+          sourceName: evoCard.name,
+          label: `「${evoCard.name}」— 請選擇 1 隻[水]寶可夢回復 60 HP`,
+          side: 0,
+          options: cand,
+          remaining: 1,
+          optional: false,
+          selectedSlots: [],
+          onEachPick: (sess, pickedSlot) => {
+            const tgt = sess.board[0][pickedSlot];
+            if (tgt?.occ) {
+              tgt.hp = Math.min(tgt.maxHp, tgt.hp + 60);
+              pushLog(sess, 0, `「${evoCard.name}」為「${tgt.card.name}」回復 60 HP`, 'heal');
+            }
+          }
+        };
+      } else {
+        const ts = cand[0];
+        session.board[side][ts].hp = Math.min(session.board[side][ts].maxHp, session.board[side][ts].hp + 60);
+        pushLog(session, side, `「${evoCard.name}」為「${session.board[side][ts].card.name}」回復 60 HP`, 'heal');
+      }
+    }
+  } else if (v === 13) applyStatus(session.board, foe, 0, ST_POISON | ST_BURN, session.stadium, session.turn, false);
+  else if (v === 14 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
+    slotMoveTypedE(session.board[foe][0], session.board[side][slotIdx], 255, 1);
+  } else if (v === 15) session.board[side][slotIdx].status |= ST_INVULN;
 }
 
 export function applyPlayAction(session, side, action) {

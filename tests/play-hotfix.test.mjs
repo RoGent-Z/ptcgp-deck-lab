@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
+import { applyPlayAction, applyPlayerChoice, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -61,6 +61,74 @@ test('Prank Spinner samples one card from the combined remaining hands, reveals 
     s.hands[side].push(card('B1-213'), card('A1-006'));
     act(s, 'trainer');
     assert.equal(s.libs[side].length, 3);
+  }
+});
+
+test('Hand evolution offers one choice before drawing and declining keeps the evolution', () => {
+  for (const decision of ['activate', 'skip', 'auto', 'ai']) {
+    const side = Number(decision === 'ai');
+    const s = game(side);
+    s.autoPromotePlayer = decision === 'auto';
+    put(s, side, 1, 'A1-206');
+    s.hands[side].push(card('A3b-034'));
+    act(s, 'evolve');
+    if (!side && !s.autoPromotePlayer) {
+      assert.equal(s.phase, 'need_choice');
+      assert.equal(s.libs[side].length, 2);
+      assert.equal(applyPlayerChoice(s, 'invalid'), false);
+      assert.equal(applyPlayerChoice(s, decision), true);
+      assert.equal(applyPlayerChoice(s, 'activate'), false);
+      assert.equal(s.phase, 'player_turn');
+    }
+    assert.equal(s.board[side][1].card.cardId, 'A3b-034');
+    assert.equal(s.hands[side].length, decision === 'skip' ? 0 : 2);
+  }
+});
+
+test('Dig Up leaves the second tool in the discard pile when the hand reaches ten', () => {
+  const s = game();
+  put(s, 0, 1, 'B2-110');
+  s.discards[0].push(card('A2-147'), card('A2-148'));
+  s.hands[0].push(card('B2-111'), ...Array.from({ length: 9 }, () => card('A1-001')));
+  act(s, 'evolve');
+  assert.ok(applyPlayerChoice(s, 'activate'));
+  assert.equal(s.hands[0].length, 10);
+  assert.equal(s.discards[0].length, 1);
+});
+
+test('Optional evolution precedes supporter selection and skipping never consumes a coin', () => {
+  const s = game();
+  put(s, 0, 1, 'A3-129');
+  s.discards[0].push(card('A4b-373'));
+  s.hands[0].push(card('B1-194'));
+  act(s, 'evolve');
+  assert.ok(applyPlayerChoice(s, 'activate'));
+  assert.equal(s.pendingChoice.kind, 'discard_supporter_pick');
+  assert.ok(applyPlayerChoice(s, '0'));
+  assert.equal(s.hands[0][0].cardId, 'A4b-373');
+  put(s, 0, 2, 'A1-094');
+  s.hands[0].push(card('B4-050'));
+  s.rng.flipCoin = () => assert.fail('Skipped Evoshock must not flip');
+  act(s, 'evolve');
+  assert.ok(applyPlayerChoice(s, 'skip'));
+  assert.equal(s.board[1][0].status, 0);
+});
+
+test('Budew suppresses the ability-granted Fighting type but keeps printed dual types', () => {
+  for (const id of ['B3-051', 'B3-113', 'C1-042']) {
+    for (const suppressed of [true, false]) {
+      const s = game(1);
+      const attacker = put(s, 0, 0, id, Array(3).fill(cardById.get(id).types[0]));
+      put(s, 1, 0, 'B3-013');
+      const target = put(s, 1, 1, id === 'C1-042' ? 'B2-066' : 'B1-085');
+      act(s, suppressed ? 'attack' : 'end_turn');
+      act(s, 'end_turn');
+      act(s, 'retreat', a => a.benchSlot === 1);
+      act(s, 'end_turn');
+      act(s, 'attack', a => a.atkIdx === 0);
+      const weak = id === 'C1-042' || !suppressed;
+      assert.equal(target.maxHp - target.hp, attacker.card.a1Dmg + (weak ? 20 : 0));
+    }
   }
 });
 
