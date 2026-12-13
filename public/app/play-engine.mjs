@@ -389,6 +389,31 @@ function slotAddE(sl, etype, n = 1) {
   if (etype >= 0 && etype < 8) setSlotEnergyCount(sl, etype, slotEnergyCount(sl, etype) + added);
 }
 
+function resolveZoneAttachment(session, side, slot, etype) {
+  const { board, libs } = session;
+  const foe = 1 - side;
+  const sl = board[side][slot];
+  if (abActive(board, side, slot, session.stadium, session.turn) && sl.card.abOp === 7 && (sl.card.abTrnEtype === 255 || sl.card.abTrnEtype === etype)) {
+    const av = sl.card.abVal;
+    if (av < 100 && board[foe][0].occ) {
+      board[foe][0].hp -= av;
+      pushLog(session, side, `「${sl.card.name}」特性造成對手戰鬥寶可夢 ${av} 點傷害！`, 'ability');
+      handleActiveKo(session, foe, side, false, 0);
+    } else if (av >= 100 && av < 200 && !healingBlocked(board)) {
+      sl.hp = Math.min(sl.maxHp, sl.hp + (av - 100));
+    } else if (av === 200 && slot === 0) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
+    else if (av === 201) {
+      const matches = libs[side].filter((evc) => evc.isPokemon === 1 && evc.stage === sl.card.stage + 1 && evoGroupMatches(evc, sl.card));
+      if (matches.length) {
+        const chosen = matches[session.rng.nextU32() % matches.length];
+        libs[side].splice(libs[side].indexOf(chosen), 1);
+        applyEvolutionToSlot(session, side, slot, chosen, false);
+      }
+    }
+  }
+  if (board[side][slot] === sl) applyElectromagneticWall(session, side, slot);
+}
+
 // Only Energy Zone attachments trigger Electromagnetic Wall, not transfers
 // or recovery from the discard pile. Resolve the attachment before damage.
 function applyElectromagneticWall(session, side, slot) {
@@ -2335,7 +2360,7 @@ export function getLegalActions(session, side = session.cur) {
     } else if (op === 14) {
       const mode = (val >>> 8) & 0xff;
       if (mode === 6) valid = board[side][0].occ && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
-      else if (!healBlocked) {
+      else if (!healBlocked || mode === 4 || mode === 5) {
         if (mode === 0) valid = board[side][0].occ && board[side][0].hp < board[side][0].maxHp;
         else if (mode === 1) {
           targets = [0, 1, 2, 3].filter((k) => board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
@@ -2346,7 +2371,7 @@ export function getLegalActions(session, side = session.cur) {
         } else if (mode === 3) {
           targets = [0, 1, 2, 3].filter((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
           valid = targets.length > 0;
-        } else if (mode === 4) valid = s > 0 && board[side][0].occ && board[side][0].hp < board[side][0].maxHp && board[side][s].hp > 10;
+        } else if (mode === 4) valid = s > 0 && board[side][0].occ && board[side][0].hp < board[side][0].maxHp && board[side][s].hp > 0;
         else if (mode === 5) {
           targets = [0, 1, 2, 3].filter((k) => k !== s && board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
           valid = board[side][s].hp > 0 && targets.length > 0;
@@ -2986,7 +3011,7 @@ function resolveEvolutionAbility(session, side, slotIdx, evoCard) {
     syncDynamicHpAuras(session, side);
     cureImmuneStatuses(session, side);
     pushLog(session, side, `進化特性為戰鬥場附著 1 顆[${ENERGY_ZH[evoCard.abTrnEtype] || '火'}]能量`, 'ability');
-    applyElectromagneticWall(session, side, 0);
+    resolveZoneAttachment(session, side, 0, evoCard.abTrnEtype);
   } else if (v === 2) { drawOne(session, side); drawOne(session, side); }
   else if (v === 3) {
     const bs = [1, 2, 3].find((k) => !session.board[side][k].occ);
@@ -3319,7 +3344,7 @@ export function applyPlayAction(session, side, action) {
         else if (val === 4) { slotAddE(sl, et, 1); endTurnNow = true; pushLog(session, side, '「破空吶喊」附著 [超] 能量後直接結束回合', 'ability'); }
         if (val === 1 || val === 3 || val === 4) {
           syncDynamicHpAuras(session, side);
-          applyElectromagneticWall(session, side, action.boardSlot);
+          resolveZoneAttachment(session, side, action.boardSlot, et);
         }
       } else if (op === 4) {
         if (val === 2 && board[side][0].occ) {
@@ -3330,12 +3355,12 @@ export function applyPlayAction(session, side, action) {
           if (tSlot != null && board[side][tSlot]?.occ) {
             slotAddE(board[side][tSlot], 0, 1);
             syncDynamicHpAuras(session, side);
-            applyElectromagneticWall(session, side, tSlot);
+            resolveZoneAttachment(session, side, tSlot, 0);
           }
         } else if (board[side][0].occ && (et >= 8 || hasType(board[side][0].card, et))) {
           slotAddE(board[side][0], et, 1);
           syncDynamicHpAuras(session, side);
-          applyElectromagneticWall(session, side, 0);
+          resolveZoneAttachment(session, side, 0, et);
         }
       } else if (op === 8) {
         const dmgS = val & 0xff;
@@ -3377,13 +3402,13 @@ export function applyPlayAction(session, side, action) {
             syncDynamicHpAuras(session, side);
           }
         } else if (mode === 4 && board[side][0].occ && action.boardSlot > 0) {
-          const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, 30, sl.hp));
+          const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, 30));
           board[side][0].hp += mv; sl.hp -= mv;
           if (sl.hp <= 0) handleBenchKo(session, side, foe, action.boardSlot, false);
         } else if (mode === 5) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => k !== action.boardSlot && board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
           if (ts != null && ts !== action.boardSlot && board[side][ts]?.occ) {
-            const mv = Math.max(0, Math.min(board[side][ts].maxHp - board[side][ts].hp, sl.hp));
+            const mv = Math.max(0, board[side][ts].maxHp - board[side][ts].hp);
             board[side][ts].hp += mv; sl.hp -= mv;
             if (sl.hp <= 0) {
               if (action.boardSlot === 0) handleActiveKo(session, side, foe, false, 0);
@@ -4193,8 +4218,11 @@ export function applyPlayAction(session, side, action) {
         } else if (sub === 20) {
           const ts = c.trnVal === 1 ? 0 : (action.targetSlot != null ? action.targetSlot : (action.targets?.[0] ?? 0));
           if (board[side][ts]?.occ) {
-            const bounced = board[side][ts].card;
-            if (board[side][ts].energy > 0) recordDiscardedSlotEnergies(session, side, board[side][ts]);
+            const source = board[side][ts];
+            const line = [source.card, ...(source.prevCards || [])];
+            if (source.energy > 0) recordDiscardedSlotEnergies(session, side, source);
+            recordDiscardCard(session, source.toolCard1, side);
+            recordDiscardCard(session, source.toolCard2, side);
             board[side][ts] = makeEmptySlot();
             if (ts === 0) {
               if (side === 0 && !session.autoPromotePlayer && countBench(board[0]) >= 2) {
@@ -4205,9 +4233,15 @@ export function applyPlayAction(session, side, action) {
               }
             }
             if (c.trnVal === 4) {
-              libs[side].push(bounced);
+              libs[side].push(...line);
               shuffleArr(libs[side], session.rng);
-            } else if (hands[side].length < 12) hands[side].push(bounced);
+            } else {
+              for (const returned of line) {
+                if (hands[side].length < HAND_LIMIT) hands[side].push(returned);
+                else recordDiscardCard(session, returned, side);
+              }
+            }
+            syncDynamicHpAuras(session, side);
           }
         }
       } else if (c.trnKind === 4) {
@@ -4291,7 +4325,7 @@ export function applyPlayAction(session, side, action) {
               syncDynamicHpAuras(session, side);
               cureImmuneStatuses(session, side);
               pushLog(session, side, `小霞擲出 ${h} 次正面，附加 ${h} 顆[水]能量給「${board[side][ts].card.name}」！`, 'energy');
-              applyElectromagneticWall(session, side, ts);
+              resolveZoneAttachment(session, side, ts, 2);
             } else pushLog(session, side, '小霞擲出反面，未附著能量', 'energy');
           });
         } else if (sub === 6) {
@@ -4302,7 +4336,7 @@ export function applyPlayAction(session, side, action) {
               syncDynamicHpAuras(session, side);
               cureImmuneStatuses(session, side);
               pushLog(session, side, `「${c.name}」為「${board[side][bs].card.name}」附著了 1 顆[雷]能量`, 'energy');
-              applyElectromagneticWall(session, side, bs);
+              resolveZoneAttachment(session, side, bs, 3);
             }
           });
         } else if (sub === 7) {
@@ -4312,7 +4346,7 @@ export function applyPlayAction(session, side, action) {
             syncDynamicHpAuras(session, side);
             cureImmuneStatuses(session, side);
             pushLog(session, side, `「${c.name}」為「${board[side][s].card.name}」附著了 1 顆[無色]能量`, 'energy');
-            applyElectromagneticWall(session, side, s);
+            resolveZoneAttachment(session, side, s, 9);
           }
         } else if (sub === 8 && board[side][0].occ && hasType(board[side][0].card, 1)) {
           const drawn = takeDiscardedEnergy(session, side, 1, 1);
@@ -4483,21 +4517,7 @@ export function applyPlayAction(session, side, action) {
       cureImmuneStatuses(session, side);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}為「${sl.card.name}」附著了 1 顆[${ENERGY_ZH[action.etype]}]能量`, 'energy');
       if (action.boardSlot === 0 && (sl.status & ST_ATTACH_SLEEP)) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
-      if (abActive(board, side, action.boardSlot, session.stadium, session.turn) && sl.card.abOp === 7 && (sl.card.abTrnEtype === 255 || sl.card.abTrnEtype === action.etype)) {
-        const av = sl.card.abVal;
-        if (av < 100 && board[foe][0].occ) {
-          board[foe][0].hp -= av;
-          pushLog(session, side, `「${sl.card.name}」特性造成對手戰鬥寶可夢 ${av} 點傷害！`, 'ability');
-          handleActiveKo(session, foe, side, false, 0);
-        } else if (av >= 100 && av < 200 && !healBlocked) {
-          sl.hp = Math.min(sl.maxHp, sl.hp + (av - 100));
-        } else if (av === 200 && action.boardSlot === 0) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
-        else if (av === 201) {
-          const li = libs[side].findIndex((evc) => evc.isPokemon === 1 && evc.stage === sl.card.stage + 1 && evoGroupMatches(evc, sl.card));
-          if (li >= 0) applyEvolutionToSlot(session, side, action.boardSlot, libs[side].splice(li, 1)[0], false);
-        }
-      }
-      applyElectromagneticWall(session, side, action.boardSlot);
+      resolveZoneAttachment(session, side, action.boardSlot, action.etype);
       break;
     }
     case 'retreat': {
@@ -6296,7 +6316,7 @@ function finishTurnCheckup(session) {
     for (let s = 0; s < 4; s++) {
       if (board[cur][s].occ && abActive(board, cur, s, stadium, turn) && board[cur][s].card.abOp === 9 && board[cur][s].card.abVal === 5) {
         slotAddE(board[cur][s], 3, 1);
-        applyElectromagneticWall(session, cur, s);
+        resolveZoneAttachment(session, cur, s, 3);
       }
     }
   }

@@ -132,6 +132,76 @@ test('Budew suppresses the ability-granted Fighting type but keeps printed dual 
   }
 });
 
+test('Ignition and Psy Shadow trigger the receiving Pokémon only on Energy Zone attachments', () => {
+  for (const activate of [true, false]) {
+    const s = game();
+    const target = put(s, 0, 0, 'C1-018');
+    put(s, 0, 1, 'A1-033');
+    s.hands[0].push(card('B1a-012'));
+    const enemy = s.board[1][0];
+    act(s, 'evolve');
+    assert.ok(applyPlayerChoice(s, activate ? 'activate' : 'skip'));
+    assert.equal(target.energy, Number(activate));
+    assert.equal(enemy.maxHp - enemy.hp, activate ? 30 : 0);
+  }
+  const s = game();
+  const target = put(s, 0, 0, 'P-A-037');
+  target.hp -= 40;
+  put(s, 0, 1, 'A1-132');
+  act(s, 'ability', a => a.boardSlot === 1);
+  assert.equal(target.hp, target.maxHp - 20);
+  assert.deepEqual(decodeSlotEnergyList(target), ['psychic']);
+});
+
+test('Koga returns the entire evolution line, discards tools and energy, and awards no points', () => {
+  const s = game();
+  const source = put(s, 0, 0, 'A1-174', ['grass']);
+  const basic = source.card;
+  const evolved = card('A1-175');
+  const cape = card('A2-147');
+  put(s, 0, 1, 'A1-033');
+  s.hands[0].push(evolved, cape, card('A1-222'));
+  act(s, 'evolve');
+  act(s, 'trainer', a => a.uid === cape.uid);
+  act(s, 'trainer', a => a.card.cardId === 'A1-222');
+  assert.deepEqual(s.hands[0].map(c => c.uid).sort(), [basic.uid, evolved.uid].sort());
+  assert.equal(s.discards[0].filter(c => c.uid === cape.uid).length, 1);
+  assert.equal(s.discardedEnergies[0][0], 1);
+  assert.equal(s.board[0][0].card.cardId, 'A1-033');
+  assert.equal(s.points[1], 0);
+});
+
+test('Damage transfer completes before knocking out the recipient', () => {
+  for (const id of ['A2-072', 'B3-073']) {
+    const s = game();
+    const active = s.board[0][0];
+    active.hp -= 50;
+    const receiver = put(s, 0, 1, id);
+    receiver.hp = 10;
+    act(s, 'ability', a => a.boardSlot === 1);
+    assert.equal(active.maxHp - active.hp, id === 'A2-072' ? 0 : 20);
+    assert.ok(!s.board[0][1].occ);
+    assert.equal(s.points[1], 1);
+    assert.ok(s.discards[0].includes(receiver.card));
+  }
+});
+
+test('Porygon2 chooses among matching evolution cards and keeps unrelated cards in the deck', () => {
+  const outcomes = new Set();
+  for (const roll of [0, 1]) {
+    const s = game();
+    put(s, 0, 0, 'A4-136');
+    s.libs[0] = [card('A4-137'), card('A1-001'), card('A2-129')];
+    s.rng.nextU32 = () => roll;
+    act(s, 'attach_energy', a => a.boardSlot === 0);
+    outcomes.add(s.board[0][0].card.cardId);
+    assert.equal(s.libs[0].length, 2);
+    assert.ok(s.libs[0].some(c => c.cardId === 'A1-001'));
+    assert.equal(s.board[0][0].energy, 1);
+  }
+  assert.deepEqual(outcomes, new Set(['A2-129', 'A4-137']));
+});
+
 test('Gale Thrust only counts a switch after Scizor evolves', () => {
   for (const id of ['A4-123','A4-180']) {
     for (const order of ['switch-first','evolve-first','no-switch']) {
