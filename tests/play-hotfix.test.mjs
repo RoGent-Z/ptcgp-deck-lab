@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, applyPlayerChoice, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_POISON } from '../public/app/play-engine.mjs';
+import { applyPlayAction, applyPlayerChoice, applyPlayerEnergyPick, applyPlayerSlotPick, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_POISON } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -332,6 +332,90 @@ test('Forced discard sends the whole evolution line and attached tools to discar
   assert.equal(s.discardedEnergies[1][2], 1);
   assert.equal(s.points[0], 0);
   assert.equal(s.board[1][0].card.cardId, 'A1-033');
+});
+
+test('Penny and Smeargle copy the effect without moving the opposing supporter or playing it twice', () => {
+  for (const source of ['B2-130', 'A3b-069']) {
+    for (const id of ['A2-150', 'A1-220']) {
+      const s = game();
+      const smeargle = source === 'B2-130';
+      const zone = smeargle ? s.hands[1] : s.libs[1];
+      const copied = card(id);
+      zone.push(copied);
+      const water = put(s, 0, 1, 'A1-053');
+      const target = put(s, 1, 1, 'A1-001');
+      target.hp -= 10;
+      let heads = true;
+      s.rng.flipCoin = () => { const result = heads; heads = false; return result; };
+      if (smeargle) { put(s, 0, 0, source); act(s, 'ability'); }
+      else { s.hands[0].push(card(source)); act(s, 'trainer'); }
+      assert.equal(s.hands[0].length, 0);
+      assert.equal(s.supporterUsed, !smeargle);
+      assert.equal(s.board[1][0] === target, id === 'A2-150');
+      assert.deepEqual(decodeSlotEnergyList(water), id === 'A1-220' ? ['water'] : []);
+      assert.ok(zone.includes(copied));
+      assert.ok(!s.discards.flat().includes(copied));
+    }
+  }
+});
+
+test('Dragonair offers both discarded types and recovers only the chosen energy', () => {
+  const s = game();
+  put(s, 0, 1, 'B4-117');
+  s.discardedEnergies[0][1] = s.discardedEnergies[0][2] = 1;
+  act(s, 'ability');
+  assert.ok(applyPlayerChoice(s, '2'));
+  assert.deepEqual(decodeSlotEnergyList(s.board[0][0]), ['water']);
+  assert.equal(s.discardedEnergies[0][1], 1);
+  assert.equal(s.discardedEnergies[0][2], 0);
+});
+
+test('Hiker changes only the selected top cards in the requested order', () => {
+  const s = game();
+  put(s, 0, 0, 'A1-150');
+  put(s, 0, 1, 'A1-150');
+  s.hands[0].push(card('A4-161'));
+  const old = [...s.libs[0]];
+  act(s, 'trainer');
+  assert.ok(applyPlayerChoice(s, String(old[0].uid)));
+  assert.deepEqual(s.libs[0], old.reverse());
+  assert.equal(s.phase, 'player_turn');
+});
+
+test('Swanna passes the whole group to one recipient and Regice moves two random energy', () => {
+  for (const id of ['A4-063', 'B3-045']) {
+    const retained = new Set();
+    for (let roll = 0; roll < 6; roll++) {
+      const s = game();
+      const lead = put(s, 0, 0, id, ['fire', 'water', 'lightning']);
+      put(s, 0, 1, 'A1-001');
+      const chosen = put(s, 0, 2, 'A1-033');
+      put(s, 1, 0, 'P-B-024');
+      s.rng.nextU32 = () => roll;
+      act(s, 'attack');
+      assert.ok(applyPlayerEnergyPick(s, 2));
+      assert.ok(!applyPlayerEnergyPick(s, 1));
+      assert.equal(chosen.energy, id === 'A4-063' ? 3 : 2);
+      assert.equal(chosen.energy + lead.energy, 3);
+      for (const e of decodeSlotEnergyList(lead)) retained.add(e);
+    }
+    assert.equal(retained.size, id === 'A4-063' ? 0 : 3);
+  }
+});
+
+test('Delcatty allows selecting the type after choosing source and recipient', () => {
+  const s = game();
+  put(s, 0, 0, 'B4-135', ['water', 'fire']);
+  const from = put(s, 0, 1, 'A1-001', ['fire', 'water']);
+  const to = put(s, 0, 2, 'A1-033');
+  act(s, 'attack');
+  assert.ok(applyPlayerSlotPick(s, 0, 1));
+  assert.ok(applyPlayerSlotPick(s, 0, 2));
+  assert.equal(to.energy, 0);
+  assert.ok(applyPlayerChoice(s, '2'));
+  assert.deepEqual(decodeSlotEnergyList(from), ['fire']);
+  assert.deepEqual(decodeSlotEnergyList(to), ['water']);
+  assert.equal(s.pendingSlotPick.kind, 'energy_mix_src');
 });
 
 test('Gale Thrust only counts a switch after Scizor evolves', () => {

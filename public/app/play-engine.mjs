@@ -491,6 +491,25 @@ function cardMaxReqT(c, t) {
   return Math.max(r1, r2);
 }
 
+function moveOneEnergy(src, dst, type) {
+  if (type < 8) return slotMoveTypedE(src, dst, type, 1);
+  if (type !== 9 || !decodeSlotEnergyList(src).includes('colorless')) return 0;
+  src.energy--;
+  slotAddE(dst, 9, 1);
+  return 1;
+}
+
+function moveRandomEnergy(session, src, dst, count) {
+  let moved = 0;
+  while (moved < count && src.energy > 0) {
+    const pool = decodeSlotEnergyList(src);
+    const type = ENERGY_KEYS.indexOf(pool[session.rng.nextU32() % pool.length]);
+    if (!moveOneEnergy(src, dst, type)) break;
+    moved++;
+  }
+  return moved;
+}
+
 function slotMoveTypedE(src, dst, etype, maxN) {
   if (maxN <= 0 || src.energy === 0) return 0;
   if (etype < 8) {
@@ -2741,13 +2760,13 @@ export function getLegalActions(session, side = session.cur) {
     }
   }
 
-  // 4.5 Manual Once-Per-Turn Active Stadium (Human player)
-  if (side === 0 && !session.stadiumUsedThisTurn && [1, 9, 10, 11, 12, 13, 14].includes(stadium)) {
+  // The other AI stadium effects run automatically at turn start.
+  if (!session.stadiumUsedThisTurn && (side === 0 ? [1, 9, 10, 11, 12, 13, 14] : [1, 14]).includes(stadium)) {
     let stOk = false;
     if (stadium === 1) stOk = !energyAttached && turnEnergyType < 8; // 虹色洞窟
     else if (stadium === 9 || stadium === 10 || stadium === 11 || stadium === 12) stOk = libs[0].length > 0;
     else if (stadium === 13) stOk = hands[0].some((x) => x.isPokemon === 1 && x.stage === 0 && !isFossil(x)) && libs[0].length > 0; // 第零區
-    else if (stadium === 14) stOk = hands[0].length > 0 && libs[0].length > 0; // 兒童房
+    else if (stadium === 14) stOk = hands[side].length > 0 && libs[side].length > 0; // 兒童房
     if (stOk) {
       actions.push({
         kind: 'use_stadium',
@@ -2965,6 +2984,59 @@ export function getRecommendedAction(session, side = session.cur, weights = sess
     if (sc > bestScore) { bestScore = sc; best = act; }
   }
   return best;
+}
+
+function chooseEnergyType(session, name, available, resolve) {
+  const types = [...new Set(available)];
+  if (!types.length) return;
+  if (types.length === 1 || session.autoPromotePlayer) return resolve(session, types[0]);
+  session.pendingChoice = {
+    kind: 'energy_type', sourceName: name, label: `「${name}」— 請選擇能量屬性`,
+    options: types.map(t => ({ id: String(t), label: ENERGY_ZH[t], energyKey: ENERGY_KEYS[t] })),
+    onSelect: (sess, choice) => resolve(sess, Number(choice))
+  };
+}
+
+function reorderTop(session, side, owner, count, name) {
+  const deck = session.libs[owner];
+  const top = count > 0 ? deck.slice(-count).reverse() : [];
+  if (!top.length || side !== 0) return;
+  pushLog(session, side, `「${name}」查看牌庫上方：${top.map(x => x.name).join('、')}`, 'trainer');
+  if (top.length < 2 || session.autoPromotePlayer) return;
+  const ordered = [];
+  const prompt = sess => {
+    sess.pendingChoice = {
+      kind: 'deck_order', sourceName: name,
+      label: `「${name}」— 選擇從牌庫頂端算起第 ${ordered.length + 1} 張卡`,
+      options: top.map(c => ({ id: String(c.uid), label: c.name, cardId: c.cardId })),
+      onSelect: (s, id) => {
+        ordered.push(...top.splice(top.findIndex(c => String(c.uid) === id), 1));
+        if (top.length > 1) return prompt(s);
+        const cards = ordered.concat(top).reverse();
+        s.libs[owner].splice(-cards.length, cards.length, ...cards);
+      }
+    };
+  };
+  prompt(session);
+}
+
+function copySupporterEffect(session, side, supporter) {
+  // Determine valid targets without putting the opponent's physical card in our hand.
+  const hands = session.hands.slice();
+  hands[side] = [...hands[side], supporter];
+  const view = { ...session, hands, supporterUsed: false, suppLock: [0, 0] };
+  const effect = getLegalActions(view, side).find(a => a.kind === 'trainer' && a.card === supporter);
+  if (!effect) return;
+  const resolve = (sess, slot) => applyPlayAction(sess, side, { ...effect, kind: 'copy_supporter', targetSlot: slot });
+  if (side === 0 && !session.autoPromotePlayer && effect.targets?.length > 1) {
+    session.pendingSlotPick = {
+      kind: 'copy_target', sourceName: supporter.name,
+      label: `「${supporter.name}」— 請選擇目標`,
+      side: effect.targetType === 'enemy_bench' ? 1 : 0,
+      options: effect.targets, remaining: 1, optional: false, selectedSlots: [],
+      onEachPick: resolve
+    };
+  } else resolve(session, effect.targets?.[0]);
 }
 
 function offerOptionalAbility(session, side, card, resolve) {
@@ -3407,8 +3479,15 @@ export function applyPlayAction(session, side, action) {
         }
       } else if (op === 4) {
         if (val === 2 && board[side][0].occ) {
-          const drawn = takeDiscardedEnergy(session, side, -1, 1);
-          if (drawn.length > 0) slotAddE(board[side][0], drawn[0], 1);
+          const types = ENERGY_KEYS.slice(0, 8).map((_, i) => i).filter(t => session.discardedEnergies[side][t] > 0);
+          const recover = (sess, type) => {
+            const drawn = takeDiscardedEnergy(sess, side, type, 1);
+            if (drawn.length) slotAddE(sess.board[side][0], drawn[0], 1);
+            syncDynamicHpAuras(sess, side);
+            cureImmuneStatuses(sess, side);
+          };
+          if (side === 0) chooseEnergyType(session, ac.name, types, recover);
+          else recover(session, -1);
         } else if (val === 3) {
           const tSlot = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && hasType(board[side][k].card, 0));
           if (tSlot != null && board[side][tSlot]?.occ) {
@@ -3567,15 +3646,7 @@ export function applyPlayAction(session, side, action) {
           if (foeSups.length > 0) {
             const pickedSup = foeSups[session.rng.nextU32() % foeSups.length];
             pushLog(session, side, `「${ac.name}」複製了對手手牌的支援者「${pickedSup.name}」！`, 'ability');
-            if (pickedSup.trnKind === 1 && pickedSup.trnSub === 1) {
-              for (let k = 0; k < Math.max(1, Math.min(3, pickedSup.trnVal)); k++) drawOne(session, side);
-            } else if (pickedSup.trnKind === 2) {
-              if (!healBlocked && board[side][0].occ) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + (pickedSup.trnVal || 20));
-            } else if (pickedSup.trnKind === 4 && pickedSup.trnSub === 1) {
-              session.dmgBoost += pickedSup.trnVal;
-            } else {
-              drawOne(session, side);
-            }
+            copySupporterEffect(session, side, pickedSup);
           } else {
             pushLog(session, side, `「${ac.name}」查看對手手牌，沒有可複製的支援者`, 'ability');
           }
@@ -3653,14 +3724,18 @@ export function applyPlayAction(session, side, action) {
       }
       break;
     }
+    case 'copy_supporter':
     case 'trainer': {
-      const hi = hands[side].findIndex((x) => x.uid === action.uid);
-      if (hi < 0) break;
-      const [c] = hands[side].splice(hi, 1);
-      if (isSupporter(c)) session.supporterUsed = true;
-      const deferredDiscard = c.trnKind === 2 && c.trnSub === 8;
-      if (!isTool(c) && !isStadium(c) && !deferredDiscard) recordDiscardCard(session, c, side);
-      pushLog(session, side, `${side === 0 ? '你' : 'AI '}使用了「${c.name}」`, 'trainer');
+      let c = action.card;
+      if (action.kind === 'trainer') {
+        const hi = hands[side].findIndex((x) => x.uid === action.uid);
+        if (hi < 0) break;
+        [c] = hands[side].splice(hi, 1);
+        if (isSupporter(c)) session.supporterUsed = true;
+        const deferredDiscard = c.trnKind === 2 && c.trnSub === 8;
+        if (!isTool(c) && !isStadium(c) && !deferredDiscard) recordDiscardCard(session, c, side);
+        pushLog(session, side, `${side === 0 ? '你' : 'AI '}使用了「${c.name}」`, 'trainer');
+      }
 
       const gholdengoKind = canUseGholdengo(session, side) ? 'gholdengo' : null;
       const sub = c.trnSub;
@@ -3782,15 +3857,7 @@ export function applyPlayAction(session, side, action) {
           if (foeSups.length > 0) {
             const pickedSup = foeSups[session.rng.nextU32() % foeSups.length];
             pushLog(session, side, `「${c.name}」隨機複製了對手牌庫中的支援者「${pickedSup.name}」！`, 'trainer');
-            if (pickedSup.trnKind === 1 && pickedSup.trnSub === 1) {
-              for (let k = 0; k < Math.max(1, Math.min(3, pickedSup.trnVal)); k++) drawOne(session, side);
-            } else if (pickedSup.trnKind === 2) {
-              if (!healBlocked && board[side][0].occ) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + (pickedSup.trnVal || 20));
-            } else if (pickedSup.trnKind === 4 && pickedSup.trnSub === 1) {
-              session.dmgBoost += pickedSup.trnVal;
-            } else {
-              drawOne(session, side);
-            }
+            copySupporterEffect(session, side, pickedSup);
           } else {
             pushLog(session, side, `「${c.name}」查看對手牌庫：沒有其他支援者卡`, 'trainer');
           }
@@ -4275,10 +4342,7 @@ export function applyPlayAction(session, side, action) {
           const bs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].energy > 0);
           if (bs && board[foe][bs]?.occ && board[foe][bs].energy > 0) {
             const src = board[foe][bs], dst = board[foe][0];
-            const energies = decodeSlotEnergyList(src);
-            const type = ENERGY_KEYS.indexOf(energies[session.rng.nextU32() % energies.length]);
-            if (type < 8) slotMoveTypedE(src, dst, type, 1);
-            else { src.energy--; slotAddE(dst, 9, 1); }
+            moveRandomEnergy(session, src, dst, 1);
             syncDynamicHpAuras(session, foe);
             cureImmuneStatuses(session, foe);
             pushLog(session, side, `「${c.name}」將對手「${board[foe][bs].card.name}」的 1 顆能量改附至對手戰鬥寶可夢`, 'trainer');
@@ -4540,13 +4604,9 @@ export function applyPlayAction(session, side, action) {
           const sups = libs[foe].filter((x) => isSupporter(x)).map((x) => x.name);
           pushLog(session, side, sups.length ? `對手牌庫的支援者：${sups.join('、')}` : '對手牌庫內沒有支援者卡', 'trainer');
         } else if (c.name.includes('松葉')) {
-          const n = Math.max(1, board[side].filter((x) => x.occ && hasType(x.card, 4)).length);
-          const top = libs[foe].slice(-n).reverse().map((x) => x.name);
-          pushLog(session, side, top.length ? `查看對手牌庫上方 ${top.length} 張：${top.join('、')}` : '對手牌庫已空', 'trainer');
+          reorderTop(session, side, foe, board[side].filter(x => x.occ && hasType(x.card, 4)).length, c.name);
         } else if (c.name.includes('登山男')) {
-          const n = Math.max(1, board[side].filter((x) => x.occ && hasType(x.card, 5)).length);
-          const top = libs[side].slice(-n).reverse().map((x) => x.name);
-          pushLog(session, side, top.length ? `查看我方牌庫上方 ${top.length} 張：${top.join('、')}` : '我方牌庫已空', 'trainer');
+          reorderTop(session, side, side, board[side].filter(x => x.occ && hasType(x.card, 5)).length, c.name);
         } else if (c.name.includes('洛託姆')) {
           const topCard = libs[side][libs[side].length - 1];
           if (topCard && side === 0 && !session.autoPromotePlayer) {
@@ -5864,8 +5924,11 @@ function executeAttackAction(session, cur, foe, action) {
         } else if (p1 === 8) {
           const eligible = [1, 2, 3].filter((s) => board[cur][s].occ);
           if (eligible.length > 0 && atkSlot.energy > 0) {
+            const text = moveC.card?.attacks?.[atkIdx]?.effect || '';
+            const split = text.includes('任意方式');
+            const random = text.includes('隨機');
             if (manualBenchPick && eligible.length >= 2 && atkSlot.hp > 0) {
-              if (cnt >= 99) {
+              if (split) {
                 const eList = decodeSlotEnergyList(atkSlot);
                 const queue = eList
                   .map((k) => ENERGY_KEYS.indexOf(k))
@@ -5882,14 +5945,15 @@ function executeAttackAction(session, cur, foe, action) {
                 const dispEt = aet < 8 ? aet : 9;
                 session.pendingEnergyPick = {
                   sourceName: atkC.name,
-                  queue: [{ etype: dispEt, count: cnt, fromSlot: 0, moveEtype: aet }],
+                  queue: [{ etype: dispEt, count: Math.min(cnt, aet < 8 ? slotEnergyCount(atkSlot, aet) : atkSlot.energy), fromSlot: 0, moveEtype: aet, random }],
                   options: eligible
                 };
               }
             } else {
               const tgt = pickBestEligible(eligible);
               if (tgt > 0) {
-                slotMoveTypedE(atkSlot, board[cur][tgt], aet, cnt);
+                if (random) moveRandomEnergy(session, atkSlot, board[cur][tgt], cnt);
+                else slotMoveTypedE(atkSlot, board[cur][tgt], aet, cnt);
                 syncDynamicHpAuras(session, cur);
                 cureImmuneStatuses(session, cur);
               }
@@ -5931,10 +5995,16 @@ function executeAttackAction(session, cur, foe, action) {
                         if (dstPicked.length) {
                           const dstSlot = dstPicked[0];
                           if (s3.board[0][srcSlot]?.occ && s3.board[0][dstSlot]?.occ && s3.board[0][srcSlot].energy > 0) {
-                            slotMoveTypedE(s3.board[0][srcSlot], s3.board[0][dstSlot], 255, 1);
-                            syncDynamicHpAuras(s3, 0);
-                            cureImmuneStatuses(s3, 0);
-                            pushLog(s3, 0, `「${atkC.name}」將 1 顆能量從「${s3.board[0][srcSlot].card.name}」改附至「${s3.board[0][dstSlot].card.name}」`, 'energy');
+                            const types = decodeSlotEnergyList(s3.board[0][srcSlot]).map(key => ENERGY_KEYS.indexOf(key));
+                            chooseEnergyType(s3, atkC.name, types, (s4, type) => {
+                              const from = s4.board[0][srcSlot], to = s4.board[0][dstSlot];
+                              moveOneEnergy(from, to, type);
+                              syncDynamicHpAuras(s4, 0);
+                              cureImmuneStatuses(s4, 0);
+                              pushLog(s4, 0, `「${atkC.name}」將 1 顆[${ENERGY_ZH[type]}]能量從「${from.card.name}」改附至「${to.card.name}」`, 'energy');
+                              promptMixSource(s4);
+                            });
+                            return;
                           }
                           promptMixSource(s3);
                         }
@@ -6560,7 +6630,8 @@ export function applyPlayerEnergyPick(session, slotIdx) {
   if (item.fromSlot != null) {
     const srcSlot = session.board[0][item.fromSlot];
     if (srcSlot?.occ && srcSlot.energy > 0) {
-      const moved = slotMoveTypedE(srcSlot, sl, item.moveEtype ?? item.etype, item.count);
+      const moved = item.random ? moveRandomEnergy(session, srcSlot, sl, item.count)
+        : slotMoveTypedE(srcSlot, sl, item.moveEtype ?? item.etype, item.count);
       pushLog(session, 0, `你透過「${srcName}」將 ${moved} 顆能量改附給「${sl.card.name}」`, 'energy');
     }
   } else {
