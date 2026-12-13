@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, createPlaySession, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
+import { applyPlayAction, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -357,5 +357,47 @@ test('Random recovery samples the eligible discard pile without a manual pick', 
 test('Ancient and Future labels apply to the printed ex cards only', () => {
   for (const [id, tags] of [['B2a-063',0],['B2a-045',0],['B3a-036',1],['B3a-019',2]]) {
     assert.equal(card(id).tagBits & 3, tags, id);
+  }
+});
+
+test('Wailord counts its sixteenth Water Energy as Water', () => {
+  const s = game();
+  const whale = put(s, 0, 0, 'B1-057', Array(15).fill('water'));
+  const target = put(s, 1, 0, 'B1a-052');
+  s.turnEnergyType = ENERGY_KEYS.indexOf('water');
+  act(s, 'attach_energy');
+  assert.deepEqual(decodeSlotEnergyList(whale), Array(16).fill('water'));
+  act(s, 'attack');
+  assert.equal(target.maxHp - target.hp, 220);
+  assert.equal(s.points[0], 3);
+});
+
+test('Hyper Beam samples individual attached energy, including repeated types', () => {
+  for (const roll of [0, 1, 2]) {
+    const s = game();
+    put(s, 0, 0, 'A1-078', Array(4).fill('water'));
+    const target = put(s, 1, 0, 'A1-211', ['grass','grass','water']);
+    s.rng.nextU32 = () => roll;
+    act(s, 'attack');
+    assert.deepEqual(decodeSlotEnergyList(target), roll < 2 ? ['grass','water'] : ['grass','grass']);
+    assert.equal(s.discardedEnergies[1][roll < 2 ? 0 : 2], 1);
+  }
+});
+
+test('A knockout discards the attached tool exactly once for the correct owner', () => {
+  for (const slot of [0, 1]) {
+    const s = game(1);
+    put(s, 1, slot, 'A1-001');
+    const cape = card('A2-147');
+    s.hands[1].push(cape);
+    const a = getLegalActions(s).find(a => a.kind === 'trainer');
+    applyPlayAction(s, 1, { ...a, targetSlot: slot });
+    s.board[1][slot].hp = 40;
+    act(s, 'end_turn');
+    put(s, 0, 0, 'A1-071', Array(3).fill('water'));
+    const b = getLegalActions(s).find(a => a.kind === 'attack');
+    applyPlayAction(s, 0, { ...b, targetSlot: slot });
+    assert.equal(s.discards[1].filter(c => c.uid === cape.uid).length, 1);
+    assert.ok(!s.discards[0].includes(cape));
   }
 });

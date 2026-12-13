@@ -333,6 +333,27 @@ function eSumTyped(ePack) {
   return s;
 }
 
+// The packed counters retain 4 bits per type for compatibility. Only slots
+// above that limit need overflow storage.
+function slotEnergyCount(sl, type) {
+  return eCnt(sl.ePack, type) + (sl.extraEnergy?.[type] || 0);
+}
+
+function setSlotEnergyCount(sl, type, count) {
+  const shift = type * 4;
+  sl.ePack = ((sl.ePack & ~(15 << shift)) | (Math.min(15, count) << shift)) >>> 0;
+  if (count > 15 || sl.extraEnergy) {
+    sl.extraEnergy ??= Array(8).fill(0);
+    sl.extraEnergy[type] = Math.max(0, count - 15);
+  }
+}
+
+function slotTypedTotal(sl) {
+  let total = 0;
+  for (let t = 0; t < 8; t++) total += slotEnergyCount(sl, t);
+  return total;
+}
+
 function eTypeMask(ePack) {
   let m = 0;
   for (let t = 0; t < 8; t++) {
@@ -353,7 +374,7 @@ export function decodeSlotEnergyList(slot) {
   const out = [];
   let typed = 0;
   for (let t = 0; t < 8; t++) {
-    const cnt = eCnt(slot.ePack, t);
+    const cnt = slotEnergyCount(slot, t);
     for (let k = 0; k < cnt; k++) { out.push(ENERGY_KEYS[t]); typed++; }
   }
   const cCount = Math.max(0, slot.energy - typed);
@@ -363,13 +384,9 @@ export function decodeSlotEnergyList(slot) {
 
 function slotAddE(sl, etype, n = 1) {
   if (n <= 0) return;
-  sl.energy = Math.min(255, sl.energy + n);
-  if (etype >= 0 && etype < 8) {
-    const sh = etype * 4;
-    const cur = (sl.ePack >>> sh) & 15;
-    const nxt = Math.min(15, cur + n);
-    sl.ePack = ((sl.ePack & ~(15 << sh)) | (nxt << sh)) >>> 0;
-  }
+  const added = Math.min(n, 255 - sl.energy);
+  sl.energy += added;
+  if (etype >= 0 && etype < 8) setSlotEnergyCount(sl, etype, slotEnergyCount(sl, etype) + added);
 }
 
 // Only Energy Zone attachments trigger Electromagnetic Wall, not transfers
@@ -391,15 +408,15 @@ function applyElectromagneticWall(session, side, slot) {
 function slotClearE(sl) {
   sl.energy = 0;
   sl.ePack = 0;
+  sl.extraEnergy = null;
 }
 
 function slotRemTypedE(sl, etype, n = 1) {
   if (etype < 0 || etype >= 8 || n <= 0 || sl.energy === 0) return 0;
-  const sh = etype * 4;
-  const have = (sl.ePack >>> sh) & 15;
+  const have = slotEnergyCount(sl, etype);
   const take = Math.min(have, n, sl.energy);
   if (take <= 0) return 0;
-  sl.ePack = ((sl.ePack & ~(15 << sh)) | ((have - take) << sh)) >>> 0;
+  setSlotEnergyCount(sl, etype, have - take);
   sl.energy = Math.max(0, sl.energy - take);
   return take;
 }
@@ -408,13 +425,13 @@ function slotRemAnyE(sl, n = 1, keepEcost = 0) {
   if (n <= 0 || sl.energy === 0) return 0;
   let rem = Math.min(n, sl.energy);
   let removed = 0;
-  const cSurp = Math.max(0, sl.energy - eSumTyped(sl.ePack));
+  const cSurp = Math.max(0, sl.energy - slotTypedTotal(sl));
   if (cSurp > 0) {
     const tk = Math.min(rem, cSurp);
     sl.energy -= tk; rem -= tk; removed += tk;
   }
   for (let t = 0; t < 8 && rem > 0; t++) {
-    const have = eCnt(sl.ePack, t);
+    const have = slotEnergyCount(sl, t);
     const keep = eCnt(keepEcost, t);
     if (have > keep) {
       const tk = slotRemTypedE(sl, t, Math.min(have - keep, rem));
@@ -433,7 +450,7 @@ function slotMoveAllE(src, dst) {
   if (tot <= 0) return 0;
   let typed = 0;
   for (let t = 0; t < 8; t++) {
-    const cnt = eCnt(src.ePack, t);
+    const cnt = slotEnergyCount(src, t);
     if (cnt > 0) { slotAddE(dst, t, cnt); typed += cnt; }
   }
   const cCnt = Math.max(0, tot - typed);
@@ -459,7 +476,7 @@ function slotMoveTypedE(src, dst, etype, maxN) {
     let moved = 0;
     for (let pass = 0; pass < 2; pass++) {
       for (let t = 1; t <= 3 && moved < maxN; t++) {
-        const want = cardMaxReqT(dst.card, t) > eCnt(dst.ePack, t);
+        const want = cardMaxReqT(dst.card, t) > slotEnergyCount(dst, t);
         if (pass === 0 && !want) continue;
         const tk = slotRemTypedE(src, t, maxN - moved);
         if (tk > 0) { slotAddE(dst, t, tk); moved += tk; }
@@ -471,14 +488,14 @@ function slotMoveTypedE(src, dst, etype, maxN) {
   let moved = 0;
   for (let pass = 0; pass < 2; pass++) {
     for (let t = 0; t < 8 && moved < maxN; t++) {
-      const want = cardMaxReqT(dst.card, t) > eCnt(dst.ePack, t);
+      const want = cardMaxReqT(dst.card, t) > slotEnergyCount(dst, t);
       if (pass === 0 && !want) continue;
       const tk = slotRemTypedE(src, t, maxN - moved);
       if (tk > 0) { slotAddE(dst, t, tk); moved += tk; }
     }
   }
   if (moved < maxN) {
-    const cSurp = Math.max(0, src.energy - eSumTyped(src.ePack));
+    const cSurp = Math.max(0, src.energy - slotTypedTotal(src));
     const tk = Math.min(cSurp, maxN - moved);
     if (tk > 0) { src.energy -= tk; slotAddE(dst, 9, tk); moved += tk; }
   }
@@ -502,7 +519,7 @@ function recordDiscardedSlotEnergies(session, side, sl) {
   if (!session || !sl || sl.energy <= 0) return;
   let typed = 0;
   for (let t = 0; t < 8; t++) {
-    const cnt = eCnt(sl.ePack, t);
+    const cnt = slotEnergyCount(sl, t);
     if (cnt > 0) {
       recordDiscardedEnergy(session, side, t, cnt);
       typed += cnt;
@@ -568,18 +585,47 @@ function discardSlotTypedE(session, side, sl, etype, n = 1) {
   return tk;
 }
 
+function discardRandomEnergy(session, sides, n, onlySlot = null) {
+  let removed = 0;
+  while (removed < n) {
+    const pool = [];
+    for (const side of sides) {
+      for (const sl of onlySlot ? [onlySlot] : session.board[side]) {
+        if (!sl?.occ) continue;
+        for (let k = 0; k < sl.energy; k++) pool.push([side, sl, k]);
+      }
+    }
+    if (!pool.length) break;
+    const [owner, slot, index] = pool[session.rng.nextU32() % pool.length];
+    let offset = index;
+    let type = 0;
+    for (; type < 8; type++) {
+      const count = slotEnergyCount(slot, type);
+      if (offset < count) break;
+      offset -= count;
+    }
+    if (type < 8) discardSlotTypedE(session, owner, slot, type);
+    else {
+      slot.energy--;
+      recordDiscardedEnergy(session, owner, 9, 1);
+    }
+    removed++;
+  }
+  return removed;
+}
+
 function discardSlotAnyE(session, side, sl, n = 1, keepEcost = 0) {
   if (!sl || n <= 0 || sl.energy === 0) return 0;
   let rem = Math.min(n, sl.energy);
   let removed = 0;
-  const cSurp = Math.max(0, sl.energy - eSumTyped(sl.ePack));
+  const cSurp = Math.max(0, sl.energy - slotTypedTotal(sl));
   if (cSurp > 0) {
     const tk = Math.min(rem, cSurp);
     sl.energy -= tk; rem -= tk; removed += tk;
     recordDiscardedEnergy(session, side, 9, tk);
   }
   for (let t = 0; t < 8 && rem > 0; t++) {
-    const have = eCnt(sl.ePack, t);
+    const have = slotEnergyCount(sl, t);
     const keep = eCnt(keepEcost, t);
     if (have > keep) {
       const tk = slotRemTypedE(sl, t, Math.min(have - keep, rem));
@@ -775,7 +821,7 @@ function syncDynamicHpAuras(session, side) {
     let want = 0;
     if (hasType(sl.card, 0)) want += lilligantBonus;
     if (abActive(board, side, s, stadium, turn) && sl.card.abOp === 18 && sl.card.abVal === 99) {
-      const cntHp = sl.card.abTrnEtype < 8 ? eCnt(sl.ePack, sl.card.abTrnEtype) : sl.energy;
+      const cntHp = sl.card.abTrnEtype < 8 ? slotEnergyCount(sl, sl.card.abTrnEtype) : sl.energy;
       want += cntHp * 30;
     }
     const prev = sl.hpAuraBonus || 0;
@@ -871,7 +917,7 @@ function hasSerperior(board, p, stadium, turn) {
 }
 
 function effTypedEnergy(board, p, s, etype, stadium, turn) {
-  const cnt = eCnt(board[p][s].ePack, etype);
+  const cnt = slotEnergyCount(board[p][s], etype);
   if (etype === 0 && hasType(board[p][s].card, 0) && hasSerperior(board, p, stadium, turn)) return cnt * 2;
   return cnt;
 }
@@ -879,7 +925,7 @@ function effTypedEnergy(board, p, s, etype, stadium, turn) {
 function effEnergy(board, p, s, stadium, turn) {
   const e = board[p][s].energy;
   if (hasType(board[p][s].card, 0) && hasSerperior(board, p, stadium, turn)) {
-    return e + eCnt(board[p][s].ePack, 0);
+    return e + slotEnergyCount(board[p][s], 0);
   }
   return e;
 }
@@ -945,10 +991,10 @@ function pickDeckEtype(emask, rng) {
 function pickNeededEtype(sl, emask) {
   const m = emask || 2;
   for (let t = 0; t < 8; t++) {
-    if ((m & (1 << t)) && cardMaxReqT(sl.card, t) > eCnt(sl.ePack, t)) return t;
+    if ((m & (1 << t)) && cardMaxReqT(sl.card, t) > slotEnergyCount(sl, t)) return t;
   }
   for (let t = 0; t < 8; t++) {
-    if (cardMaxReqT(sl.card, t) > eCnt(sl.ePack, t)) return t;
+    if (cardMaxReqT(sl.card, t) > slotEnergyCount(sl, t)) return t;
   }
   for (let t = 0; t < 8; t++) if (m & (1 << t)) return t;
   return 1;
@@ -967,7 +1013,7 @@ function hasStatusImmunity(board, p, s, stadium, turn, byAttack = false) {
     for (let k = 0; k < 4; k++) {
       if (abActive(board, p, k, stadium, turn) && board[p][k].card.abOp === 17 && board[p][k].card.abVal === 2) {
         const et = board[p][k].card.abTrnEtype;
-        if (et >= 8 || eCnt(sl.ePack, et) > 0) return true;
+        if (et >= 8 || slotEnergyCount(sl, et) > 0) return true;
       }
     }
   }
@@ -1264,7 +1310,7 @@ function evalCondOp7(session, condId, extra, aux, cur, foe, cost, ecost, effEtyp
         while (m) { cnt += m & 1; m >>>= 1; }
         return cnt >= (extra - 20);
       }
-      if (extra >= 10) return eCnt(act.ePack, extra - 10) > 0;
+      if (extra >= 10) return slotEnergyCount(act, extra - 10) > 0;
       return eDistinctTypes(act.ePack) >= extra;
     default: return false;
   }
@@ -1310,7 +1356,7 @@ function evalCountOp6(session, sub, extra, aux, effEtype, cur, foe) {
     case 23: return board[cur].filter((x) => x.occ && hasPuppy(x.card)).length + hands[cur].filter((x) => hasPuppy(x)).length;
     case 24: return board[cur].filter((x, s) => s > 0 && x.occ && (extra === 1 ? (x.card.nameHash === H_WISHIWASHI || x.card.nameHash === H_WISHIWASHI_EX) : x.card.nameHash === aux)).length;
     case 25: return eDistinctTypes(board[cur][0].ePack);
-    case 26: return eCnt(board[cur][0].ePack, 1) + eCnt(board[cur][0].ePack, 3);
+    case 26: return slotEnergyCount(board[cur][0], 1) + slotEnergyCount(board[cur][0], 3);
     case 27: return Math.min(2, hands[cur].filter((x) => isTool(x)).length);
     case 28: return board[cur].filter((x, s) => s > 0 && x.occ && hasType(x.card, 2)).length;
     case 29: return hands[cur].filter((x) => x.nameHash === H_SWEET_HONEY).length;
@@ -1559,7 +1605,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
           }
         }
       } else if (mode === 5) {
-        const fCnt = eCnt(vSlot.ePack, 5);
+        const fCnt = slotEnergyCount(vSlot, 5);
         const benchOpts = [1, 2, 3].filter((s) => board[victim][s].occ);
         if (fCnt > 0 && benchOpts.length > 0) {
           if (victim === 0 && !session.autoPromotePlayer && benchOpts.length >= 2) {
@@ -1583,7 +1629,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   }
 
   if (byAttack && hasTool(vSlot, 25) && hasType(vCard, 3)) {
-    const left = Math.min(2, eCnt(vSlot.ePack, 3));
+    const left = Math.min(2, slotEnergyCount(vSlot, 3));
     const benchOpts = [1, 2, 3].filter((s) => board[victim][s].occ);
     if (left > 0 && benchOpts.length > 0) {
       if (victim === 0 && !session.autoPromotePlayer && benchOpts.length >= 2) {
@@ -1604,6 +1650,9 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   const hadLuckyEgg = byAttack && hasTool(vSlot, 23);
   const hadRescueScarf = byAttack && hasTool(vSlot, 27);
   if (vSlot.energy > 0) recordDiscardedSlotEnergies(session, victim, vSlot);
+  recordDiscardCard(session, vSlot.toolCard1, victim);
+  recordDiscardCard(session, vSlot.toolCard2, victim);
+  for (const previous of vSlot.prevCards || []) recordDiscardCard(session, previous, victim);
 
   const gained = zeroPts ? 0 : (vCard.prize + extraPt);
   points[winner] = Math.min(3, points[winner] + gained);
@@ -1661,6 +1710,9 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
     if (h) zeroPts = true;
   }
   if (vSlot.energy > 0) recordDiscardedSlotEnergies(session, victim, vSlot);
+  recordDiscardCard(session, vSlot.toolCard1, victim);
+  recordDiscardCard(session, vSlot.toolCard2, victim);
+  for (const previous of vSlot.prevCards || []) recordDiscardCard(session, previous, victim);
   const gained = zeroPts ? 0 : vCard.prize;
   points[winner] = Math.min(3, points[winner] + gained);
   ptsLastTurn[winner] += gained;
@@ -2276,7 +2328,7 @@ export function getLegalActions(session, side = session.cur) {
       targets = [0, 1, 2, 3].filter((k) => (k === 0 || !activeOnly) && board[foe][k].occ && !benchDmgBlocked(board, foe, k, false, stadium, turn));
       valid = targets.length > 0;
     } else if (op === 12 && ((val >>> 8) & 0xff) === 2) {
-      valid = eCnt(board[side][s].ePack, 1) > 0 && turn >= 2;
+      valid = slotEnergyCount(board[side][s], 1) > 0 && turn >= 2;
     } else if (op === 14) {
       const mode = (val >>> 8) & 0xff;
       if (mode === 6) valid = board[side][0].occ && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
@@ -2310,14 +2362,14 @@ export function getLegalActions(session, side = session.cur) {
         targets = [1, 2, 3].filter((bs) => board[side][bs].occ);
         valid = board[side][0].occ && hasType(board[side][0].card, 7) && targets.length > 0;
       } else if (val === 2) {
-        const pBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0);
+        const pBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && slotEnergyCount(board[side][bs], 4) > 0);
         valid = board[side][0].occ && pBench.length > 0;
         if (valid && side === 0) targets = pBench;
       } else if (val === 3) {
-        const wBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
+        const wBench = [1, 2, 3].filter((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && slotEnergyCount(board[side][bs], 2) > 0);
         valid = board[side][0].occ && hasType(board[side][0].card, 2) && wBench.length > 0;
         if (valid && side === 0) targets = wBench;
-      } else if (val === 4) valid = board[side].some((x, k) => k !== s && x.occ && eCnt(x.ePack, 6) > 0);
+      } else if (val === 4) valid = board[side].some((x, k) => k !== s && x.occ && slotEnergyCount(x, 6) > 0);
     } else if (op === 19) {
       if (val === 1 || val === 5) valid = countBench(board[foe]) > 0;
       else if (val === 2) valid = board[foe].some((x, bs) => bs > 0 && x.occ && x.hp < x.maxHp);
@@ -2409,11 +2461,11 @@ export function getLegalActions(session, side = session.cur) {
             const sc = board[side][s].card;
             let okT = true;
             if (sub === 2) okT = hasType(sc, c.trnCond - 1);
-            else if (sub === 3) okT = eCnt(board[side][s].ePack, 2) > 0;
+            else if (sub === 3) okT = slotEnergyCount(board[side][s], 2) > 0;
             else if (sub === 4) okT = sc.stage === 2;
             else if (sub === 7 || sub === 8) okT = s === 0;
             else if (sub === 10) okT = board[side][s].energy > 0;
-            else if (sub === 11) okT = hasType(sc, 4) && eCnt(board[side][s].ePack, 4) >= 2;
+            else if (sub === 11) okT = hasType(sc, 4) && slotEnergyCount(board[side][s], 4) >= 2;
             else if (sub === 12 || sub === 13 || sub === 14) okT = matchesTrnHashes(sc, c.trnH1, c.trnH2);
             const hasSt = [5, 7, 13].includes(sub) && s === 0 && (board[side][0].status & ST_SPECIAL_MASK) !== 0;
             if (okT && ((!healBlocked && board[side][s].hp < board[side][s].maxHp) || hasSt)) validSlots.push(s);
@@ -2445,7 +2497,7 @@ export function getLegalActions(session, side = session.cur) {
         else if (sub === 9) playable = hands[side].length > 1 || hands[foe].length > 0;
         else if (sub === 10) playable = board[foe].some((x) => x.occ && toolCount(x) > 0) || (c.trnVal === 2 && board[side].some((x) => x.occ && toolCount(x) > 0));
         else if (sub === 11) playable = stadium !== 0 || board[foe].some((x) => x.occ && toolCount(x) > 0) || board[side].some((x) => x.occ && toolCount(x) > 0);
-        else if (sub === 12) playable = c.trnVal === 1 && c.abTrnEtype < 8 ? (board[foe][0].occ && eCnt(board[foe][0].ePack, c.abTrnEtype) > 0) : (board[foe][0].occ && board[foe][0].energy > 0);
+        else if (sub === 12) playable = c.trnVal === 1 && c.abTrnEtype < 8 ? (board[foe][0].occ && slotEnergyCount(board[foe][0], c.abTrnEtype) > 0) : (board[foe][0].occ && board[foe][0].energy > 0);
         else if (sub === 13) playable = board[side].some((x) => x.occ && matchesTrnHashes(x.card, c.trnH1, c.trnH2)) && board[foe][0].occ && board[foe][0].energy > 0;
         else if (sub === 14) playable = board[foe].some((x) => x.occ && x.card.abOp !== 0 && x.energy > 0);
         else if (sub === 15) playable = board[foe][0].occ && !hasStatusImmunity(board, foe, 0, stadium, turn);
@@ -2618,7 +2670,7 @@ export function getLegalActions(session, side = session.cur) {
             playable = board[side][0].occ && cnt >= 3 && board[side].some((x, s) => s > 0 && x.occ && x.energy > 0);
           } else {
             const et = c.abTrnEtype;
-            const benchMatches = [1, 2, 3].filter((s) => board[side][s].occ && !(et === 4 && !hasType(board[side][s].card, 4)) && (et < 8 ? eCnt(board[side][s].ePack, et) > 0 : board[side][s].energy > 0));
+            const benchMatches = [1, 2, 3].filter((s) => board[side][s].occ && !(et === 4 && !hasType(board[side][s].card, 4)) && (et < 8 ? slotEnergyCount(board[side][s], et) > 0 : board[side][s].energy > 0));
             playable = board[side][0].occ && matchesTrnHashes(board[side][0].card, c.trnH1, c.trnH2) && benchMatches.length > 0;
             if (playable && et === 4) { targetType = 'bench_energy'; targets = benchMatches; }
           }
@@ -2968,7 +3020,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
       }
       shuffleArr(session.libs[side], session.rng);
     } else if (v === 10 && session.board[foe][0].occ && session.board[foe][0].energy > 0) {
-      discardSlotAnyE(session, foe, session.board[foe][0], 1, 0);
+      discardRandomEnergy(session, [foe], 1, session.board[foe][0]);
       syncDynamicHpAuras(session, foe);
     } else if (v === 11 && session.hands[side].length < 12) {
       const supIndices = [];
@@ -3301,7 +3353,7 @@ export function applyPlayAction(session, side, action) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
           if (ts != null && board[side][ts]?.occ && board[side][ts].energy > 0) {
             board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + 60);
-            discardSlotAnyE(session, side, board[side][ts], 1, 0);
+            discardRandomEnergy(session, [side], 1, board[side][ts]);
             syncDynamicHpAuras(session, side);
           }
         } else if (mode === 4 && board[side][0].occ && action.boardSlot > 0) {
@@ -3326,13 +3378,13 @@ export function applyPlayAction(session, side, action) {
           const prom = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && (val !== 5 || isUb(board[side][bs].card)));
           if (prom && prom > 0 && board[side][prom]?.occ) swapActiveWithBench(board, side, prom);
         } else if (val === 2) {
-          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && eCnt(board[side][bs].ePack, 4) > 0);
-          if (srcBs && board[side][srcBs]?.occ && eCnt(board[side][srcBs].ePack, 4) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 4, 99);
+          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 4) && slotEnergyCount(board[side][bs], 4) > 0);
+          if (srcBs && board[side][srcBs]?.occ && slotEnergyCount(board[side][srcBs], 4) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 4, 99);
         } else if (val === 3 && board[side][0].occ && hasType(board[side][0].card, 2)) {
-          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && eCnt(board[side][bs].ePack, 2) > 0);
-          if (srcBs && board[side][srcBs]?.occ && eCnt(board[side][srcBs].ePack, 2) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 2, 1);
+          const srcBs = action.targetSlot > 0 ? action.targetSlot : [1, 2, 3].find((bs) => board[side][bs].occ && hasType(board[side][bs].card, 2) && slotEnergyCount(board[side][bs], 2) > 0);
+          if (srcBs && board[side][srcBs]?.occ && slotEnergyCount(board[side][srcBs], 2) > 0) slotMoveTypedE(board[side][srcBs], board[side][0], 2, 1);
         } else if (val === 4) {
-          for (let k = 0; k < 4; k++) if (k !== action.boardSlot && board[side][k].occ && eCnt(board[side][k].ePack, 6) > 0) slotMoveTypedE(board[side][k], sl, 6, 99);
+          for (let k = 0; k < 4; k++) if (k !== action.boardSlot && board[side][k].occ && slotEnergyCount(board[side][k], 6) > 0) slotMoveTypedE(board[side][k], sl, 6, 99);
         }
       } else if (op === 19) {
         if (val === 1 || val === 4) {
@@ -3744,7 +3796,7 @@ export function applyPlayAction(session, side, action) {
         }
       } else if (c.trnKind === 2) {
         if (sub === 3 && !healBlocked) {
-          for (let s = 0; s < 4; s++) if (board[side][s].occ && eCnt(board[side][s].ePack, 2) > 0) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 40);
+          for (let s = 0; s < 4; s++) if (board[side][s].occ && slotEnergyCount(board[side][s], 2) > 0) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 40);
         } else if (sub === 6 && board[side][0].occ) board[side][0].status &= ~ST_SPECIAL_MASK;
         else if (sub === 7 && board[side][0].occ) { if (!healBlocked) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 10); cureOneRandomStatus(board[side][0], session.rng); }
         else if (sub === 8) {
@@ -3821,7 +3873,7 @@ export function applyPlayAction(session, side, action) {
             for (let s = 0; s < 4; s++) {
               if (!board[side][s].occ) continue;
               const sc = board[side][s].card;
-              const ok = sub === 2 ? hasType(sc, c.trnCond - 1) : sub === 4 ? sc.stage === 2 : sub === 10 ? board[side][s].energy > 0 : sub === 11 ? (hasType(sc, 4) && eCnt(board[side][s].ePack, 4) >= 2) : (sub >= 12 && sub <= 14 ? matchesTrnHashes(sc, c.trnH1, c.trnH2) : true);
+              const ok = sub === 2 ? hasType(sc, c.trnCond - 1) : sub === 4 ? sc.stage === 2 : sub === 10 ? board[side][s].energy > 0 : sub === 11 ? (hasType(sc, 4) && slotEnergyCount(board[side][s], 4) >= 2) : (sub >= 12 && sub <= 14 ? matchesTrnHashes(sc, c.trnH1, c.trnH2) : true);
               if (ok) {
                 const miss = board[side][s].maxHp - board[side][s].hp;
                 if (miss > bestMiss) { bestMiss = miss; tgt = s; }
@@ -3832,7 +3884,7 @@ export function applyPlayAction(session, side, action) {
             if (!healBlocked) {
               const h = Math.min(c.trnVal || 20, board[side][tgt].maxHp);
               board[side][tgt].hp = Math.min(board[side][tgt].maxHp, board[side][tgt].hp + h);
-              if (sub === 10) discardSlotAnyE(session, side, board[side][tgt], 1, board[side][tgt].card.a1Ecost | board[side][tgt].card.a2Ecost);
+              if (sub === 10) discardRandomEnergy(session, [side], 1, board[side][tgt]);
               else if (sub === 11) discardSlotTypedE(session, side, board[side][tgt], 4, 2);
               else if (sub === 12) discardSlotAllE(session, side, board[side][tgt]);
               pushLog(session, side, `為「${board[side][tgt].card.name}」回復至 ${board[side][tgt].hp}/${board[side][tgt].maxHp} HP`, 'heal');
@@ -4000,7 +4052,7 @@ export function applyPlayAction(session, side, action) {
             resolveCoinBatchWithReroll(session, { actor: side, sourceName: c.name, untilTails: true, maxFlips: 8, rerollKind: gholdengoKind }, (flips) => {
               const h = flips.filter(Boolean).length;
               if (h > 0 && board[foe][0]?.occ) {
-                const disc = discardSlotAnyE(session, foe, board[foe][0], h, 0);
+                const disc = discardRandomEnergy(session, [foe], h, board[foe][0]);
                 syncDynamicHpAuras(session, foe);
                 if (disc > 0) pushLog(session, side, `丟棄了對手「${board[foe][0].card.name}」的 ${disc} 顆能量！`, 'effect');
               }
@@ -4008,7 +4060,7 @@ export function applyPlayAction(session, side, action) {
           } else if (c.trnVal === 2) {
             resolveCoinBatchWithReroll(session, { actor: side, sourceName: c.name, count: 2, rerollKind: gholdengoKind }, (flips) => {
               if (flips.every(Boolean) && board[foe][0]?.occ) {
-                const disc = discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+                const disc = discardRandomEnergy(session, [foe], 1, board[foe][0]);
                 syncDynamicHpAuras(session, foe);
                 if (disc > 0) pushLog(session, side, `丟棄了對手「${board[foe][0].card.name}」的 ${disc} 顆能量！`, 'effect');
               }
@@ -4016,16 +4068,16 @@ export function applyPlayAction(session, side, action) {
           } else {
             const disc = c.trnVal === 1 && c.abTrnEtype < 8
               ? discardSlotTypedE(session, foe, board[foe][0], c.abTrnEtype, 1)
-              : discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+              : discardRandomEnergy(session, [foe], 1, board[foe][0]);
             syncDynamicHpAuras(session, foe);
             if (disc > 0) pushLog(session, side, `丟棄了對手「${board[foe][0].card.name}」的 ${disc} 顆能量！`, 'effect');
           }
         } else if (sub === 13 && board[foe][0].occ && board[foe][0].energy > 0) {
-          discardSlotAnyE(session, foe, board[foe][0], 2, 0);
+          discardRandomEnergy(session, [foe], 2, board[foe][0]);
           syncDynamicHpAuras(session, foe);
         } else if (sub === 14) {
           const ts = [0, 1, 2, 3].find((s) => board[foe][s].occ && board[foe][s].card.abOp !== 0 && board[foe][s].energy > 0);
-          if (ts != null) { discardSlotAnyE(session, foe, board[foe][ts], 1, 0); syncDynamicHpAuras(session, foe); }
+          if (ts != null) { discardRandomEnergy(session, [foe], 1, board[foe][ts]); syncDynamicHpAuras(session, foe); }
         } else if (sub === 15) {
           applyStatus(board, foe, 0, ST_CONFUSE, session.stadium, session.turn, false);
           resolveCoinBatchWithReroll(session, { actor: side, sourceName: c.name, count: 1, rerollKind: gholdengoKind }, (flips) => {
@@ -4309,7 +4361,7 @@ export function applyPlayAction(session, side, action) {
           const srcSlot = action.targetSlot != null ? action.targetSlot : [1, 2, 3].find((s) => board[side][s].occ && board[side][s].energy > 0 && (c.trnVal !== 2 || (eTypeMask(board[side][s].ePack) & 0x0e) !== 0));
           if (srcSlot && board[side][srcSlot]?.occ) {
             const allowedTypes = c.trnVal === 2 ? [1, 2, 3] : [0, 1, 2, 3, 4, 5, 6, 7];
-            const presentTypes = allowedTypes.filter((t) => eCnt(board[side][srcSlot].ePack, t) > 0);
+            const presentTypes = allowedTypes.filter((t) => slotEnergyCount(board[side][srcSlot], t) > 0);
             if (side === 0 && !session.autoPromotePlayer && presentTypes.length >= 2) {
               const sIdx = srcSlot;
               session.pendingChoice = {
@@ -4886,7 +4938,7 @@ function executeAttackAction(session, cur, foe, action) {
       const heads = (preOp4Flips || []).filter(Boolean).length;
       op1Heads = heads;
       if (b2 & 32) {
-        const disc = aet < 8 ? discardSlotTypedE(session, cur, atkSlot, aet, heads) : discardSlotAnyE(session, cur, atkSlot, heads, 0);
+        const disc = aet < 8 ? discardSlotTypedE(session, cur, atkSlot, aet, heads) : discardRandomEnergy(session, [cur], heads, atkSlot);
         syncDynamicHpAuras(session, cur);
         rawD = ad + disc * b1;
       } else rawD = b1 * heads;
@@ -5117,7 +5169,7 @@ function executeAttackAction(session, cur, foe, action) {
       if (heads === 0 && ((af & AF_FLIP_2_BOTH_TAILS_FAIL) || (af & AF_FLIP_3_ALL_TAILS_FAIL))) {
         directActive = false; missFlag = 1;
       } else if (heads > 0 && board[foe][0].energy > 0 && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
-        discardSlotAnyE(session, foe, board[foe][0], heads, 0);
+        discardRandomEnergy(session, [foe], heads, board[foe][0]);
         syncDynamicHpAuras(session, foe);
       }
     } else if (ao1 === 17 && b0 === 3 && b1 >= 10) {
@@ -5482,39 +5534,28 @@ function executeAttackAction(session, cur, foe, action) {
           else if (aet === 251) { discardSlotTypedE(session, cur, atkSlot, 2, 1); discardSlotTypedE(session, cur, atkSlot, 3, 1); }
           else if (aet < 8) discardSlotTypedE(session, cur, atkSlot, aet, p0 >= 99 ? 99 : p0);
           else if (p0 >= 99) discardSlotAllE(session, cur, atkSlot);
-          else discardSlotAnyE(session, cur, atkSlot, p0, 0);
+          else discardRandomEnergy(session, [cur], p0, atkSlot);
           syncDynamicHpAuras(session, cur);
         } else if (p1 === 1) {
-          resolvePostCoins({ count: 1 }, (fl) => { if (!fl[0] && board[cur][0].occ) discardSlotAnyE(session, cur, board[cur][0], p0, 0); });
+          resolvePostCoins({ count: 1 }, (fl) => { if (!fl[0] && board[cur][0].occ) discardRandomEnergy(session, [cur], p0, board[cur][0]); });
         } else if (p1 === 2 || p1 === 3) {
-          for (let t = 0; t < (p1 === 3 ? 2 : 1); t++) {
-            const pool = [];
-            for (let pp = 0; pp < 2; pp++) for (let s = 0; s < 4; s++) if (board[pp][s].occ && board[pp][s].energy > 0) pool.push([pp, s]);
-            if (!pool.length) break;
-            const [pp, s] = pool[session.rng.nextU32() % pool.length];
-            discardSlotAnyE(session, pp, board[pp][s], 1, 0);
-          }
+          discardRandomEnergy(session, [0, 1], p1 === 3 ? 2 : 1);
           syncDynamicHpAuras(session, cur);
           syncDynamicHpAuras(session, foe);
         } else if (p1 === 4) {
-          for (let t = 0; t < Math.max(1, p0 || 2); t++) {
-            const pool = [0, 1, 2, 3].filter((s) => board[cur][s].occ && board[cur][s].energy > 0);
-            if (!pool.length) break;
-            const s = pool[session.rng.nextU32() % pool.length];
-            discardSlotAnyE(session, cur, board[cur][s], 1, 0);
-          }
+          discardRandomEnergy(session, [cur], Math.max(1, p0 || 2));
           syncDynamicHpAuras(session, cur);
         } else if (p1 === 5) {
-          if (atkSlot.energy > 0) discardSlotAnyE(session, cur, atkSlot, 1, 0);
-          if (board[foe][0].occ && board[foe][0].energy > 0) discardSlotAnyE(session, foe, board[foe][0], 1, 0);
+          if (atkSlot.energy > 0) discardRandomEnergy(session, [cur], 1, atkSlot);
+          if (board[foe][0].occ && board[foe][0].energy > 0) discardRandomEnergy(session, [foe], 1, board[foe][0]);
           syncDynamicHpAuras(session, cur);
           syncDynamicHpAuras(session, foe);
         }
       } else if (op === 11 && p0 !== 4 && p0 !== 5 && board[foe][0].occ && board[foe][0].hp > 0 && board[foe][0].energy > 0 && !blocksAttackEffects(board, foe, 0, stadium, turn)) {
-        if (p0 === 1) { if (aet < 8) discardSlotTypedE(session, foe, board[foe][0], aet, 1); else discardSlotAnyE(session, foe, board[foe][0], 1, 0); syncDynamicHpAuras(session, foe); }
-        else if (p0 === 2) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[foe][0].occ && board[foe][0].energy > 0) discardSlotAnyE(session, foe, board[foe][0], 1, 0); });
-        else if (p0 === 3) resolvePostCoins({ untilTails: true, maxFlips: 10 }, (fl) => { const h = fl.filter(Boolean).length; if (h > 0 && board[foe][0].occ && board[foe][0].energy > 0) discardSlotAnyE(session, foe, board[foe][0], h, 0); });
-        else if (p0 === 6) { discardSlotAnyE(session, foe, board[foe][0], 2, 0); syncDynamicHpAuras(session, foe); }
+        if (p0 === 1) { if (aet < 8) discardSlotTypedE(session, foe, board[foe][0], aet, 1); else discardRandomEnergy(session, [foe], 1, board[foe][0]); syncDynamicHpAuras(session, foe); }
+        else if (p0 === 2) resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[foe][0].occ && board[foe][0].energy > 0) discardRandomEnergy(session, [foe], 1, board[foe][0]); });
+        else if (p0 === 3) resolvePostCoins({ untilTails: true, maxFlips: 10 }, (fl) => { const h = fl.filter(Boolean).length; if (h > 0 && board[foe][0].occ && board[foe][0].energy > 0) discardRandomEnergy(session, [foe], h, board[foe][0]); });
+        else if (p0 === 6) { discardRandomEnergy(session, [foe], 2, board[foe][0]); syncDynamicHpAuras(session, foe); }
       } else if (op === 12 && !healBlocked) {
         const amtRaw = val & 0xfff, mode = (val >>> 12) & 0xf, p2Heal = (val >>> 16) & 0xff;
         const h = amtRaw === 999 ? totalDmg : amtRaw;
@@ -5836,7 +5877,7 @@ function executeAttackAction(session, cur, foe, action) {
             pushLog(session, cur, `「${atkSrcName}」將對手下回合能量區屬性竄改為 [${ENERGY_ZH[newEt]}]！`, 'effect');
           } else if (board[foe][0].energy > 0) {
             const curList = [];
-            for (let t = 0; t < 8; t++) { const n = eCnt(board[foe][0].ePack, t); for (let k = 0; k < n; k++) curList.push(t); }
+            for (let t = 0; t < 8; t++) { const n = slotEnergyCount(board[foe][0], t); for (let k = 0; k < n; k++) curList.push(t); }
             if (curList.length > 0) {
               const oldEt = curList[session.rng.nextU32() % curList.length];
               const newEt = (oldEt + 1 + (session.rng.nextU32() % 7)) % 8;
@@ -6209,7 +6250,7 @@ function finishTurnCheckup(session) {
   }
 
   if (stadium === 7 && !healBlocked) {
-    for (let s = 0; s < 4; s++) if (board[cur][s].occ && eCnt(board[cur][s].ePack, 2) > 0) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + 20);
+    for (let s = 0; s < 4; s++) if (board[cur][s].occ && slotEnergyCount(board[cur][s], 2) > 0) board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + 20);
   } else if (stadium === 8) {
     while (session.hands[cur].length < 3 && session.libs[cur].length > 0) drawOne(session, cur);
   }
