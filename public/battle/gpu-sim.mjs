@@ -628,7 +628,7 @@ fn sync_slot_ab18_hp(p: u32, s: u32, prev_e: i32) {
     let delta = diff * 30;
     g.board[p][s].max_hp = max(10, g.board[p][s].max_hp + delta);
     if (g.board[p][s].hp > 0) {
-      g.board[p][s].hp = clamp(g.board[p][s].hp + delta, 10, g.board[p][s].max_hp);
+      g.board[p][s].hp = clamp(g.board[p][s].hp + delta, 0, g.board[p][s].max_hp);
     }
   }
 }
@@ -657,7 +657,7 @@ fn sync_team_hp(p: u32, turn: i32) {
       let delta = tgt_max - old_max;
       g.board[p][s].max_hp = max(10, tgt_max);
       if (g.board[p][s].hp > 0) {
-        g.board[p][s].hp = clamp(g.board[p][s].hp + delta, 10, g.board[p][s].max_hp);
+        g.board[p][s].hp = clamp(g.board[p][s].hp + delta, 0, g.board[p][s].max_hp);
       }
     }
   }
@@ -1206,7 +1206,23 @@ fn bench_dmg_blocked(p: u32, s: u32, by_atk: bool, turn: i32) -> bool {
   return false;
 }
 
+// A lost HP bonus may knock out either side. Clear fallen reserves
+// before promotion and recheck after a KO removes an HP aura.
+fn settle_hp_loss(victim: u32, turn: i32) {
+  for (var n = 0u; n < 4u; n++) {
+    var fallen = 4u;
+    for (var s = 0u; s < 4u; s++) {
+      if (g.board[victim][s].occ == 1 && g.board[victim][s].hp <= 0) { fallen = s; }
+    }
+    if (fallen == 4u) { break; }
+    if (fallen == 0u) { _ = ko_active_passive(victim, 1u - victim, turn); }
+    else { _ = handle_bench_ko(victim, 1u - victim, fallen, false, turn); }
+  }
+}
+
 fn check_winner_tiebreak() -> u32 {
+  settle_hp_loss(1u - g.cur, i32(g.turn));
+  settle_hp_loss(g.cur, i32(g.turn));
   let p0_pts = g.points[0] >= 3;
   let p0_wipe = g.board[1][0].occ == 0;
   let p1_pts = g.points[1] >= 3;
