@@ -263,3 +263,44 @@ test("FastSim uses Giratina's effective retreat cost for Grass Knot", () => {
     assert.equal(steps[i].aux1, powered ? 10 : 130);
   }
 });
+
+test("FastSim excludes hand fossils and the offered Pokémon from exchanges", () => {
+  const weights = policy({0:1, 2:1, 4:40, 7:40, 8:10, 13:1, 19:8, 21:8});
+  for (const [offer, trainer, seed] of [
+    ["A1-216", "A2-146", 65], ["A1-216", "B1-223", 147], ["B3b-002", "A2-146", 401]
+  ]) {
+    const fillers = ["P-A-001", "A3-142", "A3-143", "B1-217", "A3a-064", "A3b-066", "A1a-064", "A4-151"];
+    const slots = ["A1-001", "A1-002", offer, trainer, ...fillers.flatMap(id => [id, id])];
+    const compact = slots.map(id => encodeCardForFastSim(byId.get(id), 0, byId));
+    const deckEnergyMask = encodeDeckEnergyMask(["Metal"], compact);
+    const mine = { packed: compact.map(c => ({ ...c, deckEnergyMask })) };
+    const early = replay(mine, deck(["P-B-024"]), weights, policy({0:8}), seed)
+      .filter(s => !s.actor && s.turn <= 3);
+    const exchange = early.find(s => s.kind === 6 && s.cardIdx === 3);
+    if (offer === "A1-216") {
+      assert.equal(Boolean(exchange), trainer === "B1-223");
+      assert.equal(early.some(s => s.kind === 5), false);
+    } else {
+      assert.equal(exchange.turn, 1);
+      const draws = early.filter(s => s.kind === 3);
+      assert.equal(draws[0].cardIdx, 1);
+      assert.equal(early.some(s => s.kind === 5), draws[1].cardIdx === 1);
+    }
+  }
+});
+
+test("FastSim confusion checks cannot spend Will's guaranteed attack flip", () => {
+  const mine = deck(["B2-063"], "Psychic");
+  const enemy = deck(["A3a-060", "A4-156"]);
+  const weights = policy({0:1, 2:3, 4:35, 7:40, 9:6, 13:40, 14:20, 17:-20, 20:30});
+  const enemyWeights = policy({0:1, 2:1, 4:35, 7:30, 9:20, 13:40, 14:20, 17:-30, 20:30});
+  const damage = new Set();
+  for (let seed = 1; seed <= 128; seed += 2) {
+    const steps = replay(mine, enemy, weights, enemyWeights, seed, 1);
+    if (!steps.some(s => s.turn === 2 && !s.actor && s.kind === 10)) continue;
+    const used = steps.findIndex(s => s.turn === 3 && s.actor && s.kind === 6 && enemy.slots[s.cardIdx] === "A4-156");
+    const i = steps.findIndex(s => s.turn === 3 && s.actor && s.kind === 10);
+    if (used >= 0 && i > used) damage.add(steps[i - 1].board[0].hp - steps[i].board[0].hp);
+  }
+  assert.deepEqual(damage, new Set([0, 40]));
+});

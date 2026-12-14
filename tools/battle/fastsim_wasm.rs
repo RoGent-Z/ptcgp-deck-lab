@@ -3111,7 +3111,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                             }
                             3 => { playable = hand_len[foe] > 0 && hand_len[foe] + 1 >= hand_len[cur]; }
                             5 => {
-                                let mut hp = false; for k in 0..hand_len[cur] { if k != hi && hands[cur][k].is_pokemon == 1 { hp = true; break; } }
+                                let hp = hands[cur][..hand_len[cur]].iter().any(|card| card.is_pokemon == 1 && !card.is_fossil());
                                 let mut dp = false; for k in 0..lib_len[cur] { if libs[cur][k].is_pokemon == 1 && !libs[cur][k].is_fossil() { dp = true; break; } }
                                 // Pokémon Communication (v1) needs hand poke + deck poke; May (v2) works with 0 hand pokes!
                                 playable = dp && (c.trn_val == 2 || hp);
@@ -3813,21 +3813,18 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 5 => {
                                     if c.trn_val == 1 {
-                                        // Pokémon Communication: put 1 hand Pokémon into deck -> shuffle -> search 1 random Pokémon!
-                                        let mut put = false;
-                                        for k in 0..hand_len[cur] {
-                                            if hands[cur][k].is_pokemon == 1 {
-                                                let pb = hands[cur][k];
+                                        // Exchange with an existing deck Pokémon. The offered card
+                                        // must never be part of the random draw.
+                                        let offered = hands[cur][..hand_len[cur]].iter()
+                                            .position(|card| card.is_pokemon == 1 && !card.is_fossil());
+                                        if let Some(k) = offered {
+                                            if search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng) {
                                                 hand_len[cur] -= 1;
+                                                libs[cur][lib_len[cur]] = hands[cur][k];
+                                                lib_len[cur] += 1;
                                                 hands[cur][k] = hands[cur][hand_len[cur]];
-                                                if lib_len[cur] < 20 { libs[cur][lib_len[cur]] = pb; lib_len[cur] += 1; }
-                                                put = true;
-                                                break;
+                                                shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                             }
-                                        }
-                                        if put {
-                                            shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
-                                            search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 1, 0, 0, &mut rng);
                                         }
                                     } else {
                                         // May (v=2): search up to 2 random Pokémon -> put back `got` hand Pokémon -> shuffle!
@@ -3837,7 +3834,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         for _ in 0..got {
                                             for k in 0..hand_len[cur] {
-                                                if hands[cur][k].is_pokemon == 1 {
+                                                if hands[cur][k].is_pokemon == 1 && !hands[cur][k].is_fossil() {
                                                     let pb = hands[cur][k];
                                                     hand_len[cur] -= 1;
                                                     hands[cur][k] = hands[cur][hand_len[cur]];
@@ -5300,10 +5297,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let was_evolved_turn = board[cur][0].card.stage > 0 && board[cur][0].turn_placed == turn;
                     let bench_named_add: i16 = if named_boost > 0 && (named_flags & 1) != 0 && atk_c.matches_trn_hashes(named_boost_h1, named_boost_h2) { named_boost } else { 0 };
 
-                    // Pre-attack miss checks (Confusion & opp miss flip are NOT attack coin flips -> no Victini)
+                    // Confusion is a Special Condition, not a coin flip for a card effect.
+                    let mut confusion_heads = false;
                     if copy_failed {
                         miss_flag = 1; eff_tag = 30;
-                    } else if (board[cur][0].status & ST_CONFUSE) != 0 && !rng.flip_coin(&mut guaranteed_heads) {
+                    } else if (board[cur][0].status & ST_CONFUSE) != 0 && !rng.flip_coin(&mut confusion_heads) {
                         miss_flag = 1; eff_tag = 27;
                     } else if (board[cur][0].status & (ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP)) != 0 && !rng.flip_coin(&mut guaranteed_heads) {
                         miss_flag = 1; eff_tag = 28;

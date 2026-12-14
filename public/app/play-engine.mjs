@@ -4918,7 +4918,7 @@ function executeAttackAction(session, cur, foe, action) {
     // Official PTCGP rule: Confusion flip is a Special Condition check, NOT rerollable by Victini
     let confFlips = preCoins.confuse;
     if (!Array.isArray(confFlips)) {
-      confFlips = rollCoinBatch(session, { count: 1 });
+      confFlips = rollCoinBatch(session, { count: 1, noGuaranteed: true });
       preCoins.confuse = confFlips;
       recordCoinBatch(session, cur, `${atkC.name}・混亂判定`, confFlips);
     }

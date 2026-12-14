@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, applyPlayerChoice, applyPlayerEnergyPick, applyPlayerSlotPick, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_POISON } from '../public/app/play-engine.mjs';
+import { applyPlayAction, applyPlayerChoice, applyPlayerEnergyPick, applyPlayerSlotPick, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_CONFUSE, ST_POISON } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -481,6 +481,20 @@ test('Iris gives Haxorus its extra point on a knockout and ends the game', () =>
     act(s, 'attack');
     assert.equal(s.points[0], 3);
     assert.equal(s.winner, 0);
+  }
+});
+
+test('Confusion checks leave Will available for Quick Blow', () => {
+  for (const heads of [false, true]) {
+    const s = game();
+    put(s, 0, 0, 'A3a-060', ['grass']).status |= ST_CONFUSE;
+    const target = put(s, 1, 0, 'C1-100');
+    s.hands[0].push(card('A4-156'));
+    act(s, 'trainer');
+    let flips = 0;
+    s.rng.nextU32 = () => Number(++flips === 1 && heads);
+    act(s, 'attack');
+    assert.equal(target.maxHp - target.hp, heads ? 40 : 0);
   }
 });
 
