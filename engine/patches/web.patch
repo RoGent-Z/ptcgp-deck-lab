@@ -1,0 +1,89 @@
+diff --git a/src/pocket_lab.rs b/src/pocket_lab.rs
+index 65895a9..4496d1f 100644
+--- a/src/pocket_lab.rs
++++ b/src/pocket_lab.rs
+@@ -13,9 +13,9 @@ use serde_json::{json, Value};
+ use std::cell::RefCell;
+ use std::collections::{BTreeMap, HashSet};
+ 
+-#[derive(Deserialize)]
++#[derive(Clone, Deserialize)]
+ struct Entry { id: String, count: u8 }
+-#[derive(Deserialize)]
++#[derive(Clone, Deserialize)]
+ struct List { cards: Vec<Entry>, energy: Vec<String> }
+ 
+ fn lookup(id: &str) -> Option<CardId> {
+@@ -66,7 +66,7 @@ fn target(state: &State, player: usize, index: usize) -> Option<&PlayedCard> {
+ fn card_power(card: &Card) -> f64 {
+     if let Card::Pokemon(p) = card { p.attacks.iter().map(|a| a.fixed_damage).max().unwrap_or(0) as f64 / 100.0 } else { 0.0 }
+ }
+-fn score(state: &State, who: usize, action: &SimpleAction, w: &[f64]) -> f64 {
++fn features(state: &State, who: usize, action: &SimpleAction) -> [f64; FEATURES] {
+     use SimpleAction::*;
+     let foe = 1 - who;
+     let active = target(state, who, 0);
+@@ -128,14 +128,20 @@ fn score(state: &State, who: usize, action: &SimpleAction, w: &[f64]) -> f64 {
+         }
+         _ => {}
+     };
+-    f.iter().zip(w).map(|(a,b)| a*b).sum()
++    f
+ }
+ 
++include!("pocket_lab_web.rs");
++
+ #[derive(Deserialize)]
+ struct Match { deck: List, enemy: List, weights: Vec<f64>, enemy_weights: Option<Vec<f64>>,
+     seed: u32, first: usize, #[serde(default)] replay: bool }
+ 
+ fn game(input: Match) -> Result<Value,String> {
++    simulate(input, None)
++}
++
++fn simulate(input: Match, mut trace: Option<&mut Trace>) -> Result<Value,String> {
+     let opponent_weights = input.enemy_weights.as_ref().unwrap_or(&input.weights);
+     if input.first > 1 || [opponent_weights,&input.weights].iter().any(|v| v.len()!=FEATURES || v.iter().any(|x| !x.is_finite())) {
+         return Err("模型或先手參數無效".into());
+@@ -150,17 +156,30 @@ fn game(input: Match) -> Result<Value,String> {
+         let (who, options) = state.generate_possible_actions();
+         let w = if who == 0 { &input.weights } else { opponent_weights };
+         let mut best: Option<(usize,f64,String)> = None;
++        let collect = trace.is_some() && who == 0 && options.len() > 1;
++        let mut total = [0.0; FEATURES];
+         for (idx, option) in options.iter().enumerate() {
+-            let value = score(&state, who, &option.action, w);
++            let f = features(&state, who, &option.action);
++            if collect {
++                for (sum, value) in total.iter_mut().zip(f) { *sum += value; }
++            }
++            let value: f64 = f.iter().zip(w).map(|(a,b)| a*b).sum();
+             // Visible legal ties use a canonical label independent of a HashMap's iteration order.
+             if best.as_ref().is_some_and(|(_,v,_)| *v > value) { continue; }
+             let label = option.action.to_string();
+             if best.as_ref().is_none_or(|(_,v,key)| value > *v || label < *key) { best = Some((idx,value,label)); }
+         }
+         let (idx, _, label) = best.ok_or("引擎沒有合法動作")?;
++        if collect {
++            let chosen = features(&state, who, &options[idx].action);
++            trace.as_deref_mut().unwrap().record(chosen, total, options.len());
++        }
+         let turn = state.turn_count;
+         apply_action(&mut rng, &mut state, &options[idx]);
+-        if input.replay { actions.push(json!({"turn":turn,"actor":who,"action":label,"points":state.points})); }
++        if input.replay {
++            actions.push(json!({"turn":turn,"actor":who,"action":label,"points":state.points,
++                "board":[snapshot(&state,0),snapshot(&state,1)]}));
++        }
+         decisions += 1;
+     }
+     let outcome = match state.winner.unwrap() {GameOutcome::Win(0)=>"win",GameOutcome::Win(_)=>"loss",GameOutcome::Tie=>"draw"};
+@@ -190,6 +209,8 @@ pub fn dispatch(data: &[u8]) -> Result<Value,String> {
+             Ok(json!({"coverage":result}))
+         }
+         Some("game") => Ok(one_match(v)),
++        Some("test_chunk") => test_chunk(serde_json::from_value(v).map_err(|e| e.to_string())?),
++        Some("explore_chunk") => explore_chunk(serde_json::from_value(v).map_err(|e| e.to_string())?),
+         Some("batch") => {
+             let mut items = v;
+             let games = items["games"].as_array_mut().ok_or("games 必須是陣列")?;

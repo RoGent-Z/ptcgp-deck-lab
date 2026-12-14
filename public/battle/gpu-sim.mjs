@@ -1115,6 +1115,34 @@ fn search_deck_to_hand(p: u32, mode: i32, h1: i32, h2: i32) -> bool {
   return false;
 }
 
+fn offered_pokemon(p: u32) -> u32 {
+  for (var k = 0u; k < g.hand_len[p]; k++) {
+    let card = wg_cards[g.hands[p][k]];
+    if (card.r0 == 1 && !c_is_fossil(card)) { return k; }
+  }
+  return g.hand_len[p];
+}
+
+// Communication must offer a Pokémon before searching. May can return a new draw.
+fn exchange_pokemon(p: u32, count: i32) {
+  if (count <= 1 && offered_pokemon(p) == g.hand_len[p]) { return; }
+  var got = 0;
+  for (var i = 0; i < clamp(count, 1, 2); i++) {
+    if (!search_deck_to_hand(p, 1, 0, 0)) { break; }
+    got++;
+  }
+  if (got == 0) { return; }
+  for (var i = 0; i < got; i++) {
+    let k = offered_pokemon(p);
+    g.libs[p][g.lib_len[p]] = g.hands[p][k];
+    g.lib_len[p]++;
+    g.hand_len[p]--;
+    g.hands[p][k] = g.hands[p][g.hand_len[p]];
+  }
+  shuffle_deck(p);
+}
+
+
 fn blocks_attack_effects(p: u32, s: u32, turn: i32) -> bool {
   let sl = g.board[p][s];
   if (sl.occ == 0 || (sl.status & ST_INVULN) != 0u || s_has_tool(sl, 15)) { return true; }
@@ -1603,6 +1631,70 @@ fn exec_on_evolve_ab5(cur: u32, foe: u32, slot_s: u32, turn_i: i32, heal_blocked
   }
 }
 
+fn miss_before_attack(status: u32, guaranteed: ptr<function, bool>) -> bool {
+  // Confusion is a Special Condition. Will only affects card effects.
+  if ((status & ST_CONFUSE) != 0u && !flip_coin_plain()) { return true; }
+  return (status & (ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP)) != 0u && !flip_coin_g(guaranteed);
+}
+
+fn target_reduction(foe: u32, spot: u32, atk_c: Card, turn_i: i32) -> i32 {
+  let def_sl = g.board[foe][spot];
+  let def_c = wg_cards[def_sl.ci];
+  var red = def_sl.shield - i32(def_sl.vuln_foe & 65535u);
+  if (c_is_ex(atk_c)) { red = red + def_sl.shield_ex; }
+  if (g.team_shield[foe] > 0) {
+    let tst = g.team_shield_type[foe];
+    if (tst == 255 || (tst == 254 && c_is_ub(def_c)) || c_has_type(def_c, tst)) { red = red + g.team_shield[foe]; }
+  }
+  if (s_has_tool(def_sl, 10) && s_stage(def_sl) == 0) { red = red + 20; }
+  if (s_has_tool(def_sl, 11) && c_retreat(def_c) >= 3) { red = red + 20; }
+  if (s_has_tool(def_sl, 12) && c_has_type(def_c, 7)) { red = red + 10; }
+  if (s_has_tool(def_sl, 13) && c_has_type(def_c, 7)) { red = red + 50; }
+  var metal_team_done = false;
+  for (var k = 0u; k < 4u; k = k + 1u) {
+    if (!ab_active(foe, k, turn_i)) { continue; }
+    let dc = wg_cards[g.board[foe][k].ci];
+    if (c_ab_op(dc) == 11) {
+      let amt = dc.r18 & 255;
+      let mode = (dc.r18 >> 8u) & 255;
+      let tf = i32((u32(dc.r18) >> 16u) & 255u);
+      if ((mode == 0 || mode == 8) && k == spot) { red = red + amt; }
+      else if (mode == 1) {
+        if (tf == 7) { if (c_has_type(def_c, 7) && !metal_team_done) { red = red + amt; metal_team_done = true; } }
+        else if (tf == 255 || c_has_type(def_c, tf)) { red = red + amt; }
+      } else if (mode == 2 && k == 0u) { red = red + amt; }
+      else if (mode == 3 && k == spot && (c_has_type(atk_c, 1) || c_has_type(atk_c, 2))) { red = red + amt; }
+      else if (mode == 4 && k == spot && c_has_type(atk_c, 5)) { red = red + amt; }
+    }
+  }
+  return red;
+}
+
+// Target selection already excludes protected Bench slots. Resolve other
+// defenses on each hit, since a previous KO may have removed a team aura.
+fn hit_opponent_bench(foe: u32, s: u32, amount: i32, ign_eff: bool, turn: i32) -> i32 {
+  if (amount <= 0 || s == 0u || g.board[foe][s].occ == 0) { return 0; }
+  var dealt = amount;
+  if (!ign_eff) {
+    let atk_c = wg_cards[g.board[1u - foe][0].ci];
+    let c = wg_cards[g.board[foe][s].ci];
+    let op = select(0, c_ab_op(c), ab_active(foe, s, turn));
+    if (op == 10 && c_is_ex(atk_c)) { return 0; }
+    dealt = max(0, amount - target_reduction(foe, s, atk_c, turn));
+    if (dealt > 0) {
+      if (op == 21 && c.r18 == 1 && (g.board[foe][s].status & ST_DISGUISE_USED) == 0u) {
+        g.board[foe][s].status |= ST_DISGUISE_USED;
+        return 0;
+      }
+      if ((op == 21 && c.r18 == 2) || (op == 11 && ((c.r18 >> 8u) & 255) == 5)) {
+        if (flip_coin_plain()) { dealt = select(max(0, dealt - (c.r18 & 255)), 0, op == 21); }
+      }
+    }
+  }
+  g.board[foe][s].hp -= dealt;
+  return dealt;
+}
+
 fn apply_active_snipe_hit(cur: u32, foe: u32, base_d: i32, ign_eff: bool, active_ex_blocked: bool, named_bench_add: i32, turn_i: i32) -> vec2<i32> {
   if (g.board[foe][0].occ == 0 || base_d <= 0) { return vec2<i32>(0, 0); }
   let atk_sl = g.board[cur][0];
@@ -1619,35 +1711,7 @@ fn apply_active_snipe_hit(cur: u32, foe: u32, base_d: i32, ign_eff: bool, active
     return vec2<i32>(0, 0);
   }
   var red = atk_sl.weaken;
-  if (!ign_eff) {
-    red = red + def_sl.shield - i32(def_sl.vuln_foe & 65535u);
-    if (c_is_ex(atk_c)) { red = red + def_sl.shield_ex; }
-    if (g.team_shield[foe] > 0) {
-      let tst = g.team_shield_type[foe];
-      if (tst == 255 || (tst == 254 && c_is_ub(def_c)) || c_has_type(def_c, tst)) { red = red + g.team_shield[foe]; }
-    }
-    if (s_has_tool(def_sl, 10) && s_stage(def_sl) == 0) { red = red + 20; }
-    if (s_has_tool(def_sl, 11) && c_retreat(def_c) >= 3) { red = red + 20; }
-    if (s_has_tool(def_sl, 12) && c_has_type(def_c, 7)) { red = red + 10; }
-    if (s_has_tool(def_sl, 13) && c_has_type(def_c, 7)) { red = red + 50; }
-    var metal_team_done = false;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-      if (!ab_active(foe, k, turn_i)) { continue; }
-      let dc = wg_cards[g.board[foe][k].ci];
-      if (c_ab_op(dc) == 11) {
-        let amt = dc.r18 & 255;
-        let mode = (dc.r18 >> 8u) & 255;
-        let tf = i32((u32(dc.r18) >> 16u) & 255u);
-        if ((mode == 0 || mode == 8) && k == 0u) { red = red + amt; }
-        else if (mode == 1) {
-          if (tf == 7) { if (c_has_type(def_c, 7) && !metal_team_done) { red = red + amt; metal_team_done = true; } }
-          else if (tf == 255 || c_has_type(def_c, tf)) { red = red + amt; }
-        } else if (mode == 2 && k == 0u) { red = red + amt; }
-        else if (mode == 3 && k == 0u && (c_has_type(atk_c, 1) || c_has_type(atk_c, 2))) { red = red + amt; }
-        else if (mode == 4 && k == 0u && c_has_type(atk_c, 5)) { red = red + amt; }
-      }
-    }
-  }
+  if (!ign_eff) { red += target_reduction(foe, 0u, atk_c, turn_i); }
   var df = max(0, base_d + named_bench_add - red);
   if (!ign_eff && ab_active(foe, 0u, turn_i) && c_ab_op(def_c) == 11 && ((def_c.r18 >> 8u) & 255) == 5) {
     if (flip_coin_plain()) { df = max(0, df - (def_c.r18 & 255)); }
@@ -1661,6 +1725,102 @@ fn apply_active_snipe_hit(cur: u32, foe: u32, base_d: i32, ign_eff: bool, active
   return vec2<i32>(0, 0);
 }
 
+// Resolve primary targeting through one hit and KO path per side. Rebuild
+// random pools after each hit, preserving own-bench-first order for mode 10.
+// Returns damage credited to the attack, active damage flag and bench KO flag.
+fn primary_snipe(cur: u32, mode: i32, base: i32, times: i32, named: i32,
+                 ign_eff: bool, active_ex_blocked: bool, turn: i32) -> vec3<i32> {
+  let foe = 1u - cur;
+  let random_hit = mode == 8 || mode == 10;
+  let spread = mode == 6 || mode == 14;
+  var chosen = 4u;
+  var amount = base;
+  if (!random_hit && !spread) {
+    if (mode == 11) { chosen = 0u; }
+    for (var s = select(0u, 1u, mode == 3 || mode == 11); s < 4u; s++) {
+      let sl = g.board[foe][s];
+      if (sl.occ == 0 || bench_dmg_blocked(foe, s, true, turn)) { continue; }
+      if (mode == 11) {
+        if (eff_energy(foe, s, turn) > eff_energy(foe, chosen, turn)) { chosen = s; }
+      } else {
+        if (mode == 4 && sl.hp >= sl.max_hp) { continue; }
+        if (s == 0u && active_ex_blocked && !ign_eff) { continue; }
+        if (chosen == 4u || sl.hp < g.board[foe][chosen].hp) { chosen = s; }
+      }
+    }
+    if (chosen == 4u) { return vec3<i32>(0); }
+    if (mode == 11) { amount *= eff_energy(foe, chosen, turn); }
+  }
+
+  var result = vec3<i32>(0);
+  var hits = 0;
+  for (var i = 0; i < times; i++) {
+    var spot = chosen;
+    if (random_hit) {
+      // Slots 5..7 encode our own Bench, slots 0..3 the opponent's board.
+      var pool: array<u32, 7>;
+      var n = 0u;
+      if (mode == 10) {
+        for (var s = 1u; s < 4u; s++) {
+          if (g.board[cur][s].occ == 1 && g.board[cur][s].hp > 0) { pool[n] = 4u + s; n++; }
+        }
+      }
+      for (var s = 0u; s < 4u; s++) {
+        if (g.board[foe][s].occ == 1 && g.board[foe][s].hp > 0) { pool[n] = s; n++; }
+      }
+      if (n == 0u) { break; }
+      spot = pool[rng_next() % n];
+    } else if (spread) {
+      spot = u32(i);
+      if (g.board[foe][spot].occ == 0) { continue; }
+    }
+    if (spot == 0u) {
+      let active_hit = apply_active_snipe_hit(cur, foe, amount, ign_eff, active_ex_blocked, named, turn);
+      result.x += active_hit.x;
+      result.y |= active_hit.y;
+    } else if (spot >= 4u) {
+      g.board[cur][spot - 4u].hp -= amount;
+      _ = handle_bench_ko(cur, foe, spot - 4u, false, turn);
+    } else {
+      if (bench_dmg_blocked(foe, spot, true, turn)) { continue; }
+      let dealt = hit_opponent_bench(foe, spot, amount + named, ign_eff, turn);
+      if (random_hit) { result.x += dealt; }
+      if (handle_bench_ko(foe, cur, spot, true, turn)) { result.z = 1; }
+    }
+    hits++;
+    if (mode == 14 && hits == 2) { break; }
+  }
+  return result;
+}
+
+fn secondary_snipe(foe: u32, mode: i32, amount: i32, extra: i32, ign_eff: bool, turn: i32) -> bool {
+  var ko = false;
+  var remaining = 3;
+  if (mode == 0 || mode == 13 || (mode == 5 && extra == 1)) { remaining = 1; }
+  if (mode == 7) { remaining = 2; }
+  if (mode == 9) { remaining = max(1, extra); }
+  let attempts = select(3, remaining, mode == 9);
+  for (var i = 0; i < attempts; i++) {
+    var s = u32(i) + 1u;
+    if (mode == 9) {
+      var pool: array<u32, 3>;
+      var n = 0u;
+      for (var k = 1u; k < 4u; k++) {
+        if (g.board[foe][k].occ == 1 && g.board[foe][k].hp > 0) { pool[n] = k; n++; }
+      }
+      if (n == 0u) { break; }
+      s = pool[rng_next() % n];
+    }
+    let sl = g.board[foe][s];
+    if (sl.occ == 0 || bench_dmg_blocked(foe, s, true, turn)) { continue; }
+    if (mode == 5 && !select((sl.hp < sl.max_hp), (sl.energy > 0), extra == 2)) { continue; }
+    _ = hit_opponent_bench(foe, s, amount, ign_eff, turn);
+    if (handle_bench_ko(foe, 1u - foe, s, true, turn)) { ko = true; }
+    remaining--;
+    if (remaining == 0) { break; }
+  }
+  return ko;
+}
 
 
 fn calc_passive_dmg_mods(
@@ -1726,39 +1886,7 @@ fn calc_passive_dmg_mods(
   }
 
   var red = atk_sl.weaken;
-  if (def_sl.occ == 1 && !ign_eff) {
-    red = red + def_sl.shield - i32(def_sl.vuln_foe & 65535u);
-    if (c_is_ex(atk_c)) { red = red + def_sl.shield_ex; }
-    if (g.team_shield[foe] > 0) {
-      let tst = g.team_shield_type[foe];
-      if (tst == 255 || (tst == 254 && c_is_ub(def_c)) || c_has_type(def_c, tst)) {
-        red = red + g.team_shield[foe];
-      }
-    }
-    if (s_has_tool(def_sl, 10) && s_stage(def_sl) == 0) { red = red + 20; }
-    if (s_has_tool(def_sl, 11) && c_retreat(def_c) >= 3) { red = red + 20; }
-    if (s_has_tool(def_sl, 12) && c_has_type(def_c, 7)) { red = red + 10; }
-    if (s_has_tool(def_sl, 13) && c_has_type(def_c, 7)) { red = red + 50; }
-
-    var metal_team_done = false;
-    for (var k = 0u; k < 4u; k = k + 1u) {
-      if (!ab_active(foe, k, turn)) { continue; }
-      let dc = wg_cards[g.board[foe][k].ci];
-      if (c_ab_op(dc) == 11) {
-        let amt = dc.r18 & 255;
-        let mode = (dc.r18 >> 8u) & 255;
-        let tf = i32((u32(dc.r18) >> 16u) & 255u);
-        if ((mode == 0 || mode == 8) && k == 0u) { red = red + amt; }
-        else if (mode == 1) {
-          if (tf == 7) {
-            if (c_has_type(def_c, 7) && !metal_team_done) { red = red + amt; metal_team_done = true; }
-          } else if (tf == 255 || c_has_type(def_c, tf)) { red = red + amt; }
-        } else if (mode == 2 && k == 0u) { red = red + amt; }
-        else if (mode == 3 && k == 0u && (c_has_type(atk_c, 1) || c_has_type(atk_c, 2))) { red = red + amt; }
-        else if (mode == 4 && k == 0u && c_has_type(atk_c, 5)) { red = red + amt; }
-      }
-    }
-  }
+  if (def_sl.occ == 1 && !ign_eff) { red += target_reduction(foe, 0u, atk_c, turn); }
   return add - red;
 }
 
@@ -1991,7 +2119,10 @@ fn eval_count_op6(
       for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1) { n = n + eff_energy(foe, s, turn); } }
       return n;
     }
-    case 9: { return select(0, c_retreat(wg_cards[g.board[foe][0].ci]), g.board[foe][0].occ == 1); }
+    case 9: {
+      if (g.board[foe][0].occ == 0) { return 0; }
+      return eff_retreat_cost(foe, turn, 0);
+    }
     case 10: { return g.points[cur]; }
     case 11: { return g.points[foe]; }
     case 12: { return g.ko_count[cur]; }
@@ -2706,11 +2837,7 @@ fn main(
             } else if (sub == 3) { playable = g.hand_len[foe] > 0u && g.hand_len[foe] + 1u >= g.hand_len[cur]; }
             else if (sub == 5) {
               var dp = false; for (var k = 0u; k < g.lib_len[cur]; k = k + 1u) { let lc = wg_cards[g.libs[cur][k]]; if (lc.r0 == 1 && !c_is_fossil(lc)) { dp = true; break; } }
-              if (tv >= 2) { playable = dp; }
-              else {
-                var hp = false; for (var k = 0u; k < g.hand_len[cur]; k = k + 1u) { if (k != hi && wg_cards[g.hands[cur][k]].r0 == 1 && !c_is_fossil(wg_cards[g.hands[cur][k]])) { hp = true; break; } }
-                playable = hp && dp;
-              }
+              playable = dp && (tv >= 2 || offered_pokemon(cur) < g.hand_len[cur]);
             } else if (sub == 6) {
               var ok = false; for (var k = 0u; k < g.lib_len[cur]; k = k + 1u) { let lc = wg_cards[g.libs[cur][k]]; if (lc.r0 == 1 && c_stage(lc) == 0 && !c_is_fossil(lc) && lc.r5 <= 50) { ok = true; break; } }
               playable = ok;
@@ -3200,37 +3327,7 @@ fn main(
                 for (var l = 0u; l < mn; l = l + 1u) { draw_one(cur); }
                 for (var l = 0u; l < fn_; l = l + 1u) { draw_one(foe); }
               }
-              case 5: {
-                if (tv <= 1) {
-                  var put_ok = false;
-                  for (var k = 0u; k < g.hand_len[cur]; k = k + 1u) {
-                    let hc = wg_cards[g.hands[cur][k]];
-                    if (hc.r0 == 1 && !c_is_fossil(hc)) {
-                      let pb = g.hands[cur][k];
-                      g.hand_len[cur] = g.hand_len[cur] - 1u; g.hands[cur][k] = g.hands[cur][g.hand_len[cur]];
-                      if (g.lib_len[cur] < 20u) { g.libs[cur][g.lib_len[cur]] = pb; g.lib_len[cur] = g.lib_len[cur] + 1u; }
-                      put_ok = true; break;
-                    }
-                  }
-                  if (put_ok) { search_deck_to_hand(cur, 1, 0, 0); shuffle_deck(cur); }
-                } else {
-                  let cnt = clamp(tv, 1, 2);
-                  var got = 0;
-                  for (var l = 0; l < cnt; l = l + 1) { if (search_deck_to_hand(cur, 1, 0, 0)) { got = got + 1; } }
-                  for (var l = 0; l < got; l = l + 1) {
-                    for (var k = 0u; k < g.hand_len[cur]; k = k + 1u) {
-                      let hc = wg_cards[g.hands[cur][k]];
-                      if (hc.r0 == 1 && !c_is_fossil(hc)) {
-                        let pb = g.hands[cur][k];
-                        g.hand_len[cur] = g.hand_len[cur] - 1u; g.hands[cur][k] = g.hands[cur][g.hand_len[cur]];
-                        if (g.lib_len[cur] < 20u) { g.libs[cur][g.lib_len[cur]] = pb; g.lib_len[cur] = g.lib_len[cur] + 1u; }
-                        break;
-                      }
-                    }
-                  }
-                  shuffle_deck(cur);
-                }
-              }
+              case 5: { exchange_pokemon(cur, tv); }
               case 6: { search_deck_to_hand(cur, 2, 0, 0); search_deck_to_hand(cur, 2, 0, 0); }
               case 7: { search_deck_to_hand(cur, 3, 0, 0); }
               case 8: { search_deck_to_hand(cur, 4, 0, 0); }
@@ -4339,8 +4436,7 @@ fn main(
         let was_evo_turn = s_stage(g.board[cur][0]) > 0 && g.board[cur][0].turn_placed == turn_i;
 
         if (copy_failed) { miss = true; }
-        else if ((g.board[cur][0].status & ST_CONFUSE) != 0u && !flip_coin_g(&guar_heads)) { miss = true; }
-        else if ((g.board[cur][0].status & (ST_OPP_MISS_FLIP | ST_PERM_MISS_FLIP)) != 0u && !flip_coin_g(&guar_heads)) { miss = true; }
+        else if (miss_before_attack(g.board[cur][0].status, &guar_heads)) { miss = true; }
         else if (ao1 == 3 && (av1 & 255) == 1) {
           if (!flip_one_reroll(&guar_heads, &has_victini)) { miss = true; }
         } else if (ao1 == 14 && ((av1 >> 8u) & 255) == 8) {
@@ -4432,14 +4528,7 @@ fn main(
               } else if (b2 == 3) {
                 heads = flip_n_reroll(3, &guar_heads, &has_victini);
                 let bd = b1 * heads + select(0, bench_named_add, heads > 0);
-                if (bd > 0) {
-                  for (var s = 1u; s < 4u; s = s + 1u) {
-                    if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, true, turn_i)) {
-                      g.board[foe][s].hp = g.board[foe][s].hp - bd;
-                      if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                    }
-                  }
-                }
+                if (bd > 0 && secondary_snipe(foe, 1, bd, 0, ign_eff, turn_i)) { any_foe_ko = true; }
               } else {
                 heads = flip_n_reroll(clamp(b0, 1, 8), &guar_heads, &has_victini);
                 raw_d = ad + b1 * heads;
@@ -4514,111 +4603,24 @@ fn main(
               }
             }
             case 8: {
-              if (b0 == 2 || b0 == 3 || b0 == 4) {
-                direct_active = false;
-                var ts = 4u; let st_s = select(0u, 1u, b0 == 3);
-                for (var s = st_s; s < 4u; s = s + 1u) {
-                  if (g.board[foe][s].occ == 0) { continue; }
-                  if (s > 0u && bench_dmg_blocked(foe, s, true, turn_i)) { continue; }
-                  if (b0 == 4 && g.board[foe][s].hp >= g.board[foe][s].max_hp) { continue; }
-                  let blk = s == 0u && active_ex_blocked && !ign_eff;
-                  if (!blk && (ts == 4u || g.board[foe][s].hp < g.board[foe][ts].hp)) { ts = s; }
-                }
-                if (ts < 4u) {
-                  if (ts == 0u) {
-                    let hr = apply_active_snipe_hit(cur, foe, b1, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                    total_dmg = hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                  } else {
-                    g.board[foe][ts].hp = g.board[foe][ts].hp - (b1 + bench_named_add);
-                    if (handle_bench_ko(foe, cur, ts, true, turn_i)) { any_foe_ko = true; }
-                  }
-                }
-              } else if (b0 == 6) {
-                direct_active = false; let per = b1 + cur_next_mod;
-                for (var s = 0u; s < 4u; s = s + 1u) {
-                  if (g.board[foe][s].occ == 0) { continue; }
-                  if (s == 0u) {
-                    let hr = apply_active_snipe_hit(cur, foe, per, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                    total_dmg = hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                  } else if (!bench_dmg_blocked(foe, s, true, turn_i)) {
-                    g.board[foe][s].hp = g.board[foe][s].hp - (per + bench_named_add);
-                    if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                  }
-                }
-              } else if (b0 == 8) {
-                direct_active = false;
-                let sc_e8 = select(eff_energy(cur, 0u, turn_i), eff_typed_energy(cur, 0u, aet, turn_i), aet < 8u);
-                var times = select(max(1, b2), min(10, sc_e8), b2 == 99);
-                if (c_has_draco(atk_c)) { times = times + drayden_bonus; }
-                var thit = 0;
-                for (var l = 0; l < times; l = l + 1) {
-                  var oidx = array<u32, 4>(0u, 0u, 0u, 0u); var on = 0u;
-                  for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && g.board[foe][s].hp > 0) { oidx[on] = s; on = on + 1u; } }
-                  if (on == 0u) { break; }
-                  let pick = oidx[rng_next() % on];
-                  if (pick == 0u) {
-                    let hr = apply_active_snipe_hit(cur, foe, b1, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                    thit = thit + hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                  } else if (!bench_dmg_blocked(foe, pick, true, turn_i)) {
-                    g.board[foe][pick].hp = g.board[foe][pick].hp - (b1 + bench_named_add); thit = thit + b1 + bench_named_add;
-                    if (handle_bench_ko(foe, cur, pick, true, turn_i)) { any_foe_ko = true; }
-                  }
-                }
-                total_dmg = thit;
-              } else if (b0 == 10) {
-                direct_active = false;
-                var thit = 0; let times = max(1, b2);
-                for (var l = 0; l < times; l = l + 1) {
-                  var pp = array<u32, 7>(0u, 0u, 0u, 0u, 0u, 0u, 0u);
-                  var ps = array<u32, 7>(0u, 0u, 0u, 0u, 0u, 0u, 0u);
-                  var pn = 0u;
-                  for (var s = 1u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && g.board[cur][s].hp > 0) { pp[pn] = cur; ps[pn] = s; pn = pn + 1u; } }
-                  for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && g.board[foe][s].hp > 0) { pp[pn] = foe; ps[pn] = s; pn = pn + 1u; } }
-                  if (pn == 0u) { break; }
-                  let ri = rng_next() % pn; let tp = pp[ri]; let ts = ps[ri];
-                  if (tp == foe && ts == 0u) {
-                    let hr = apply_active_snipe_hit(cur, foe, b1, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                    thit = thit + hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                  } else if (tp == foe && ts > 0u) {
-                    if (!bench_dmg_blocked(foe, ts, true, turn_i)) {
-                      g.board[foe][ts].hp = g.board[foe][ts].hp - (b1 + bench_named_add); thit = thit + b1 + bench_named_add;
-                      if (handle_bench_ko(foe, cur, ts, true, turn_i)) { any_foe_ko = true; }
-                    }
-                  } else {
-                    g.board[cur][ts].hp = g.board[cur][ts].hp - b1;
-                    handle_bench_ko(cur, foe, ts, false, turn_i);
-                  }
-                }
-                total_dmg = thit;
-              } else if (b0 == 11) {
-                direct_active = false;
-                var ts = 0u;
-                for (var s = 1u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, true, turn_i) && eff_energy(foe, s, turn_i) > eff_energy(foe, ts, turn_i)) { ts = s; } }
-                let sd = eff_energy(foe, ts, turn_i) * b1;
-                if (ts == 0u) {
-                  let hr = apply_active_snipe_hit(cur, foe, sd, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                  total_dmg = hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                } else {
-                  g.board[foe][ts].hp = g.board[foe][ts].hp - (sd + bench_named_add);
-                  if (handle_bench_ko(foe, cur, ts, true, turn_i)) { any_foe_ko = true; }
-                }
-              } else if (b0 == 12) {
+              if (b0 == 12) {
                 direct_active = false;
                 g.delayed_slot[foe] = 0u; g.delayed_dmg[foe] = select(b1, 9999, b2 == 1);
-              } else if (b0 == 14) {
-                direct_active = false; var hits = 0;
-                for (var s = 0u; s < 4u; s = s + 1u) {
-                  if (hits >= 2) { break; }
-                  if (g.board[foe][s].occ == 0) { continue; }
-                  if (s == 0u) {
-                    let hr = apply_active_snipe_hit(cur, foe, b1, ign_eff, active_ex_blocked, bench_named_add, turn_i);
-                    total_dmg = hr.x; if (hr.y != 0) { active_took_dmg = true; }
-                    hits = hits + 1;
-                  } else if (!bench_dmg_blocked(foe, s, true, turn_i)) {
-                    g.board[foe][s].hp = g.board[foe][s].hp - (b1 + bench_named_add); hits = hits + 1;
-                    if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
+              } else if (b0 == 2 || b0 == 3 || b0 == 4 || b0 == 6 || b0 == 8 || b0 == 10 || b0 == 11 || b0 == 14) {
+                direct_active = false;
+                var times = select(1, 4, b0 == 6 || b0 == 14);
+                if (b0 == 8 || b0 == 10) { times = max(1, b2); }
+                if (b0 == 8) {
+                  if (b2 == 99) {
+                    times = min(10, select(eff_energy(cur, 0u, turn_i), eff_typed_energy(cur, 0u, aet, turn_i), aet < 8u));
                   }
+                  if (c_has_draco(atk_c)) { times += drayden_bonus; }
                 }
+                let amount = b1 + select(0, cur_next_mod, b0 == 6);
+                let hit = primary_snipe(cur, b0, amount, times, bench_named_add, ign_eff, active_ex_blocked, turn_i);
+                total_dmg = hit.x;
+                active_took_dmg = hit.y != 0;
+                any_foe_ko = hit.z != 0;
               }
             }
             case 11: {
@@ -4828,65 +4830,18 @@ fn main(
                 else if (p0 == 5) { g.board[cur][0].status = g.board[cur][0].status & (~ST_SPECIAL_MASK); }
               }
               case 8: {
-                if (p0 == 0) {
-                  if (p2 == 0 || flip_one_reroll(&guar_heads, &has_victini)) {
-                    for (var s = 1u; s < 4u; s = s + 1u) {
-                      if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, true, turn_i)) {
-                        g.board[foe][s].hp = g.board[foe][s].hp - (p1 + bench_named_add);
-                        if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                        break;
-                      }
-                    }
-                  }
-                } else if (p0 == 1) {
-                  var ok = true;
-                  if (p2 == 1) {
-                    ok = false;
-                    for (var s = 1u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_name_hash(wg_cards[g.board[cur][s].ci]) == aaux) { ok = true; break; } }
-                  }
-                  if (ok) {
-                    for (var s = 1u; s < 4u; s = s + 1u) {
-                      if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, true, turn_i)) {
-                        g.board[foe][s].hp = g.board[foe][s].hp - (p1 + bench_named_add);
-                        if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                      }
-                    }
-                  }
-                } else if (p0 == 5) {
-                  for (var s = 1u; s < 4u; s = s + 1u) {
-                    if (g.board[foe][s].occ == 0 || bench_dmg_blocked(foe, s, true, turn_i)) { continue; }
-                    let cond = select((g.board[foe][s].hp < g.board[foe][s].max_hp), (g.board[foe][s].energy > 0), p2 == 2);
-                    if (cond) {
-                      g.board[foe][s].hp = g.board[foe][s].hp - (p1 + bench_named_add);
-                      if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                      if (p2 == 1) { break; }
-                    }
+                var ok = p0 == 1 || p0 == 5 || p0 == 9;
+                if (p0 == 0) { ok = p2 == 0 || flip_one_reroll(&guar_heads, &has_victini); }
+                else if (p0 == 1 && p2 == 1) {
+                  ok = false;
+                  for (var s = 1u; s < 4u; s++) {
+                    if (g.board[cur][s].occ == 1 && c_name_hash(wg_cards[g.board[cur][s].ci]) == aaux) { ok = true; break; }
                   }
                 } else if (p0 == 7 || p0 == 13) {
-                  let has_extra_ok = eff_energy(cur, 0u, turn_i) >= ac + p2
+                  ok = eff_energy(cur, 0u, turn_i) >= ac + p2
                     && (aet >= 8u || eff_typed_energy(cur, 0u, aet, turn_i) >= e_cnt(aec, aet) + p2);
-                  if (has_extra_ok) {
-                    let max_t = select(1, 2, p0 == 7); var cnt = 0;
-                    for (var s = 1u; s < 4u; s = s + 1u) {
-                      if (cnt >= max_t) { break; }
-                      if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, true, turn_i)) {
-                        g.board[foe][s].hp = g.board[foe][s].hp - (p1 + bench_named_add); cnt = cnt + 1;
-                        if (handle_bench_ko(foe, cur, s, true, turn_i)) { any_foe_ko = true; }
-                      }
-                    }
-                  }
-                } else if (p0 == 9) {
-                  let times = max(1, p2);
-                  for (var l = 0; l < times; l = l + 1) {
-                    var bidx = array<u32, 3>(0u, 0u, 0u); var bn = 0u;
-                    for (var s = 1u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && g.board[foe][s].hp > 0) { bidx[bn] = s; bn = bn + 1u; } }
-                    if (bn == 0u) { break; }
-                    let pk = bidx[rng_next() % bn];
-                    if (bench_dmg_blocked(foe, pk, true, turn_i)) { continue; }
-                    g.board[foe][pk].hp = g.board[foe][pk].hp - (p1 + bench_named_add);
-                    if (handle_bench_ko(foe, cur, pk, true, turn_i)) { any_foe_ko = true; }
-                  }
                 }
+                if (ok && secondary_snipe(foe, p0, p1 + bench_named_add, p2, ign_eff, turn_i)) { any_foe_ko = true; }
               }
               case 9: {
                 let only_ko = (af & AF_ONLY_IF_KO_RECOIL) != 0;

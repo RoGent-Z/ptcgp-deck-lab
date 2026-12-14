@@ -1,0 +1,132 @@
+diff --git a/src/actions/apply_action.rs b/src/actions/apply_action.rs
+index 532ccc9..4b301fe 100644
+--- a/src/actions/apply_action.rs
++++ b/src/actions/apply_action.rs
+@@ -373,12 +373,10 @@ fn forecast_action_unwatched(state: &State, action: &Action) -> Outcomes {
+ }
+ 
+ fn is_will_eligible_action(action: &SimpleAction) -> bool {
++    // Attack coins are handled in forecast_attack before independent coin gates.
+     matches!(
+         action,
+-        SimpleAction::Attack(_)
+-            | SimpleAction::UseAbility { .. }
+-            | SimpleAction::Play { .. }
+-            | SimpleAction::UseStadium
++        SimpleAction::UseAbility { .. } | SimpleAction::Play { .. } | SimpleAction::UseStadium
+     )
+ }
+ 
+diff --git a/src/actions/apply_attack_action.rs b/src/actions/apply_attack_action.rs
+index 81b8f4d..5bf5e7c 100644
+--- a/src/actions/apply_attack_action.rs
++++ b/src/actions/apply_attack_action.rs
+@@ -67,7 +67,10 @@ pub(crate) fn forecast_attack(
+ ) -> Outcomes {
+     trace!("Forecasting attack: {attack:?} (is_sub_attack={is_sub_attack})");
+ 
+-    let base_outcomes = forecast_attack_inner(state, attack);
++    let mut base_outcomes = forecast_attack_inner(state, attack);
++    if state.has_pending_will_first_heads() {
++        base_outcomes.force_first_attack_heads();
++    }
+ 
+     if is_sub_attack {
+         apply_copied_attack_modifiers(acting_player, state, attack, base_outcomes).into_outcomes()
+diff --git a/src/actions/attack_outcome.rs b/src/actions/attack_outcome.rs
+index e81bf62..9d50e61 100644
+--- a/src/actions/attack_outcome.rs
++++ b/src/actions/attack_outcome.rs
+@@ -331,6 +331,35 @@ impl AttackOutcomes {
+         Self { branches }
+     }
+ 
++    /// Condition only the attack's own fair coins on first-heads. Confusion, attack
++    /// blocks and defender coins are added later, so their odds stay independent.
++    pub(super) fn force_first_attack_heads(&mut self) {
++        self.branches.retain_mut(|branch| {
++            let CoinPaths::Exact(paths) = &mut branch.coin_paths else {
++                return true;
++            };
++            if paths.iter().all(|path| path.0.is_empty()) {
++                return true;
++            }
++            let count = paths.len();
++            paths.retain(|path| path.0.first() == Some(&true));
++            if paths.is_empty() {
++                return false;
++            }
++            // Each retained path has twice its original probability. A branch can
++            // combine multiple equally likely sequences (e.g. two heads out of three).
++            branch.probability *= 2.0 * paths.len() as f64 / count as f64;
++            let previous = branch.outcome.pre_damage_effect.take();
++            branch.outcome.pre_damage_effect = Some(Rc::new(move |rng, state, action| {
++                state.consume_pending_will_first_heads();
++                if let Some(effect) = &previous {
++                    effect(rng, state, action);
++                }
++            }));
++            true
++        });
++    }
++
+     /// Prepend a nullifying 0.5 gate (heads = the whole attack does nothing), scaling the base
+     /// branches by 0.5. Used for confusion and CoinFlipToBlockAttack. Coin metadata is dropped
+     /// (these are not card-effect coins owned by the acting player).
+@@ -756,6 +785,22 @@ mod tests {
+         );
+     }
+ 
++    #[test]
++    fn will_preserves_confusion_odds_and_later_attack_flips() {
++        let mut outcomes = AttackOutcomes::binomial_by_heads(2, |heads| {
++            AttackOutcome::damage(vec![(heads as u32 * 20, true, 0)])
++        });
++        outcomes.force_first_attack_heads();
++        let gated = outcomes.prepend_nullifying_coin_gate();
++        assert_eq!(gated.branches.len(), 3);
++        assert_eq!(gated.branches[0].probability, 0.5);
++        assert!(gated.branches[0].outcome.damage.is_empty());
++        for (index, damage) in [(1, 20), (2, 40)] {
++            assert_eq!(gated.branches[index].probability, 0.25);
++            assert_eq!(gated.branches[index].outcome.damage, vec![(damage, true, 0)]);
++        }
++    }
++
+     #[test]
+     fn binomial_distribution_sums_to_one() {
+         let outcomes = AttackOutcomes::binomial_by_heads(3, |heads| {
+diff --git a/src/move_generation/move_generation_trainer.rs b/src/move_generation/move_generation_trainer.rs
+index b6d1e57..f012f1e 100644
+--- a/src/move_generation/move_generation_trainer.rs
++++ b/src/move_generation/move_generation_trainer.rs
+@@ -50,7 +50,10 @@ pub fn generate_possible_trainer_actions(
+     if trainer_card.trainer_card_type == TrainerType::Supporter && !can_play_support(state) {
+         return cannot_play_trainer(); // dont even check which type it is
+     }
+-    if trainer_card.trainer_card_type == TrainerType::Item && !can_play_item(state) {
++    // Fossils are Items in hand. They become Basic Pokemon only after placement.
++    if matches!(trainer_card.trainer_card_type, TrainerType::Item | TrainerType::Fossil)
++        && !can_play_item(state)
++    {
+         return cannot_play_trainer(); // cant play item cards
+     }
+ 
+diff --git a/src/state/mod.rs b/src/state/mod.rs
+index 8864051..cce5fda 100644
+--- a/src/state/mod.rs
++++ b/src/state/mod.rs
+@@ -199,9 +199,11 @@ impl State {
+     }
+ 
+     pub fn take_active_stadium(&mut self) -> Option<(Card, Option<usize>)> {
+-        let stadium = self.active_stadium.take();
++        let stadium = self.active_stadium.take()?;
+         let owner = self.active_stadium_owner.take();
+-        stadium.map(|stadium| (stadium, owner))
++        // Refresh both boards before the shared knockout pass, including attack removals.
++        self.refresh_starting_plains_bonus_all();
++        Some((stadium, owner))
+     }
+ 
+     pub(crate) fn refresh_starting_plains_bonus_all(&mut self) {

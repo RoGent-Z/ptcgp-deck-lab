@@ -1,0 +1,191 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>WebGPU battle regression</title>
+<pre id="result">Running WebGPU tests…</pre>
+<script type="module">
+// Serve the repository root on localhost, then open /tests/webgpu-battle.html.
+// Exercise the production WGSL helpers with the same fixtures on both sides.
+const cases = [];
+function scenario(name, setup, expected) {
+  cases.push({ name, setup, expected });
+}
+
+// Default board has an ex attacker, a 120 HP Active and a 100 HP Metal Basic on the Bench.
+scenario("Basic with Eviolite", "g.board[f][1].tool = 10;", [120,60,0,0]);
+scenario("Heavy Helmet", "g.board[f][1].tool = 11; wg_cards[2].r6 = 3;", [120,60,0,0]);
+scenario("Steel Apron", "g.board[f][1].tool = 12;", [120,50,0,0]);
+scenario("Metal Core Barrier", "g.board[f][1].tool = 13;", [120,90,0,0]);
+scenario("protected Bench", "g.board[f][1].tool = 14;", [120,100,0,0]);
+scenario("Bench Barrier", "wg_cards[2].r17 = 11; wg_cards[2].r18 = 6 << 8u;", [120,100,0,0]);
+scenario("ex immunity", "wg_cards[2].r17 = 10;", [120,100,0,0]);
+scenario("ex immunity disabled", "wg_cards[2].r17 = 10; g.board[f][1].status = ST_NO_ABILITY;", [120,40,0,0]);
+scenario("ignore defender effects", "wg_cards[2].r17 = 10; g.board[f][1].tool = 13; ignore = true;", [120,40,0,0]);
+scenario("target-local reduction", "wg_cards[2].r17 = 11; wg_cards[2].r18 = 30;", [120,70,0,0]);
+scenario("Active-only self reduction", "wg_cards[1].r17 = 11; wg_cards[1].r18 = 30;", [120,40,0,0]);
+scenario("Thick Fat", "wg_cards[2].r17 = 11; wg_cards[2].r18 = 20 + (3 << 8u);", [120,60,0,0]);
+scenario("type-specific team shield", "g.team_shield[f] = 20; g.team_shield_type[f] = 7;", [120,60,0,0]);
+scenario("other type unaffected", "g.team_shield[f] = 20; g.team_shield_type[f] = 4;", [120,40,0,0]);
+scenario("shields and vulnerability", "g.board[f][1].shield = 20; g.board[f][1].shield_ex = 30; g.board[f][1].vuln_foe = 10u;", [120,80,0,0]);
+scenario("Metal aura does not stack", `
+  g.board[f][2] = make_slot(1u, 120, 1);
+  wg_cards[1].r17 = 11; wg_cards[1].r18 = 20 + (1 << 8u) + (7 << 16u);`, [120,60,120,0]);
+scenario("Disguise stops only first hit", "wg_cards[2].r17 = 21; wg_cards[2].r18 = 1; mode = 9; extra = 2;", [120,40,0,0]);
+scenario("dodge heads", "wg_cards[2].r17 = 21; wg_cards[2].r18 = 2;", [120,100,0,0]);
+scenario("dodge tails", "wg_cards[2].r17 = 21; wg_cards[2].r18 = 2; g.rng = 2u;", [120,40,0,0]);
+scenario("coin reduction", "wg_cards[2].r17 = 11; wg_cards[2].r18 = 20 + (5 << 8u);", [120,60,0,0]);
+scenario("survive by reduction", "g.board[f][1].hp = 50; g.board[f][1].tool = 10;", [120,10,0,0]);
+scenario("KO at exact HP", "g.board[f][1].hp = 40; g.board[f][1].tool = 10;", [120,0,0,1]);
+scenario("aura removed before second hit", `
+  mode = 1; g.board[f][2] = make_slot(3u, 100, 1); wg_cards[3].r3 = 7;
+  g.board[f][1].hp = 40; wg_cards[2].r17 = 11; wg_cards[2].r18 = 20 + (1 << 8u) + (7 << 16u);`, [120,0,40,1]);
+for (const mode of [0,1,5,7,9,13]) {
+  scenario("secondary mode " + mode, `
+    mode = ${mode}; g.rng = 2u; g.board[f][2] = make_slot(3u, 100, 1);
+    g.board[f][1].tool = 10; g.board[f][1].energy = 1; extra = ${mode === 5 ? 2 : 1};`,
+    [120,60,mode === 1 || mode === 7 ? 40 : 100,0]);
+}
+for (const mode of [2,3,4,6,8,10,11,14]) {
+  scenario("primary mode " + mode, `
+    primary = true; mode = ${mode}; times = ${mode === 6 || mode === 14 ? 4 : 1};
+    g.board[f][1].energy = 1; g.board[f][1].hp = 90; g.board[f][1].tool = 10;
+    g.board[f][0].tool = 10; g.board[f][2] = make_slot(3u, 100, 1); g.rng = 2u;`,
+    [mode === 6 || mode === 14 ? 80 : 120,50,mode === 6 ? 40 : 100,mode === 8 || mode === 10 || mode === 6 || mode === 14 ? 40 : 0]);
+}
+scenario("friendly random hit", `
+  primary = true; mode = 10; g.rng = 7u; g.board[p][1] = make_slot(3u, 100, 1);
+  g.board[p][1].tool = 10; friendly = true;`, [120,100,40,0]);
+scenario("retreat tax", "retreat = true; g.board[f][0].retreat_tax = 2;", [5,0,0,0]);
+scenario("retreat tool", "retreat = true; g.board[f][0].tool = 7;", [2,0,0,0]);
+scenario("retreat stadium", "retreat = true; g.stadium = 4; wg_cards[1].r3 = 4;", [1,0,0,0]);
+scenario("retreat ability", "retreat = true; wg_cards[1].r17 = 15; wg_cards[1].r18 = 7;", [0,0,0,0]);
+scenario("retreat empty slot", "retreat = true; g.board[f][0] = empty_slot();", [0,0,0,0]);
+for (const [status, seed, expected] of [
+  ["ST_CONFUSE", 2, [1,1,540738,0]], ["ST_CONFUSE", 1, [0,1,270369,0]],
+  ["ST_OPP_MISS_FLIP", 2, [0,0,2,0]], ["ST_CONFUSE | ST_OPP_MISS_FLIP", 1, [0,0,270369,0]],
+  ["ST_CONFUSE | ST_OPP_MISS_FLIP", 2, [1,1,540738,0]]
+]) scenario("Will " + status + " seed " + seed, `status = ${status}; g.rng = ${seed}u;`, expected);
+
+// Card 4 is a Fossil, card 5 the offered Pokémon, 6 and 7 are deck Pokémon.
+for (const [name, count, hand, deck, expected] of [
+  ["Communication draws from original deck", 1, [4,5], [6], [2,80,1,32]],
+  ["Communication no legal offer", 1, [4], [6], [1,16,1,64]],
+  ["Communication no legal target", 1, [4,5], [4], [2,48,1,16]],
+  ["May leaves Fossil alone", 2, [4,5], [6], [2,80,1,32]],
+  ["May returns drawn cards", 2, [4], [6,7], [1,16,2,192]],
+  ["May with empty hand", 2, [], [6,7], [0,0,2,192]]
+]) {
+  const cards = (zone, ids) => ids.map((id,i) => `g.${zone}[p][${i}] = ${id}u;`).join(" ");
+  scenario(name, `exchange = ${count}; g.hand_len[p] = ${hand.length}u; g.lib_len[p] = ${deck.length}u;
+    ${cards("hands",hand)} ${cards("libs",deck)}`, expected);
+}
+
+async function run() {
+  const adapter = await navigator.gpu?.requestAdapter({ powerPreference: "high-performance" });
+  if (!adapter) throw Error("WebGPU unavailable");
+  const device = await adapter.requestDevice();
+  try {
+    const response = await fetch("../public/battle/gpu-sim.mjs", { cache: "no-store" });
+    if (!response.ok) throw Error("Missing gpu-sim.mjs");
+    const src = await response.text();
+    const wgsl = name => src.split("const " + name + " = /* wgsl */ `")[1].split("`")[0];
+    const shared = wgsl("WGSL_COMMON").replace("${WGSL_STRUCTS}", wgsl("WGSL_STRUCTS")) + wgsl("WGSL_COMBAT");
+    const code = shared + `
+@group(0) @binding(7) var<storage, read_write> results: array<vec4<i32>>;
+@compute @workgroup_size(1)
+fn test_battle(@builtin(global_invocation_id) id: vec3<u32>) {
+  let p = id.x & 1u;
+  let f = 1u - p;
+  for (var i = 0u; i < 8u; i++) {
+    wg_cards[i].r0 = 1;
+    wg_cards[i].r5 = 100;
+  }
+  wg_cards[0].r3 = 1; wg_cards[0].r6 = 512;
+  wg_cards[1].r5 = 120; wg_cards[1].r6 = 3;
+  wg_cards[2].r3 = 7;
+  wg_cards[4].r1 = 4 << 24u;
+  g.rng = 1u;
+  g.board[p][0] = make_slot(0u, 100, 1);
+  g.board[f][0] = make_slot(1u, 120, 1);
+  g.board[f][1] = make_slot(2u, 100, 1);
+  var mode = 0; var times = 1; var extra = 0;
+  var primary = false; var ignore = false; var friendly = false;
+  var retreat = false; var status = 0u; var exchange = 0;
+  switch (id.x >> 1u) {
+    ${cases.map(({ setup },i) => "case " + i + "u: { " + setup + " }").join("\n")}
+    default: { return; }
+  }
+  sync_ab(5);
+  if (retreat) {
+    results[id.x] = vec4<i32>(eval_count_op6(9, 0, 0, 0u, p, f, 5), 0, 0, 0);
+  } else if (status != 0u) {
+    var guaranteed = true;
+    let miss = miss_before_attack(status, &guaranteed);
+    results[id.x] = vec4<i32>(i32(miss), i32(guaranteed), i32(g.rng), 0);
+  } else if (exchange > 0) {
+    exchange_pokemon(p, exchange);
+    var hand = 0; var deck = 0;
+    for (var i = 0u; i < g.hand_len[p]; i++) { hand |= 1 << g.hands[p][i]; }
+    for (var i = 0u; i < g.lib_len[p]; i++) { deck |= 1 << g.libs[p][i]; }
+    results[id.x] = vec4<i32>(i32(g.hand_len[p]), hand, i32(g.lib_len[p]), deck);
+  } else {
+    var score = 0;
+    if (primary) {
+      let hit = primary_snipe(p, mode, 60, times, 0, ignore, false, 5);
+      score = hit.x;
+    } else {
+      let ko = secondary_snipe(f, mode, 60, extra, ignore, 5);
+      score = select(-1, g.points[p], ko == (g.points[p] > 0));
+    }
+    results[id.x] = vec4<i32>(g.board[f][0].hp, g.board[f][1].hp,
+                              select(g.board[f][2].hp, g.board[p][1].hp, friendly), score);
+  }
+}`;
+
+    const module = device.createShaderModule({ code });
+    const pipeline = await device.createComputePipelineAsync({
+      layout: "auto", compute: { module, entryPoint: "test_battle" }
+    });
+    const count = cases.length * 2;
+    const size = count * 16;
+    const params = device.createBuffer({ size: 48, usage: GPUBufferUsage.UNIFORM });
+    const output = device.createBuffer({ size, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_SRC });
+    const read = device.createBuffer({ size, usage: GPUBufferUsage.MAP_READ | GPUBufferUsage.COPY_DST });
+    const group = device.createBindGroup({
+      layout: pipeline.getBindGroupLayout(0), entries: [
+        { binding: 0, resource: { buffer: params } },
+        { binding: 7, resource: { buffer: output } }
+      ]
+    });
+    const encoder = device.createCommandEncoder();
+    const pass = encoder.beginComputePass();
+    pass.setPipeline(pipeline);
+    pass.setBindGroup(0, group);
+    pass.dispatchWorkgroups(count);
+    pass.end();
+    encoder.copyBufferToBuffer(output, 0, read, 0, size);
+    device.queue.submit([encoder.finish()]);
+    await read.mapAsync(GPUMapMode.READ);
+    const values = new Int32Array(read.getMappedRange());
+    const failures = [];
+    for (let i = 0; i < count; ++i) {
+      const side = i & 1;
+      const { name, expected } = cases[i >> 1];
+      const actual = [...values.slice(i * 4, i * 4 + 4)];
+      if (actual.some((v, j) => v !== expected[j])) failures.push({ side, name, expected, actual });
+    }
+    read.unmap();
+    return { cases: count, failures };
+  } finally {
+    device.destroy();
+  }
+}
+const result = document.getElementById("result");
+try {
+  const report = await run();
+  result.textContent = JSON.stringify(report, null, 2);
+  result.dataset.status = report.failures.length ? "failed" : "passed";
+} catch (error) {
+  result.textContent = String(error);
+  result.dataset.status = "error";
+}
+</script>

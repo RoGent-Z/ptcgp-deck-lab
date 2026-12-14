@@ -1,0 +1,285 @@
+diff --git a/src/actions/apply_attack_action.rs b/src/actions/apply_attack_action.rs
+index 81b8f4d..7069999 100644
+--- a/src/actions/apply_attack_action.rs
++++ b/src/actions/apply_attack_action.rs
+@@ -406,7 +406,9 @@ fn forecast_effect_attack_by_mechanic(
+         Mechanic::DiscardRandomEnergyBothActive => {
+             discard_random_energy_both_active(attack.fixed_damage)
+         }
+-        Mechanic::CoinFlipDiscardEnergyFromOpponentActive => mawile_crunch(),
++        Mechanic::CoinFlipDiscardEnergyFromOpponentActive => {
++            coin_flip_discard_opponent_energy(attack.fixed_damage)
++        }
+         Mechanic::CoinFlipsDiscardEnergyFromOpponentActiveOrNothing { num_coins } => {
+             coin_flips_discard_energy_or_nothing(attack.fixed_damage, *num_coins)
+         }
+@@ -1749,7 +1751,7 @@ fn inflict_status_conditions_and_shuffle_self_into_deck(
+         move |rng, state, action| {
+             let opponent = (action.actor + 1) % 2;
+             for condition in &conditions {
+-                state.apply_status_condition(opponent, 0, *condition);
++                state.apply_attack_status_condition(opponent, 0, *condition);
+             }
+             shuffle_in_play_pokemon_and_attachments_into_deck(rng, state, action.actor, 0);
+         },
+@@ -1767,7 +1769,7 @@ fn inflict_status_conditions_and_card_effect(
+     active_damage_effect_doutcome(damage, move |_, state, action| {
+         let opponent = (action.actor + 1) % 2;
+         for condition in &conditions {
+-            state.apply_status_condition(opponent, 0, *condition);
++            state.apply_attack_status_condition(opponent, 0, *condition);
+         }
+         state.add_effect_to_in_play(opponent, 0, effect.clone(), duration);
+     })
+@@ -2398,7 +2400,7 @@ fn self_discard_all_energy_and_inflict_status(
+ 
+         let opponent = (action.actor + 1) % 2;
+         for condition in &conditions {
+-            state.apply_status_condition(opponent, 0, *condition);
++            state.apply_attack_status_condition(opponent, 0, *condition);
+         }
+     })
+ }
+@@ -3375,6 +3377,9 @@ fn coin_flip_damage_or_heal_opponent_attack(damage: u32, heal: u32) -> AttackOut
+ /// opponent's Active Pokémon (e.g. Dustox's Select Powder).
+ fn damage_and_choose_status_attack(damage: u32, options: Vec<StatusCondition>) -> AttackOutcomes {
+     active_damage_effect_doutcome(damage, move |_, state, action| {
++        if state.is_shielded_from_opponent_attack_effects(1 - action.actor, 0) {
++            return;
++        }
+         let choices: Vec<SimpleAction> = options
+             .iter()
+             .map(|condition| SimpleAction::ApplyStatusToOpponentActive {
+@@ -3426,7 +3431,7 @@ fn damage_chance_multiple_status_attack(
+         active_damage_effect_outcome(damage, move |_, state, action| {
+             let opponent = (action.actor + 1) % 2;
+             for &status in &conditions {
+-                state.apply_status_condition(opponent, 0, status);
++                state.apply_attack_status_condition(opponent, 0, status);
+             }
+         }),
+         active_damage_outcome(damage),
+@@ -3823,7 +3828,7 @@ fn self_discard_energy_and_inflict_status(
+ 
+         let opponent = (action.actor + 1) % 2;
+         for condition in &conditions {
+-            state.apply_status_condition(opponent, 0, *condition);
++            state.apply_attack_status_condition(opponent, 0, *condition);
+         }
+     })
+ }
+@@ -3906,7 +3911,7 @@ fn coin_flips_discard_energy_from_opponent_active(damage: u32, num_coins: usize)
+ /// prevent it (the attacker's own Active is never shielded from its own attack).
+ fn discard_from_opponent_active(state: &mut State, player: usize, to_discard: &[EnergyType]) {
+     if state.is_shielded_from_opponent_attack_effects(player, 0) {
+-        trace!("Clear Veil / Crystal Body: Preventing Energy discard from the opponent's attack");
++        trace!("Shield: Preventing Energy discard from the opponent's attack");
+         return;
+     }
+     state.discard_from_active(player, to_discard);
+@@ -4043,7 +4048,7 @@ fn damage_multiple_status_attack(
+     active_damage_effect_doutcome(attack.fixed_damage, move |_, state, action| {
+         let opponent = (action.actor + 1) % 2;
+         for status in &statuses {
+-            state.apply_status_condition(opponent, 0, *status);
++            state.apply_attack_status_condition(opponent, 0, *status);
+         }
+     })
+ }
+@@ -4070,7 +4075,7 @@ fn damage_and_both_active_multiple_status_attack(
+         let opponent = (action.actor + 1) % 2;
+         for status in &statuses {
+             state.apply_status_condition(action.actor, 0, *status);
+-            state.apply_status_condition(opponent, 0, *status);
++            state.apply_attack_status_condition(opponent, 0, *status);
+         }
+     })
+ }
+@@ -4288,7 +4293,7 @@ fn inflict_status_if_stadium_in_play(
+     if state.active_stadium.is_some() {
+         active_damage_effect_doutcome(damage, move |_, state, action| {
+             let opponent = (action.actor + 1) % 2;
+-            state.apply_status_condition(opponent, 0, status);
++            state.apply_attack_status_condition(opponent, 0, status);
+         })
+     } else {
+         active_damage_doutcome(damage)
+@@ -4605,7 +4610,7 @@ fn discard_random_global_energy_attack(
+                     // on the opponent's Pokémon keep its Energy out of the random pick.
+                     if state.is_shielded_from_opponent_attack_effects(player_idx, in_play_idx) {
+                         trace!(
+-                            "Clear Veil / Crystal Body: Excluding Pokémon from the random discard"
++                            "Shield: Excluding Pokémon from the random discard"
+                         );
+                         continue;
+                     }
+@@ -5164,7 +5169,7 @@ fn extra_damage_if_knocked_out_last_turn_attack(
+         // Lapras' Raging Freeze / Toxtricity's Vengeful Shock also inflict a Special Condition.
+         Some(status) => active_damage_effect_doutcome(damage, move |_, state, action| {
+             let opponent = (action.actor + 1) % 2;
+-            state.apply_status_condition(opponent, 0, status);
++            state.apply_attack_status_condition(opponent, 0, status);
+         }),
+         None => active_damage_doutcome(damage),
+     }
+@@ -5274,14 +5279,14 @@ fn knock_back_attack(damage: u32) -> AttackOutcomes {
+     })
+ }
+ 
+-/// For Mawile's Crunch attack: deals 20 damage, flip a coin, if heads discard a random energy from opponent's active
+-fn mawile_crunch() -> AttackOutcomes {
++/// Both coin outcomes deal the printed damage (including zero for Alolan Meowth).
++/// Only the opponent's Energy discard depends on the toss.
++fn coin_flip_discard_opponent_energy(damage: u32) -> AttackOutcomes {
+     AttackOutcomes::binary_coin(
+-        active_damage_effect_outcome(20, move |rng, state, action| {
+-            // Heads: damage + discard random energy (Clear Veil / Crystal Body prevent it)
++        active_damage_effect_outcome(damage, move |rng, state, action| {
+             discard_random_energy_from_opponent_active(rng, state, action.actor, 1);
+         }),
+-        active_damage_outcome(20), // Tails: just damage
++        active_damage_outcome(damage),
+     )
+ }
+ 
+@@ -5903,7 +5908,7 @@ fn random_status_from_among(damage: u32, conditions: Vec<StatusCondition>) -> At
+             return;
+         }
+         let picked = candidates[rng.gen_range(0..candidates.len())];
+-        state.apply_status_condition(opponent, 0, picked);
++        state.apply_attack_status_condition(opponent, 0, picked);
+     })
+ }
+ 
+@@ -6724,7 +6729,7 @@ fn first_attack_bonus_damage_and_status(
+         if is_first {
+             let opponent = (action.actor + 1) % 2;
+             for status in &conditions {
+-                state.apply_status_condition(opponent, 0, *status);
++                state.apply_attack_status_condition(opponent, 0, *status);
+             }
+         }
+         if let Some(attacker) = state.in_play_pokemon[action.actor][0].as_mut() {
+diff --git a/src/actions/mutations.rs b/src/actions/mutations.rs
+index 6cbc17b..350db90 100644
+--- a/src/actions/mutations.rs
++++ b/src/actions/mutations.rs
+@@ -59,7 +59,7 @@ pub(crate) fn build_status_effect(status: StatusCondition) -> FnMutation {
+     Box::new({
+         move |_, state: &mut State, action: &Action| {
+             let opponent = (action.actor + 1) % 2;
+-            state.apply_status_condition(opponent, 0, status);
++            state.apply_attack_status_condition(opponent, 0, status);
+         }
+     })
+ }
+diff --git a/src/state/mod.rs b/src/state/mod.rs
+index 8864051..02e7e30 100644
+--- a/src/state/mod.rs
++++ b/src/state/mod.rs
+@@ -579,23 +579,9 @@ impl State {
+             .expect("Active Pokemon should be there")
+     }
+ 
+-    /// "Prevent all effects of attacks used by your opponent's Pokémon done to this Pokémon."
+-    /// Two cards share this wording and therefore this one predicate:
+-    ///   - the Clear Veil Tool (B4 149), for the Pokémon it is attached to;
+-    ///   - Regice's Crystal Body Ability (A2 034), for Regice itself.
+-    ///
+-    /// What counts as an "effect": the Special Conditions and the `CardEffect`s an attack imposes
+-    /// on the targeted Pokémon — the two channels every attack uses to place something *on* a
+-    /// Pokémon, i.e. `apply_status_condition` and `add_effect_to_in_play` — plus discarding
+-    /// Energy from it (`discard_from_opponent_active`, and the random pick of
+-    /// `discard_random_global_energy_attack`, both in `apply_attack_action`). Damage, and the
+-    /// Knock Out that may follow from it, are explicitly *not* effects, so a shielded Pokémon
+-    /// still takes full damage and can still be Knocked Out.
+-    ///
+-    /// An attack's effects are applied while its user is `current_player`, so a target belonging
+-    /// to the *other* player is exactly "done to it by the opponent's attack". Effects a player
+-    /// applies to their own Pokémon (their own attack's self-buffs, their own Trainer cards, a
+-    /// Tool like Poison Barb punishing them for attacking) are untouched, matching the card text.
++    /// Check effects inflicted by an opponent's attack, including Special Conditions,
++    /// temporary card effects and Energy discard. Damage is handled by modify_damage.
++    /// Self-effects, including Energy costs, must still resolve on a protected turn.
+     pub(crate) fn is_shielded_from_opponent_attack_effects(
+         &self,
+         player: usize,
+@@ -607,13 +593,14 @@ impl State {
+         self.in_play_pokemon[player][in_play_idx]
+             .as_ref()
+             .is_some_and(|pokemon| {
+-                has_tool(pokemon, crate::card_ids::CardId::B4149ClearVeil)
++                pokemon.has_effect(&CardEffect::PreventAllDamageAndEffects)
++                    || has_tool(pokemon, crate::card_ids::CardId::B4149ClearVeil)
+                     || pokemon.has_ability(&AbilityMechanic::PreventOpponentAttackEffectsOnSelf)
+             })
+     }
+ 
+     /// Adds a `CardEffect` to a Pokémon in play, honouring shields that block effects coming from
+-    /// the opponent's attacks (Clear Veil / Crystal Body). Prefer this over calling
++    /// the opponent's attacks. Prefer this over calling
+     /// `PlayedCard::add_effect` directly whenever the effect is being imposed on a target rather
+     /// than chosen by its owner.
+     pub(crate) fn add_effect_to_in_play(
+@@ -624,7 +611,7 @@ impl State {
+         duration: u8,
+     ) {
+         if self.is_shielded_from_opponent_attack_effects(player, in_play_idx) {
+-            debug!("Clear Veil / Crystal Body: Preventing {effect:?} from the opponent's attack");
++            debug!("Shield: Preventing {effect:?} from the opponent's attack");
+             return;
+         }
+         if let Some(pokemon) = self.in_play_pokemon[player][in_play_idx].as_mut() {
+@@ -642,7 +629,19 @@ impl State {
+         StatusCondition::Confused,
+     ];
+ 
+-    /// Apply a status condition to a Pokémon in play, enforcing all immunity rules.
++    /// Attack shields do not prevent conditions caused by Trainers or Abilities.
++    pub(crate) fn apply_attack_status_condition(
++        &mut self,
++        player: usize,
++        in_play_idx: usize,
++        status: StatusCondition,
++    ) {
++        if !self.is_shielded_from_opponent_attack_effects(player, in_play_idx) {
++            self.apply_status_condition(player, in_play_idx, status);
++        }
++    }
++
++    /// Apply a status condition to a Pokémon in play, enforcing general immunity rules.
+     /// This is the single authoritative path for setting status conditions.
+     pub fn apply_status_condition(
+         &mut self,
+@@ -682,11 +681,6 @@ impl State {
+             return;
+         }
+ 
+-        if self.is_shielded_from_opponent_attack_effects(player, in_play_idx) {
+-            debug!("Clear Veil / Crystal Body: Preventing a Special Condition from the opponent's attack");
+-            return;
+-        }
+-
+         // SoothingWind (Ogerpon ex) / Flower Shield (Comfey): if any of this player's Pokémon
+         // has the ability, Pokémon meeting the energy requirement are immune to Special Conditions.
+         for p in self.in_play_pokemon[player].iter().flatten() {
+@@ -985,6 +979,9 @@ impl State {
+         in_play_idx: usize,
+         amount: u32,
+     ) {
++        if self.is_shielded_from_opponent_attack_effects(player, in_play_idx) {
++            return;
++        }
+         self.apply_status_condition(player, in_play_idx, StatusCondition::Poisoned);
+         if let Some(pokemon) = self.in_play_pokemon[player][in_play_idx].as_mut() {
+             if pokemon.is_poisoned() {
+@@ -1002,6 +999,9 @@ impl State {
+         in_play_idx: usize,
+         num_coins: usize,
+     ) {
++        if self.is_shielded_from_opponent_attack_effects(player, in_play_idx) {
++            return;
++        }
+         self.apply_status_condition(player, in_play_idx, StatusCondition::Asleep);
+         if let Some(pokemon) = self.in_play_pokemon[player][in_play_idx].as_mut() {
+             if pokemon.is_asleep() {
