@@ -669,7 +669,7 @@ fn sync_slot_ab18_hp(sl: &mut Slot, prev_e: i32) {
     if new_e != prev_e {
         let delta = ((new_e - prev_e) * 30) as i16;
         sl.max_hp = (sl.max_hp + delta).max(10);
-        if sl.hp > 0 { sl.hp = (sl.hp + delta).clamp(10, sl.max_hp); }
+        if sl.hp > 0 { sl.hp = (sl.hp + delta).clamp(0, sl.max_hp); }
     }
 }
 
@@ -856,7 +856,7 @@ fn sync_team_hp(board: &mut [[Slot; 4]; 2], p: usize, stadium: u8, turn: u8) {
             let delta = tgt_max - old_max;
             board[p][s].max_hp = tgt_max.max(10);
             if board[p][s].hp > 0 {
-                board[p][s].hp = (board[p][s].hp + delta).clamp(10, board[p][s].max_hp);
+                board[p][s].hp = (board[p][s].hp + delta).clamp(0, board[p][s].max_hp);
             }
         }
     }
@@ -3584,6 +3584,27 @@ fn simulate_i32_impl<const RECORD: bool>(
                 feat_cnt += 1;
             }
 
+            // Losing a tool, stadium, energy or HP aura can KO either side.
+            // Clear fallen reserves before promotion. Each KO can remove
+            // another aura, so recheck the team before scoring the action.
+            macro_rules! settle_hp_loss {
+                () => {{
+                    for victim in [foe, cur] {
+                        for _ in 0..4 {
+                            let Some(s) = (0..4).rev().find(|&s| board[victim][s].occ && board[victim][s].hp <= 0) else { break };
+                            if s == 0 {
+                                handle_active_ko(victim, 1 - victim, false, 0, stadium, turn,
+                                    &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
+                                    &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                            } else {
+                                handle_bench_ko(victim, 1 - victim, s, false, stadium, turn,
+                                    &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn,
+                                    &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                            }
+                        }
+                    }
+                }};
+            }
             match best_kind {
                 0 => {
                     if RECORD { push_replay_step(turn, cur, 11, -1, 0, 0, &points, &board, &hand_len, &lib_len); }
@@ -3676,6 +3697,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                             &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng,
                         )
                     };
+                    settle_hp_loss!();
                     if RECORD { push_replay_step(turn, cur, 5, c.slot_id as i32, best_b as i32, evo_trig, &points, &board, &hand_len, &lib_len); }
                     let w_res = check_winner_tiebreak(&points, &board);
                     if w_res != 255 {
@@ -4588,6 +4610,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         _ => {}
                     }
                     }
+                    settle_hp_loss!();
                     if gh_before && !has_gholdengo { gholdengo_used = true; }
                     if RECORD { push_replay_step(turn, cur, 6, orig_slot_id, orig_trn_kind, rep_val, &points, &board, &hand_len, &lib_len); }
                     let w_res = check_winner_tiebreak(&points, &board);
@@ -4995,6 +5018,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         }
                         _ => {}
                     }
+                    settle_hp_loss!();
                     if RECORD { push_replay_step(turn, cur, 7, ab_card_id, best_a as i32, (ab_op as i32) | ((ab_val & 0xff) << 8), &points, &board, &hand_len, &lib_len); }
                     let w_res = check_winner_tiebreak(&points, &board);
                     if w_res != 255 {
@@ -5086,6 +5110,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         board[cur][0].hp -= 40;
                         handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
                     }
+                    settle_hp_loss!();
                     if RECORD { push_replay_step(turn, cur, 9, old_id, best_a as i32, new_id, &points, &board, &hand_len, &lib_len); }
                     let w_res = check_winner_tiebreak(&points, &board);
                     if w_res != 255 {
@@ -6648,6 +6673,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     if pyu_rec > 0 && board[cur][0].occ { board[cur][0].hp -= pyu_rec; }
                     if cursola_ko && board[cur][0].occ { board[cur][0].hp = 0; }
                     handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                    settle_hp_loss!();
 
                     if RECORD {
                         let packed_aux2 = ((weak_b as i32) & 0x3f)

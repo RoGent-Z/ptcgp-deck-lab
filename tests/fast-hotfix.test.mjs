@@ -35,6 +35,40 @@ function replay(mine, enemy, weights, enemy_weights, seed, first = 0) {
   return game.steps;
 }
 
+test("FastSim preserves damage and awards a KO immediately when Field Blower removes Giant Cape", () => {
+  const weights = policy({2:5, 4:5, 5:4, 6:4, 7:5, 9:4, 10:2, 13:4, 14:4, 19:8, 21:8});
+  const enemyWeights = policy({0:2, 2:2, 3:1, 4:5, 6:18, 7:20, 13:10, 14:10});
+  const enemy = deck(["A1-202", "A2-147"]);
+  for (const damage of [0, 120]) {
+    const mine = deck(["B3-147", "A1-128"], damage ? "Psychic" : "Grass");
+    const steps = replay(mine, enemy, weights, enemyWeights, 8);
+    const i = steps.findIndex(s => !s.actor && s.kind === 6 && mine.slots[s.cardIdx] === "B3-147");
+    assert.ok(i > 0);
+    assert.equal(steps[i - 1].board[1].hp, 140 - damage);
+    assert.equal(steps[i].board[1].hp ?? 0, 120 - damage);
+    assert.deepEqual(steps[i].points, [damage ? 1 : 0, 0]);
+  }
+});
+
+test("FastSim resolves energy-based HP loss during Gyarados's attack on Reuniclus", () => {
+  const mine = deck(["A1-078", "A1-077"], "Water");
+  const enemy = deck(["B1a-034", "B1a-033", "B1a-032", "A3-144", "P-A-007"], "Psychic");
+  // One copy of the basic and a single filler, preserving the replay deck order.
+  enemy.packed.splice(5, 1);
+  enemy.packed.push({ ...encodeCardForFastSim(byId.get("A3a-056"), 0, byId), deckEnergyMask: enemy.packed[0].deckEnergyMask });
+  const weights = policy({0:5, 2:3, 4:38, 7:39, 9:20, 13:12, 14:6, 17:-20});
+  const enemyWeights = policy({0:6, 2:3, 4:75, 7:60, 9:-40, 13:22, 14:1, 15:4, 16:-35, 17:-20});
+  for (const [seed, turn, before, hp, score] of [[6, 9, 120, 0, 1], [8, 15, 140, 10, 0]]) {
+    const steps = replay(mine, enemy, weights, enemyWeights, seed);
+    const i = steps.findIndex(s => s.turn === turn && s.kind === 10 && !s.actor);
+    assert.ok(i > 0);
+    assert.equal(steps[i - 1].board[1].hp, before);
+    assert.equal(steps[i].aux1, 100);
+    assert.equal(steps[i].board[1].hp ?? 0, hp);
+    assert.deepEqual(steps[i].points, [score, 0]);
+  }
+});
+
 test("FastSim permits paid attacks on the opening turn but skips normal energy generation", () => {
   for (const id of ["A4-101", "A1-001"]) {
     const mine = deck([id], "Grass");
