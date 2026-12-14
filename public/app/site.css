@@ -3181,8 +3181,8 @@ body.is-ptcgp-fullscreen .route-stage {
   padding: 16px;
 }
 .ptcgp-result-card {
-  width: min(360px, 100%);
-  padding: 18px 16px;
+  width: min(392px, 100%);
+  padding: 18px 14px;
   border-radius: 2px;
   border: 3px solid #141414;
   border-top: 6px solid #d62828;
@@ -3203,14 +3203,18 @@ body.is-ptcgp-fullscreen .route-stage {
 }
 .ptcgp-result-card.is-win .ptcgp-result-head { color: #157a3d; }
 .ptcgp-result-card .actions {
+  flex-wrap: nowrap;
   justify-content: center;
-  gap: 8px;
+  gap: 6px;
 }
 .ptcgp-result-card .btn {
   border-radius: 0;
   border: 2px solid #141414;
   font-weight: 900;
-  padding: 7px 13px;
+  padding: 7px clamp(8px, 2.4vw, 12px);
+  font-size: clamp(0.76rem, 3.1vw, 0.86rem);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .ptcgp-result-card .btn-primary {
   background: #d62828;
@@ -3220,9 +3224,8 @@ body.is-ptcgp-fullscreen .route-stage {
 .ptcgp-result-card .btn-primary:hover:not(:disabled) {
   background: #141414;
   color: #ffffff;
-  border-left: 6px solid #d62828;
   transform: translate(-1px, -1px);
-  box-shadow: inset -2px -2px 0 #000000, inset 2px 2px 0 #2e2e2a, 3px 3px 0 #d62828;
+  box-shadow: inset 4px 0 0 #d62828, inset -2px -2px 0 #000000, inset 2px 2px 0 #2e2e2a, 3px 3px 0 #d62828;
 }
 .ptcgp-result-card .btn-outline {
   background: #ffffff;

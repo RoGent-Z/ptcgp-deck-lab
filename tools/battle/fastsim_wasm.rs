@@ -2498,6 +2498,7 @@ fn simulate_i32_impl<const RECORD: bool>(
     let mut ko_count = [0u8, 0u8];
     let mut ko_last_turn = [0u16, 0u16];
     let mut item_lock = [0u8, 0u8];
+    let mut trainer_lock = [false; 2];
     let mut supp_lock = [0u8, 0u8];
     let mut evo_lock = [0u8, 0u8];
     let mut team_shield = [0i16, 0i16];
@@ -2792,6 +2793,7 @@ fn simulate_i32_impl<const RECORD: bool>(
             // 1. Place basics (including Fossils onto bench during turn)
             for hi in 0..hand_len[cur] {
                 let c = hands[cur][hi];
+                if c.is_fossil() && (trainer_lock[cur] || item_lock[cur] == 1) { continue; }
                 if c.is_pokemon == 1 && c.stage == 0 {
                     for s in 1..4 {
                         if !board[cur][s].occ {
@@ -3045,7 +3047,7 @@ fn simulate_i32_impl<const RECORD: bool>(
             // 4. Trainers (1 Supporter/turn + Item-Lock + Supporter-Lock + Stadium-Lock + exact preconditions!)
             for hi in 0..hand_len[cur] {
                 let c = hands[cur][hi];
-                if c.is_pokemon != 0 || c.trn_kind == 0 || c.trn_kind == 8 { continue; }
+                if c.is_pokemon != 0 || c.trn_kind == 0 || c.trn_kind == 8 || trainer_lock[cur] { continue; }
                 if c.is_supporter() && (supporter_used || supp_lock[cur] == 1 || opp_gengar_lock) { continue; }
                 if c.is_item() && item_lock[cur] == 1 { continue; }
                 if c.is_stadium() && opp_stad_lock { continue; }
@@ -6399,7 +6401,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         4 => { item_lock[foe] = 1; eff_tag = 16; }
                                         5 => { supp_lock[foe] = 1; eff_tag = 18; }
-                                        6 => { item_lock[foe] = 1; supp_lock[foe] = 1; eff_tag = 18; }
+                                        6 => { trainer_lock[foe] = true; eff_tag = 18; }
                                         7 => { evo_lock[foe] = 1; eff_tag = 23; }
                                         8 => {
                                             let ok = p1 == 0 || rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini);
@@ -6788,6 +6790,7 @@ fn simulate_i32_impl<const RECORD: bool>(
             }
         }
         item_lock[cur] = 0;
+        trainer_lock[cur] = false;
         supp_lock[cur] = 0;
         evo_lock[cur] = 0;
         ko_last_turn[cur] = 0;

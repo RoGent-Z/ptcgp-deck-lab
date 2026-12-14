@@ -11,7 +11,7 @@ const CARD_STRIDE = 28;
 const MAX_ENEMIES = 10;
 const MAX_CANDS = 40;
 const WG_SIZE = 64;
-const SIM_STATE_BYTES = 384 * 4; // 1536 bytes per concurrent game (full parity v3.1)
+const SIM_STATE_BYTES = 386 * 4; // WGSL GameState contains 386 32-bit words.
 
 
 const WGSL_STRUCTS = /* wgsl */ `
@@ -86,6 +86,7 @@ struct GameState {
   ko_count: array<i32, 2>,
   ko_last_turn: array<u32, 2>,
   item_lock: array<i32, 2>,
+  trainer_lock: array<i32, 2>,
   supp_lock: array<i32, 2>,
   evo_lock: array<i32, 2>,
   team_shield: array<i32, 2>,
@@ -2206,6 +2207,7 @@ fn main(
   g.ko_count = array<i32, 2>(0, 0);
   g.ko_last_turn = array<u32, 2>(0u, 0u);
   g.item_lock = array<i32, 2>(0, 0);
+  g.trainer_lock = array<i32, 2>(0, 0);
   g.supp_lock = array<i32, 2>(0, 0);
   g.evo_lock = array<i32, 2>(0, 0);
   g.team_shield = array<i32, 2>(0, 0);
@@ -2511,6 +2513,7 @@ fn main(
       // 1. Place Basics (incl. Fossils onto bench)
       for (var hi = 0u; hi < g.hand_len[cur]; hi = hi + 1u) {
         let c = wg_cards[g.hands[cur][hi]];
+        if (c_is_fossil(c) && (g.trainer_lock[cur] == 1 || g.item_lock[cur] == 1)) { continue; }
         if (c.r0 == 1 && c_stage(c) == 0) {
           for (var s = 1u; s < 4u; s = s + 1u) {
             if (g.board[cur][s].occ == 0) {
@@ -2667,7 +2670,7 @@ fn main(
       for (var hi = 0u; hi < g.hand_len[cur]; hi = hi + 1u) {
         let c = wg_cards[g.hands[cur][hi]];
         let tk = c_trn_kind(c);
-        if (c.r0 != 0 || tk == 0 || tk == 8) { continue; }
+        if (c.r0 != 0 || tk == 0 || tk == 8 || g.trainer_lock[cur] == 1) { continue; }
         if (c_is_supporter(c) && (supporter_used || g.supp_lock[cur] == 1 || opp_gengar_lock)) { continue; }
         if (c_is_item(c) && g.item_lock[cur] == 1) { continue; }
         if (c_is_stadium(c) && opp_stad_lock) { continue; }
@@ -5149,7 +5152,7 @@ fn main(
                   if (pk < 4u) { g.board[foe][0].status = g.board[foe][0].status & (~ST_LEAVE_ACTIVE_CLEAR); g.board[foe][0].stack_boost = 0; g.board[foe][0].vuln_foe = 0u; let t = g.board[foe][0]; g.board[foe][0] = g.board[foe][pk]; g.board[foe][pk] = t; g.board[foe][0].status = g.board[foe][0].status & (~ST_HAS_ATTACKED); }
                 } else if (p0 == 4) { g.item_lock[foe] = 1; }
                 else if (p0 == 5) { g.supp_lock[foe] = 1; }
-                else if (p0 == 6) { g.item_lock[foe] = 1; g.supp_lock[foe] = 1; }
+                else if (p0 == 6) { g.trainer_lock[foe] = 1; }
                 else if (p0 == 7) { g.evo_lock[foe] = 1; }
                 else if (p0 == 8) {
                   if (p1 == 0 || flip_one_reroll(&guar_heads, &has_victini)) {
@@ -5390,6 +5393,7 @@ fn main(
         if (g.board[cur][s].occ == 1 && ab_active(cur, s, turn_i) && c_ab_op(wg_cards[g.board[cur][s].ci]) == 9 && wg_cards[g.board[cur][s].ci].r18 == 5) { slot_add_e(cur, s, 3u, 1); cure_status_immunity_team(cur, turn_i); }
       }
     }
+    g.trainer_lock[cur] = 0;
     g.item_lock[cur] = 0; g.supp_lock[cur] = 0; g.evo_lock[cur] = 0; g.ko_last_turn[cur] = 0u;
 
     // === POKEMON CHECKUP ===

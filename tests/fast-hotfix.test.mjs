@@ -47,6 +47,36 @@ test("FastSim permits paid attacks on the opening turn but skips normal energy g
   }
 });
 
+test("WebGPU allocates enough bytes for every GameState including both Trainer locks", async () => {
+  const source = (await asset("battle/gpu-sim.mjs")).toString("utf8");
+  function words(type) {
+    if (/^[iu]32$/.test(type)) return 1;
+    const array = type.match(/^array<(.+),\s*(\d+)>$/);
+    if (array) return Number(array[2]) * words(array[1]);
+    const body = source.split("struct " + type + " {")[1].split("};")[0];
+    return body.trim().split("\n").reduce((n, line) => n + words(line.trim().match(/^\w+:\s*(.+),$/)[1]), 0);
+  }
+  const allocated = Number(source.match(/const SIM_STATE_BYTES = (\d+) \* 4/)[1]);
+  assert.equal(allocated, words("GameState"));
+});
+
+test("FastSim blocks every Trainer on the turn after Flutter Mane ex's first attack only", () => {
+  const mine = deck(["B3a-026"], "Psychic");
+  const enemy = deck(["P-B-024", "B4-154", "A2-147", "A4b-373", "P-A-005"]);
+  const weights = policy({0:1, 2:8, 3:5, 4:30, 6:8, 7:50, 9:20, 10:20, 13:40, 14:45, 19:12, 21:30});
+  let locked = 0, expired = 0;
+  for (let seed = 1; seed <= 300; seed++) {
+    const steps = replay(mine, enemy, weights, weights, seed, 1);
+    const first = steps.find(s => !s.actor && s.kind === 10 && mine.slots[s.cardIdx] === "B3a-026");
+    if (!first || !steps.some(s => s.turn === first.turn + 1)) continue;
+    const trainers = steps.filter(s => s.actor && s.kind === 6);
+    assert.equal(trainers.some(s => s.turn === first.turn + 1), false, 'seed ' + seed);
+    locked++;
+    if (trainers.some(s => s.turn === first.turn + 3)) expired++;
+  }
+  assert.ok(locked > 250 && expired > 0);
+});
+
 test("Prank Spinner removes one card from the combined remaining hands", () => {
   const mine = deck(["B1-213", "B4-120"]);
   const enemy = deck(["B4-120", "P-B-024", "A1-128", "B4-124", "A2-147", "A2-148", "A2-149", "B2-154"]);

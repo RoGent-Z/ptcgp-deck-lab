@@ -1990,6 +1990,7 @@ export function createPlaySession({
     koLastTurn: [0, 0],
     koLastTurnTypeMask: [0, 0],
     itemLock: [0, 0],
+    trainerLock: [0, 0],
     suppLock: [0, 0],
     evoLock: [0, 0],
     teamShield: [0, 0],
@@ -2301,7 +2302,7 @@ export function getLegalActions(session, side = session.cur) {
     for (let hi = 0; hi < hands[side].length; hi++) {
       const c = hands[side][hi];
       if (c.isPokemon === 1 && c.stage === 0) {
-        if (isFossil(c) && itemLock[side] === 1) continue;
+        if (isFossil(c) && (session.trainerLock[side] || itemLock[side] === 1)) continue;
         if (side === 1 && seen.has(c.cardId)) continue;
         seen.add(c.cardId);
         actions.push({
@@ -2462,7 +2463,7 @@ export function getLegalActions(session, side = session.cur) {
   // 4. Play Trainers
   for (let hi = 0; hi < hands[side].length; hi++) {
     const c = hands[side][hi];
-    if (c.isPokemon !== 0 || c.trnKind === 0) continue;
+    if (c.isPokemon !== 0 || c.trnKind === 0 || session.trainerLock[side]) continue;
     if (isSupporter(c) && (supporterUsed || suppLock[side] === 1 || oppGengarLock)) continue;
     if (isItem(c) && itemLock[side] === 1) continue;
     if (isStadium(c) && oppStadLock) continue;
@@ -3024,7 +3025,7 @@ function copySupporterEffect(session, side, supporter) {
   // Determine valid targets without putting the opponent's physical card in our hand.
   const hands = session.hands.slice();
   hands[side] = [...hands[side], supporter];
-  const view = { ...session, hands, supporterUsed: false, suppLock: [0, 0] };
+  const view = { ...session, hands, supporterUsed: false, suppLock: [0, 0], trainerLock: [0, 0] };
   const effect = getLegalActions(view, side).find(a => a.kind === 'trainer' && a.card === supporter);
   if (!effect) return;
   const resolve = (sess, slot) => applyPlayAction(sess, side, { ...effect, kind: 'copy_supporter', targetSlot: slot });
@@ -6178,7 +6179,7 @@ function executeAttackAction(session, cur, foe, action) {
           }
         } else if (p0 === 4) session.itemLock[foe] = 1;
         else if (p0 === 5) session.suppLock[foe] = 1;
-        else if (p0 === 6) { session.itemLock[foe] = 1; session.suppLock[foe] = 1; }
+        else if (p0 === 6) session.trainerLock[foe] = 1;
         else if (p0 === 7) session.evoLock[foe] = 1;
         else if (p0 === 8) {
           const doDiscSupp = () => inspectOpponentHand(session, cur, atkSrcName, true);
@@ -6491,6 +6492,7 @@ function finishTurnCheckup(session) {
   }
 
   session.itemLock[cur] = 0;
+  session.trainerLock[cur] = 0;
   session.suppLock[cur] = 0;
   session.evoLock[cur] = 0;
   session.koLastTurn[cur] = 0;

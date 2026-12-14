@@ -418,6 +418,22 @@ test('Delcatty allows selecting the type after choosing source and recipient', (
   assert.equal(s.pendingSlotPick.kind, 'energy_mix_src');
 });
 
+test('Trainer lock lasts one opposing turn, blocks Tools and Stadiums, and allows ordinary Basics', () => {
+  for (const id of ['B2b-039', 'B3a-026']) {
+    const s = game();
+    put(s, 0, 0, id, id === 'B2b-039' ? Array(4).fill('darkness') : ['psychic', 'psychic']);
+    put(s, 1, 0, 'P-B-024');
+    s.libs[1].push(card('A1-001'), card('A1-033'));
+    s.hands[1].push(...['P-A-005', 'A4b-373', 'A2-147', 'B4-154', 'A1-001'].map(card));
+    act(s, 'attack');
+    const playable = () => s.hands[1].slice(0, 5).map(c => getLegalActions(s).some(a => a.uid === c.uid));
+    assert.deepEqual(playable(), [false, false, false, false, true]);
+    act(s, 'end_turn');
+    act(s, 'end_turn');
+    assert.deepEqual(playable(), [true, true, true, true, true]);
+  }
+});
+
 test('Gale Thrust only counts a switch after Scizor evolves', () => {
   for (const id of ['A4-123','A4-180']) {
     for (const order of ['switch-first','evolve-first','no-switch']) {
