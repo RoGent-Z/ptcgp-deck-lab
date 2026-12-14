@@ -1605,6 +1605,19 @@ function searchDeckToHand(session, p, mode, h1 = 0, h2 = 0) {
   return found;
 }
 
+// The offered card has already left the hand. A failed search cancels the
+// exchange without adding the offer to the search pool or shuffling the deck.
+function exchangeOfferedCard(session, side, offered, mode) {
+  const found = searchDeckToHand(session, side, mode);
+  if (!found) {
+    session.hands[side].push(offered);
+    return null;
+  }
+  session.libs[side].push(offered);
+  shuffleArr(session.libs[side], session.rng);
+  return found;
+}
+
 function swapActiveWithBench(board, side, benchSlot) {
   board[side][0].status &= ~ST_LEAVE_ACTIVE_CLEAR;
   board[side][0].weaken = 0;
@@ -3353,18 +3366,13 @@ export function applyPlayAction(session, side, action) {
               optional: false,
               selectedCards: [],
               onComplete: (sess, chosen) => {
-                const found = searchDeckToHand(sess, 0, 6);
-                for (const hc of chosen) {
-                  if (sess.libs[0].length < 20) sess.libs[0].push(hc);
-                }
-                shuffleArr(sess.libs[0], sess.rng);
-                pushLog(sess, 0, found ? `透過「${stName}」交換獲得道具「${found.name}」` : `透過「${stName}」洗回手牌（牌庫中沒有道具卡）`, 'trainer');
+                const found = exchangeOfferedCard(sess, 0, chosen[0], 6);
+                pushLog(sess, 0, found ? `透過「${stName}」交換獲得道具「${found.name}」` : `「${stName}」未找到道具，原卡留在手牌`, 'trainer');
               }
             };
           } else {
             const [hc] = hands[side].splice(0, 1);
-            searchDeckToHand(session, side, 6);
-            if (hc && libs[side].length < 20) { libs[side].push(hc); shuffleArr(libs[side], session.rng); }
+            exchangeOfferedCard(session, side, hc, 6);
           }
         }
       }
@@ -3801,20 +3809,16 @@ export function applyPlayAction(session, side, action) {
                   selectedCards: [],
                   onComplete: (sess, chosen) => {
                     const retC = chosen[0];
-                    const found = searchDeckToHand(sess, 0, 1);
-                    if (retC && sess.libs[0].length < 20) sess.libs[0].push(retC);
-                    shuffleArr(sess.libs[0], sess.rng);
+                    const found = exchangeOfferedCard(sess, 0, retC, 1);
                     pushLog(sess, 0, found
                       ? `「${c.name}」將「${retC?.name || ''}」放回牌庫，換得「${found.name}」！`
-                      : `「${c.name}」將「${retC?.name || ''}」放回牌庫（牌庫無其他寶可夢）`, 'trainer');
+                      : `「${c.name}」未找到寶可夢，原卡留在手牌`, 'trainer');
                   }
                 };
               } else {
                 const pi = hands[side].findIndex((x) => x.isPokemon === 1 && !isFossil(x));
                 const [retC] = hands[side].splice(pi, 1);
-                searchDeckToHand(session, side, 1);
-                if (retC && libs[side].length < 20) libs[side].push(retC);
-                shuffleArr(libs[side], session.rng);
+                exchangeOfferedCard(session, side, retC, 1);
               }
             }
           }

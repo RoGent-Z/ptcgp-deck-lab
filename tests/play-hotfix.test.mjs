@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
-import { applyPlayAction, applyPlayerChoice, applyPlayerEnergyPick, applyPlayerSlotPick, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_CONFUSE, ST_POISON } from '../public/app/play-engine.mjs';
+import { applyPlayAction, applyPlayerChoice, applyPlayerEnergyPick, applyPlayerHandPick, applyPlayerSlotPick, createPlaySession, decodeSlotEnergyList, ENERGY_KEYS, getLegalActions, resolvePromoteChoice, ST_CONFUSE, ST_POISON } from '../public/app/play-engine.mjs';
 
 const read = name => JSON.parse(readFileSync(new URL('../public/data/' + name + '.json', import.meta.url)));
 setCardMechanicsDb(read('card-mechanics'));
@@ -652,6 +652,28 @@ test('Knocking out Lilligant removes its HP bonus before the next Active is chos
   assert.equal(s.points[0], 2);
   assert.equal(s.winner, 0);
   assert.equal(s.pendingPromoteSide, null);
+});
+
+test('A failed exchange spends the action but preserves the offered card and the deck', () => {
+  for (const id of ['A2-146', 'A4b-316', 'A4b-317', 'B3b-069']) {
+    const stadium = id === 'B3b-069';
+    for (const auto of [false, true]) for (const available of [false, true]) {
+      const s = game();
+      s.autoPromotePlayer = auto;
+      const offer = card('A1-033');
+      const target = card(stadium ? 'A2-147' : 'A1-001');
+      const filler = card('P-A-001');
+      s.libs[0] = available ? [target, filler] : [filler];
+      s.hands[0] = [offer, card(id)];
+      act(s, 'trainer', a => a.card.cardId === id);
+      if (stadium) act(s, 'use_stadium');
+      if (!auto) assert.ok(applyPlayerHandPick(s, offer.uid));
+      assert.deepEqual(s.hands[0].map(c => c.uid), [available ? target.uid : offer.uid], id);
+      assert.deepEqual(s.libs[0].map(c => c.uid).sort(), (available ? [offer.uid, filler.uid] : [filler.uid]).sort());
+      if (stadium) assert.ok(!getLegalActions(s, 0).some(a => a.kind === 'use_stadium'));
+      else assert.ok(s.discards[0].some(c => c.cardId === id));
+    }
+  }
 });
 
 test('Fossils in hand obey item locks and are not Pokémon Communication costs', () => {
