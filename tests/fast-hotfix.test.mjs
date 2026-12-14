@@ -230,3 +230,36 @@ test("FastSim can evolve Jangmo-o through both stages, with no unrelated parent"
     if (parent === "A3-125") assert.ok(complete > 0);
   }
 });
+
+test("FastSim reduces Blizzard damage on the Bench before promoting the new Active", () => {
+  const mine = deck(["C1-035", "C1-034"], "Water");
+  const weights = [1,0,4,0,38,0,30,36,12,22,24,0,0,40,45,0,0,-30,0,22,20,20];
+  const defense = [6,0,38,0,75,0,30,60,12,-80,24,0,0,22,1,4,0,-90,0,22,20,20];
+  for (const armored of [false, true]) {
+    const line = armored ? ["A1-166", "A1-067", "A1-067", "A1-066"] : ["A1-166", "P-B-024"];
+    const fillers = ["A1-003", "A1-004", "A1-010", "A1-013", "A1-035", "A1-036", "A1-055", "A1-056"];
+    const slots = [...line, ...fillers.slice(0, armored ? 7 : 8).flatMap(id => [id, id]), "A3a-056", "A3a-056"];
+    const compact = slots.map(id => encodeCardForFastSim(byId.get(id), 0, byId));
+    const deckEnergyMask = encodeDeckEnergyMask(["Fire"], compact);
+    const enemy = { packed: compact.map(c => ({ ...c, deckEnergyMask })) };
+    const steps = replay(mine, enemy, weights, defense, armored ? 1 : 4, armored ? 1 : 0);
+    const hit = steps.find(s => s.kind === 10 && !s.actor && s.points[0] === 1);
+    assert.ok(hit);
+    assert.equal(slots[hit.board[1].cardIdx], armored ? "A1-067" : "P-B-024");
+    assert.equal(hit.board[1].hp, armored ? 110 : 160);
+  }
+});
+
+test("FastSim uses Giratina's effective retreat cost for Grass Knot", () => {
+  const mine = deck(["A4-005", "A4-004"]);
+  const enemy = deck(["A2-078"]);
+  const weights = policy({0:1, 2:3, 4:35, 7:40, 9:6, 13:40, 14:20, 17:-20, 20:30});
+  const charge = policy({0:1, 2:1, 4:35, 7:40, 13:40, 14:20, 17:-30, 20:30});
+  for (const powered of [false, true]) {
+    const steps = replay(mine, enemy, weights, powered ? charge : policy({0:8}), 1, 1);
+    const i = steps.findIndex(s => s.kind === 10 && !s.actor && mine.slots[s.cardIdx] === "A4-005");
+    assert.ok(i > 0);
+    assert.equal(steps[i - 1].board[1].energy > 0, powered);
+    assert.equal(steps[i].aux1, powered ? 10 : 130);
+  }
+});

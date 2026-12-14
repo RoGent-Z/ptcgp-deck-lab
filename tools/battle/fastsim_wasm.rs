@@ -1307,6 +1307,90 @@ fn bench_dmg_blocked(board: &[[Slot; 4]; 2], p: usize, s: usize, by_attack: bool
     false
 }
 
+// Active and Benched targets share shields, tools and passive reductions.
+#[inline(never)]
+fn target_reduction(
+    board: &[[Slot; 4]; 2], foe: usize, target: usize, atk_c: &CompactCard,
+    stadium: u8, turn: u8, team_shield_def: i16, team_shield_def_type: u8,
+) -> i16 {
+    let def_slot = board[foe][target];
+    let def_c = def_slot.card;
+    let mut red = 0i16;
+    // def_slot.shield: + reduces dmg, - increases dmg (Kommo-o/Lucario/Hariyama)
+    // def_slot.vuln_foe low 16: Espathra next-turn +50 dmg taken
+    red += def_slot.shield - ((def_slot.vuln_foe & 0xffff) as i16);
+    if atk_c.is_ex() { red += def_slot.shield_ex; }
+    if team_shield_def > 0 {
+        let ok = team_shield_def_type == 255
+            || (team_shield_def_type == 254 && def_c.is_ub())
+            || def_c.has_type(team_shield_def_type);
+        if ok { red += team_shield_def; }
+    }
+    // Defender Tools
+    if def_slot.has_tool(10) && def_c.stage == 0 { red += 20; } // Eviolite
+    if def_slot.has_tool(11) && def_c.retreat >= 3 { red += 20; } // Heavy Helmet
+    if def_slot.has_tool(12) && def_c.has_type(7) { red += 10; } // Steel Apron
+    if def_slot.has_tool(13) && def_c.has_type(7) { red += 50; } // Metal Core Barrier
+
+    // Defender side passive reduction abilities
+    let mut metal_team_applied = false;
+    for k in 0..4 {
+        if !ab_active(board, foe, k, stadium, turn) { continue; }
+        let dc = board[foe][k].card;
+        if dc.ab_op == 11 {
+            let amt = (dc.ab_val & 0xff) as i16;
+            let mode = (dc.ab_val >> 8) & 0xff;
+            let tf = ((dc.ab_val >> 16) & 0xff) as u8;
+            match mode {
+                0 | 8 => { if k == target { red += amt; } }
+                1 => {
+                    if tf == 7 {
+                        if def_c.has_type(7) && !metal_team_applied { red += amt; metal_team_applied = true; }
+                    } else if tf == 255 || def_c.has_type(tf) {
+                        red += amt;
+                    }
+                }
+                2 => { if k == 0 { red += amt; } } // Luxray A3a opp active -20
+                3 => { if k == target && (atk_c.has_type(1) || atk_c.has_type(2)) { red += amt; } } // Thick Fat
+                4 => { if k == target && atk_c.has_type(5) { red += amt; } } // Staraptor vs [F]
+                _ => {}
+            }
+        }
+    }
+    red
+}
+
+#[inline(never)]
+fn hit_opponent_bench(
+    board: &mut [[Slot; 4]; 2], foe: usize, s: usize, atk_c: &CompactCard,
+    amount: i16, ignore: bool, stadium: u8, turn: u8,
+    shield: i16, shield_type: u8, rng: &mut Rng32,
+) -> i16 {
+    if s == 0 || !board[foe][s].occ || amount <= 0 { return 0; }
+    let mut dealt = amount;
+    if !ignore {
+        if bench_dmg_blocked(board, foe, s, true, stadium, turn) { return 0; }
+        let enabled = ab_active(board, foe, s, stadium, turn);
+        let c = board[foe][s].card;
+        if enabled && c.ab_op == 10 && atk_c.is_ex() { return 0; }
+        dealt = (amount - target_reduction(board, foe, s, atk_c, stadium, turn, shield, shield_type)).max(0);
+        if enabled && dealt > 0 {
+            if c.ab_op == 21 && c.ab_val == 1 && board[foe][s].status & ST_DISGUISE_USED == 0 {
+                board[foe][s].status |= ST_DISGUISE_USED;
+                return 0;
+            }
+            if (c.ab_op == 21 && c.ab_val == 2) || (c.ab_op == 11 && (c.ab_val >> 8) & 255 == 5) {
+                let mut guaranteed = false;
+                if rng.flip_coin(&mut guaranteed) {
+                    dealt = if c.ab_op == 21 { 0 } else { (dealt - (c.ab_val & 255) as i16).max(0) };
+                }
+            }
+        }
+    }
+    board[foe][s].hp -= dealt;
+    dealt
+}
+
 #[inline(never)]
 fn calc_passive_dmg_mods(
     board: &[[Slot; 4]; 2],
@@ -1400,47 +1484,7 @@ fn calc_passive_dmg_mods(
     // Damage reductions on defender (bypassed if AF_IGNORE_EFFECTS!)
     let mut red: i16 = atk_slot.weaken;
     if def_slot.occ && !ign_eff {
-        // def_slot.shield: + reduces dmg, - increases dmg (Kommo-o/Lucario/Hariyama)
-        // def_slot.vuln_foe low 16: Espathra next-turn +50 dmg taken
-        red += def_slot.shield - ((def_slot.vuln_foe & 0xffff) as i16);
-        if atk_c.is_ex() { red += def_slot.shield_ex; }
-        if team_shield_def > 0 {
-            let ok = team_shield_def_type == 255
-                || (team_shield_def_type == 254 && def_c.is_ub())
-                || def_c.has_type(team_shield_def_type);
-            if ok { red += team_shield_def; }
-        }
-        // Defender Tools
-        if def_slot.has_tool(10) && def_c.stage == 0 { red += 20; } // Eviolite
-        if def_slot.has_tool(11) && def_c.retreat >= 3 { red += 20; } // Heavy Helmet
-        if def_slot.has_tool(12) && def_c.has_type(7) { red += 10; } // Steel Apron
-        if def_slot.has_tool(13) && def_c.has_type(7) { red += 50; } // Metal Core Barrier
-
-        // Defender side passive reduction abilities
-        let mut metal_team_applied = false;
-        for k in 0..4 {
-            if !ab_active(board, foe, k, stadium, turn) { continue; }
-            let dc = board[foe][k].card;
-            if dc.ab_op == 11 {
-                let amt = (dc.ab_val & 0xff) as i16;
-                let mode = (dc.ab_val >> 8) & 0xff;
-                let tf = ((dc.ab_val >> 16) & 0xff) as u8;
-                match mode {
-                    0 | 8 => { if k == 0 { red += amt; } }
-                    1 => {
-                        if tf == 7 {
-                            if def_c.has_type(7) && !metal_team_applied { red += amt; metal_team_applied = true; }
-                        } else if tf == 255 || def_c.has_type(tf) {
-                            red += amt;
-                        }
-                    }
-                    2 => { if k == 0 { red += amt; } } // Luxray A3a opp active -20
-                    3 => { if k == 0 && (atk_c.has_type(1) || atk_c.has_type(2)) { red += amt; } } // Thick Fat
-                    4 => { if k == 0 && atk_c.has_type(5) { red += amt; } } // Staraptor vs [F]
-                    _ => {}
-                }
-            }
-        }
+        red += target_reduction(board, foe, 0, &atk_c, stadium, turn, team_shield_def, team_shield_def_type);
     }
     (add - red, weak_b)
 }
@@ -1734,7 +1778,7 @@ fn eval_count_op6(
             for s in 0..4 { if board[foe][s].occ { n += eff_energy(board, foe, s, stadium, turn); } }
             n
         }
-        9 => if board[foe][0].occ { board[foe][0].card.retreat as i32 } else { 0 },
+        9 => if board[foe][0].occ { eff_retreat_cost(board, foe, stadium, turn, 0) } else { 0 },
         10 => points[cur] as i32,
         11 => points[foe] as i32,
         12 => ko_count[cur] as i32,
@@ -5311,6 +5355,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                         let mut direct_active = true;
                         let ign_eff = (af & AF_IGNORE_EFFECTS) != 0;
 
+                        macro_rules! bench_hit {
+                            ($slot:expr, $amount:expr) => {
+                                hit_opponent_bench(&mut board, foe, $slot, &atk_c, $amount, ign_eff,
+                                    stadium, turn, team_shield[foe], team_shield_type[foe], &mut rng)
+                            };
+                        }
+
                         // === PHASE 1: PRIMARY DAMAGE / TARGETING OPCODE (op1) ===
                         let b0 = av1 & 0xff;
                         let b1 = (av1 >> 8) & 0xff;
@@ -5388,7 +5439,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     if bd > 0 {
                                         for s in 1..4 {
                                             if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                board[foe][s].hp -= bd;
+                                                bench_hit!(s, bd);
                                                 if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                         }
@@ -5503,7 +5554,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if took { active_took_dmg = true; }
                                             } else {
                                                 let bd = (b1 as i16) + bench_named_add;
-                                                board[foe][ts].hp -= bd;
+                                                let bd = bench_hit!(ts, bd);
                                                 eff_tag = 6; eff_num = bd as i32;
                                                 if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
@@ -5521,7 +5572,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if took { active_took_dmg = true; }
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
-                                                board[foe][s].hp -= per + bench_named_add;
+                                                bench_hit!(s, per + bench_named_add);
                                                 if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                         }
@@ -5548,7 +5599,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
                                                 let bd = (b1 as i16) + bench_named_add;
-                                                board[foe][pick].hp -= bd;
+                                                let bd = bench_hit!(pick, bd);
                                                 thit += bd;
                                                 if handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
@@ -5573,8 +5624,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             } else {
                                                 if tp == foe && ts > 0 && bench_dmg_blocked(&board, foe, ts, true, stadium, turn) { continue; }
                                                 let bd = (b1 as i16) + if tp == foe { bench_named_add } else { 0 };
-                                                board[tp][ts].hp -= bd;
-                                                if tp == foe { thit += bd; }
+                                                if tp == foe { thit += bench_hit!(ts, bd); } else { board[tp][ts].hp -= bd; }
                                                 if ts > 0 {
                                                     let win_p = 1 - tp;
                                                     if handle_bench_ko(tp, win_p, ts, tp == foe, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) && tp == foe { any_foe_ko = true; }
@@ -5603,7 +5653,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if took { active_took_dmg = true; }
                                             } else {
                                                 let bd = sd + bench_named_add;
-                                                board[foe][ts].hp -= bd; eff_tag = 6; eff_num = bd as i32;
+                                                let bd = bench_hit!(ts, bd); eff_tag = 6; eff_num = bd as i32;
                                                 if handle_bench_ko(foe, cur, ts, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                         }
@@ -5631,7 +5681,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
                                                 let bd = (b1 as i16) + bench_named_add;
-                                                board[foe][s].hp -= bd;
+                                                bench_hit!(s, bd);
                                                 hits += 1;
                                                 if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
@@ -5906,7 +5956,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 for s in 1..4 {
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
                                                         let bd = (p1 as i16) + bench_named_add;
-                                                        board[foe][s].hp -= bd;
+                                                        bench_hit!(s, bd);
                                                         if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                         eff_tag = 6; eff_num = bd as i32; break;
                                                     }
@@ -5924,7 +5974,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 let bd = (p1 as i16) + bench_named_add;
                                                 for s in 1..4 {
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                        board[foe][s].hp -= bd; hit = true;
+                                                        bench_hit!(s, bd); hit = true;
                                                         if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     }
                                                 }
@@ -5937,7 +5987,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if !board[foe][s].occ || bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
                                                 let cond = if p2 == 2 { board[foe][s].energy > 0 } else { board[foe][s].hp < board[foe][s].max_hp };
                                                 if cond {
-                                                    board[foe][s].hp -= bd;
+                                                    let bd = bench_hit!(s, bd);
                                                     eff_tag = 6; eff_num = bd as i32;
                                                     if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     if p2 == 1 { break; }
@@ -5954,7 +6004,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 for s in 1..4 {
                                                     if cnt >= max_t { break; }
                                                     if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, true, stadium, turn) {
-                                                        board[foe][s].hp -= bd; cnt += 1;
+                                                        bench_hit!(s, bd); cnt += 1;
                                                         if handle_bench_ko(foe, cur, s, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                                     }
                                                 }
@@ -5970,7 +6020,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if bn == 0 { break; }
                                                 let pick = bidx[(rng.next_u32() as usize) % bn];
                                                 if bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
-                                                board[foe][pick].hp -= bd; th += bd as i32;
+                                                let bd = bench_hit!(pick, bd); th += bd as i32;
                                                 if handle_bench_ko(foe, cur, pick, true, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng) { any_foe_ko = true; }
                                             }
                                             if th > 0 { eff_tag = 6; eff_num = th; }
