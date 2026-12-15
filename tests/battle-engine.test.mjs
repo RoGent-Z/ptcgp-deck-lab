@@ -2422,3 +2422,133 @@ test("v0.0.32 coin-flip theater, fixed-count coin loops, Victini/Gholdengo rerol
   assert.ok(mainSrc.includes("playCoinDismissedId = Number(el.dataset.coinId"), "main.mjs must store dismissed coin id");
   assert.ok(mainSrc.includes('[data-action="play-dismiss-coin"]'), "main.mjs pointerdown must ignore play-dismiss-coin");
 });
+
+test("3D arena FX event queue (energy, evolve, heal, attack + bench snipe, ko) & main.mjs 3D wiring", async () => {
+  const {
+    applyPlayAction,
+    autoSetupPlayer,
+    createPlaySession,
+    getLegalActions
+  } = await import("../public/app/play-engine.mjs");
+  const mechDb = JSON.parse(await readFile(new URL("../public/data/card-mechanics.json", import.meta.url), "utf8"));
+  setCardMechanicsDb(mechDb);
+  const cards = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+
+  const emptySlot = () => ({
+    occ: false, card: null, prevCards: [], hp: 0, maxHp: 0, hpAuraBonus: 0,
+    energy: 0, ePack: 0, tool: 0, tool2: 0, toolName1: "", toolName2: "", toolCard1: null, toolCard2: null,
+    status: 0, shield: 0, shieldEx: 0, vulnSelf: 0, vulnFoeNext: 0, vulnFoeTurn: -99, counter: 0,
+    weaken: 0, costTax: 0, retreatTax: 0, nextAtkMod: 0, stackBoost: 0, turnPlaced: 0
+  });
+  const mkSlot = (card, extra = {}) => ({
+    ...emptySlot(),
+    occ: true,
+    card,
+    hp: card.hp,
+    maxHp: card.hp,
+    turnPlaced: 1,
+    ...extra
+  });
+
+  const fxDeck = {
+    cards: [
+      { id: "A1-033", count: 2 },  // Charmander (Fire Basic)
+      { id: "A2b-009", count: 2 }, // Charmeleon (Stage 1)
+      { id: "A2-049", count: 2 },  // Palkia ex (Water: Dimensional Storm 150 + 20 Bench splash!)
+      { id: "P-A-001", count: 2 }, // Potion (Heal 20)
+      { id: "P-A-005", count: 2 },
+      { id: "P-A-007", count: 2 },
+      { id: "A1-225", count: 2 },
+      { id: "A2-150", count: 2 },
+      { id: "A2-147", count: 2 },
+      { id: "A1-053", count: 2 }
+    ],
+    energy: ["Fire", "Water"]
+  };
+  const aiDeck = {
+    cards: [
+      { id: "A1-001", count: 2 }, { id: "A1-033", count: 2 }, { id: "A1-053", count: 2 },
+      { id: "A1-094", count: 2 }, { id: "P-A-005", count: 2 }, { id: "P-A-007", count: 2 },
+      { id: "P-A-001", count: 2 }, { id: "A1-225", count: 2 }, { id: "A2-150", count: 2 }, { id: "A2-147", count: 2 }
+    ],
+    energy: ["Grass", "Water"]
+  };
+
+  const s = createPlaySession({ playerDeck: fxDeck, aiDeck, firstPlayer: 0, cardById, seed: 33001 });
+  assert.deepEqual(s.fxQueue, [], "New session starts with empty fxQueue");
+  assert.equal(s.fxSeq, 0, "New session starts with fxSeq=0");
+
+  autoSetupPlayer(s);
+  const pool = [...s.hands[0], ...s.libs[0], ...s.board[0].filter((x) => x.occ).map((x) => x.card)];
+  const charm = pool.find((c) => c.cardId === "A1-033");
+  const charmeleon = pool.find((c) => c.cardId === "A2b-009");
+  const palkia = pool.find((c) => c.cardId === "A2-049");
+  const potion = pool.find((c) => c.cardId === "P-A-001");
+  const squirtle = pool.find((c) => c.cardId === "A1-053");
+
+  // Setup deterministic turn state
+  s.phase = "player_turn"; s.cur = 0; s.turn = 4; s.sideTurns = [2, 2];
+  s.energyAttached = false; s.turnEnergyType = 1; // Fire
+  s.board[0] = [mkSlot(charm, { hp: charm.hp - 30, turnPlaced: 1 }), mkSlot(squirtle), emptySlot(), emptySlot()];
+  s.board[1] = [mkSlot(charm, { hp: 50, maxHp: 60 }), mkSlot(squirtle, { hp: 20, maxHp: 60 }), emptySlot(), emptySlot()];
+  s.hands[0] = [charmeleon, potion];
+
+  // 1. Energy attach FX
+  const attachAct = getLegalActions(s, 0).find((a) => a.kind === "attach_energy" && a.boardSlot === 0);
+  assert.ok(attachAct);
+  applyPlayAction(s, 0, attachAct);
+  assert.ok(s.fxQueue.some((e) => e.kind === "energy" && e.side === 0 && e.slot === 0 && e.energyType === "fire"), "attach_energy must emit energy FX");
+
+  // 2. Heal FX (Potion)
+  const potAct = getLegalActions(s, 0).find((a) => a.uid === potion.uid);
+  assert.ok(potAct);
+  applyPlayAction(s, 0, { ...potAct, targetSlot: 0 });
+  assert.ok(s.fxQueue.some((e) => e.kind === "heal" && e.side === 0 && e.slot === 0 && e.amount === 20), "Potion must emit heal FX with amount=20");
+
+  // 3. Evolve FX
+  const evoAct = getLegalActions(s, 0).find((a) => a.kind === "evolve" && a.uid === charmeleon.uid && a.boardSlot === 0);
+  assert.ok(evoAct);
+  applyPlayAction(s, 0, evoAct);
+  assert.ok(s.fxQueue.some((e) => e.kind === "evolve" && e.side === 0 && e.slot === 0), "Evolve must emit evolve FX");
+
+  // 4. Attack FX (Active + Bench splash via Palkia ex Dimensional Storm) + Active & Bench KO FX!
+  s.phase = "player_turn"; s.cur = 0; s.turn = 6; s.sideTurns = [3, 3];
+  s.board[0] = [mkSlot(palkia, { energy: 4, ePack: 4 << (2 * 4) }), mkSlot(squirtle), emptySlot(), emptySlot()];
+  s.board[1] = [mkSlot(charm, { hp: 50, maxHp: 60 }), mkSlot(squirtle, { hp: 20, maxHp: 60 }), emptySlot(), emptySlot()];
+  const stormAtk = getLegalActions(s, 0).find((a) => a.kind === "attack" && a.atkIdx === 1);
+  assert.ok(stormAtk, "Palkia ex Dimensional Storm must be legal with 4 Water energy");
+  applyPlayAction(s, 0, stormAtk);
+
+  const activeAtkFx = s.fxQueue.find((e) => e.kind === "attack" && e.attackerSide === 0 && e.targetSide === 1 && e.targetSlot === 0);
+  const benchAtkFx = s.fxQueue.find((e) => e.kind === "attack" && e.attackerSide === 0 && e.targetSide === 1 && e.targetSlot === 1);
+  assert.ok(activeAtkFx && activeAtkFx.energyType === "water" && activeAtkFx.damage >= 150, "Main attack must emit Active attack FX with water energyType & damage");
+  assert.deepEqual(activeAtkFx.benchSlots, [1], "Attack FX must report occupied ally benchSlots");
+  assert.ok(benchAtkFx && benchAtkFx.damage === 20, "Bench splash must emit Bench attack FX with targetSlot=1 and damage=20");
+  assert.ok(s.fxQueue.some((e) => e.kind === "ko" && e.side === 1 && e.slot === 0), "Active KO must emit ko FX for slot 0");
+  assert.ok(s.fxQueue.some((e) => e.kind === "ko" && e.side === 1 && e.slot === 1), "Bench KO must emit ko FX for slot 1");
+  assert.ok(s.fxQueue.length <= 24, "fxQueue must remain bounded to <= 24 entries");
+
+  // 5. Determinism check: identical seed produces identical logs & FX sequence
+  const runDet = () => {
+    const a = createPlaySession({ playerDeck: fxDeck, aiDeck, firstPlayer: 0, cardById, seed: 77889, autoSetup: true });
+    return { turn: a.turn, hand0: a.hands[0].map((c) => c.cardId), fxLen: a.fxQueue.length, logLen: a.logs.length };
+  };
+  assert.deepEqual(runDet(), runDet(), "FX instrumentation must not affect seeded determinism");
+
+  // 6. Verify main.mjs wires arena3d.mjs, 3D toggles, stage-beam, and modal 3D toggle
+  const mainSrc = await readFile(new URL("../public/app/main.mjs", import.meta.url), "utf8");
+  for (const needle of [
+    "from './arena3d.mjs'",
+    "syncArena3D(",
+    "is-ptcgp-3d",
+    "is-stage-beam",
+    "action === 'play-toggle-3d'",
+    "action === 'play-set-3d-theme'",
+    "action === 'toggle-modal-3d-view'",
+    "pocketlab.play3d.mode",
+    "pocketlab.play3d.theme"
+  ]) {
+    assert.ok(mainSrc.includes(needle), `main.mjs must include ${needle}`);
+  }
+});

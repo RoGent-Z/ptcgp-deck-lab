@@ -3632,28 +3632,27 @@ body.is-ptcgp-fullscreen .route-stage {
   margin-top: -8px;
 }
 
-/* 瑞士紅白精靈球像素卡背（對應 assets/mark.svg，shape-rendering="crispEdges"） */
+/* Same printed back on the deck, hidden slots and opposing hand. */
 .ptcgp-cardback {
+  position: relative;
   display: block;
   width: 26px;
   height: 36px;
-  border-radius: 2px;
-  border: 2px solid #141414;
-  background-color: #ffffff;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 36 50' shape-rendering='crispEdges'%3E%3Crect width='36' height='50' fill='%23ffffff'/%3E%3Crect x='2' y='2' width='32' height='21' fill='%23d62828'/%3E%3Crect x='2' y='27' width='32' height='21' fill='%23f4f4f2'/%3E%3Crect x='2' y='23' width='32' height='4' fill='%23141414'/%3E%3Crect x='2' y='2' width='32' height='46' fill='none' stroke='%23141414' stroke-width='2'/%3E%3Crect x='12' y='19' width='12' height='12' fill='%23ffffff' stroke='%23141414' stroke-width='2.5'/%3E%3Crect x='15.5' y='22.5' width='5' height='5' fill='%23d62828'/%3E%3C/svg%3E");
-  background-size: 100% 100%;
-  background-repeat: no-repeat;
-  box-shadow: 2px 2px 0 #141414;
+  border-radius: 3px;
+  border: 1px solid #302228;
+  background: #d62828 url('../assets/arena-back.svg') center / 100% 100% no-repeat;
+  box-shadow: 1px 2px 0 rgb(36 24 22 / 22%);
   transform: rotate(var(--fan-deg, 0deg));
   transform-origin: top center;
   flex-shrink: 0;
+  overflow: hidden;
 }
 .ptcgp-opp-backs .ptcgp-cardback + .ptcgp-cardback { margin-left: -13px; }
 .ptcgp-cardback.is-mini,
 .ptcgp-cardback.is-slot {
   width: 100%;
   height: 100%;
-  border-radius: 0;
+  border-radius: 2px;
   border: 0;
   box-shadow: none;
   transform: none;
@@ -3979,11 +3978,17 @@ body.is-ptcgp-fullscreen .route-stage {
   box-shadow: inset 1.5px 1.5px 0 #c8c8c1, 2px 2px 0 #141414;
 }
 .ptcgp-pile.is-deck {
+  border: 1.5px solid #14161a;
+  border-radius: 3px;
   background: #ffffff;
   box-shadow:
-    2px 2px 0 #141414,
-    4px 4px 0 #ffffff,
-    6px 6px 0 #141414;
+    0 2px 0 #f8fafc,
+    0 3px 0 #94a3b8,
+    0 5px 0 #ffffff,
+    0 6px 0 #64748b,
+    0 8px 0 #f1f5f9,
+    0 9.5px 0 #14161a,
+    2px 11px 0 rgba(15, 23, 42, 0.22);
 }
 button.ptcgp-pile { cursor: pointer; }
 button.ptcgp-pile:hover {
@@ -5822,6 +5827,9 @@ button.ptcgp-pile:active {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     gap: 6px;
   }
+  body:not(.is-ptcgp-mobile-play) .play-rail-actions:has(> :nth-child(4)) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
   body:not(.is-ptcgp-mobile-play) .play-rail-actions .mini-pill,
   body:not(.is-ptcgp-mobile-play) .play-rail-actions button {
     padding: 6px 4px;
@@ -5878,6 +5886,984 @@ button.ptcgp-pile:active {
 body.is-ptcgp-mobile-play .play-left-rail,
 body.is-ptcgp-mobile-play .play-rail-hud {
   display: none !important;
+}
+
+/* ============================================================================
+   3D 桌面對戰戰場（is-arena-3d / body.is-ptcgp-3d）+ 直立 3D 寶可夢模型 + 3D 檢視台
+   嚴格零玻璃模糊，且 100% 保留 2D 瑞士紅白精靈球經典模式（:not(.is-arena-3d)）
+   ============================================================================ */
+
+/* 2D 經典模式完全隱藏 3D 模型與 3D 頂部切換列 */
+.play-arena:not(.is-arena-3d) .ptcgp-3d-standee,
+.play-arena:not(.is-arena-3d) .ptcgp-3d-env-canvas,
+.play-arena:not(.is-arena-3d) .ptcgp-3d-models-canvas,
+.play-arena:not(.is-arena-3d) .ptcgp-3d-vfx-canvas,
+.play-arena:not(.is-arena-3d) .ptcgp-3d-topbar {
+  display: none !important;
+}
+
+/* 3D 舞台背景、實體 3D 寶可夢模型畫布、粒子畫布 + 全視口 3D 能量瞄準線 */
+.ptcgp-3d-env-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 0;
+  pointer-events: none;
+  display: block;
+}
+.ptcgp-3d-models-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 8;
+  pointer-events: none;
+  display: block;
+  transition: opacity 0.16s ease-out;
+}
+.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-models-canvas {
+  opacity: 0;
+  pointer-events: none;
+}
+.ptcgp-3d-vfx-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 35;
+  pointer-events: none;
+  display: block;
+}
+.ptcgp-drag-beam.is-stage-beam {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  z-index: 36;
+  pointer-events: none;
+  overflow: visible;
+}
+
+/* 3D 頂部浮動控制列（桌面顯示，行動端隱藏改由 [≡] 選單控制） */
+.ptcgp-3d-topbar {
+  position: fixed;
+  top: 13px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 26;
+  display: none;
+  padding: 3px;
+  gap: 2px;
+  background: #fff;
+  border: 1px solid #23252a;
+  box-shadow: 0 3px 0 #23252a;
+}
+.ptcgp-3d-topbar .ptcgp-3d-btn {
+  padding: 7px 15px;
+  border: 0;
+  background: #fff;
+  color: #1b1d21;
+  font-family: inherit;
+  font-size: 0.78rem;
+  font-weight: 800;
+  line-height: 1.2;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.ptcgp-3d-topbar .ptcgp-3d-btn:hover { background: #181b20; color: #fff; }
+.ptcgp-3d-topbar .ptcgp-3d-btn.is-active { background: #d62828; color: #fff; }
+
+/* 3D 模型呼吸待機、出招衝刺、受擊震退、舞台震動動畫 */
+@keyframes ptcgp3dIdle {
+  0%, 100% { transform: translateY(0) scale(1); }
+  50%      { transform: translateY(-3px) scale(1.02); }
+}
+@keyframes ptcgp3dLungePlayer {
+  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
+  40%  { transform: translate3d(-50%, -26px, 34px) rotateX(calc(var(--arena-tilt, 28deg) * -1)) scale(1.12); }
+  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
+}
+@keyframes ptcgp3dLungeAi {
+  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
+  40%  { transform: translate3d(-50%, 26px, 34px) rotateX(calc(var(--arena-tilt, 28deg) * -1)) scale(1.12); }
+  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
+}
+@keyframes ptcgp3dHit {
+  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1); }
+  25%  { transform: translate3d(calc(-50% - 8px), -6px, 18px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(2.1); }
+  55%  { transform: translate3d(calc(-50% + 8px), 4px, 16px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1.6); }
+  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1); }
+}
+@keyframes ptcgp3dShake {
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20%      { transform: translate3d(-5px, 3px, 0); }
+  45%      { transform: translate3d(5px, -3px, 0); }
+  70%      { transform: translate3d(-3px, -2px, 0); }
+}
+
+/* 直立 3D 動態寶可夢模型（由傾斜桌面反向旋轉垂直立起，精準坐落卡框內不遮擋 HP 牌） */
+.is-arena-3d .ptcgp-3d-standee {
+  position: absolute;
+  left: 50%;
+  bottom: calc(50% - 33% * var(--figure-size, 1));
+  width: calc(94% * var(--figure-size, 1));
+  height: calc(66% * var(--figure-size, 1));
+  transform: translateX(-50%);
+  pointer-events: none;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity 0.18s ease-out;
+}
+.ptcgp-socket.has-glb-model .ptcgp-3d-standee {
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out;
+}
+.is-arena-3d .ptcgp-3d-shadow {
+  position: absolute;
+  bottom: -2px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 64%;
+  height: 12px;
+  border-radius: 50%;
+  background: rgba(10, 14, 24, 0.44);
+  pointer-events: none;
+}
+.is-arena-3d .ptcgp-3d-img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+  position: relative;
+  z-index: 2;
+  image-rendering: auto;
+  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.42));
+  animation: ptcgp3dIdle 2.6s ease-in-out infinite;
+}
+.is-arena-3d .ptcgp-socket.is-player-side.is-3d-lunge .ptcgp-3d-standee {
+  animation: ptcgp3dLungePlayer 0.34s ease-out both;
+}
+.is-arena-3d .ptcgp-socket.is-ai-side.is-3d-lunge .ptcgp-3d-standee {
+  animation: ptcgp3dLungeAi 0.34s ease-out both;
+}
+.is-arena-3d .ptcgp-socket.is-3d-hit .ptcgp-3d-standee {
+  animation: ptcgp3dHit 0.32s ease-out both;
+}
+#play-arena-shell.is-arena-3d.is-3d-shake .play-layout {
+  animation: ptcgp3dShake 0.24s ease-out both;
+}
+
+/* 3D 戰場全螢幕基礎（行動端 9:16 3D 透視 + 100% 滿版無捲軸） */
+body.is-ptcgp-fullscreen.is-ptcgp-3d {
+  background: #141822;
+  background-image: none;
+}
+.play-arena.is-arena-3d {
+  overflow: hidden;
+}
+.play-arena.is-arena-3d .play-layout {
+  position: relative;
+  z-index: 2;
+  perspective: 960px;
+  perspective-origin: 50% 44%;
+}
+.play-arena.is-arena-3d .ptcgp-mat {
+  --arena-tilt: 12deg;
+  width: calc(100% - 24px);
+  height: calc(100dvh - 88px);
+  max-height: calc(100dvh - 88px);
+  border-radius: 10px;
+  transform: translateY(-18px) rotateX(var(--arena-tilt));
+  transform-style: flat;
+  overflow: visible;
+}
+.play-arena.is-arena-3d .ptcgp-zone-ai,
+.play-arena.is-arena-3d .ptcgp-zone-player {
+  padding: 2px 22px;
+  gap: 18px;
+}
+.play-arena.is-arena-3d .ptcgp-zone-ai { padding-bottom: 8px; }
+.play-arena.is-arena-3d .ptcgp-zone-player { padding-top: 12px; }
+.play-arena.is-arena-3d .play-bench-row.ptcgp-bench {
+  gap: clamp(18px, 5.2vw, 26px);
+}
+.play-arena.is-arena-3d .ptcgp-socket.play-slot {
+  width: clamp(56px, 7.6dvh, 66px);
+}
+.play-arena.is-arena-3d .ptcgp-socket.is-bench-slot.is-ai-side {
+  width: clamp(48px, 6.5dvh, 56px);
+}
+.play-arena.is-arena-3d .ptcgp-socket.is-active-slot {
+  width: clamp(74px, 10.4dvh, 88px);
+}
+.play-arena.is-arena-3d .ptcgp-zone-ai,
+.play-arena.is-arena-3d .ptcgp-zone-player,
+.play-arena.is-arena-3d .play-bench-row.ptcgp-bench,
+.play-arena.is-arena-3d .play-active-row.ptcgp-active-row,
+.play-arena.is-arena-3d .ptcgp-socket,
+.play-arena.is-arena-3d .ptcgp-horizon {
+  transform-style: flat;
+}
+.play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge {
+  transform: translateZ(10px);
+  z-index: 12;
+}
+.play-arena.is-arena-3d .ptcgp-socket .ptcgp-ability-pill,
+.play-arena.is-arena-3d .ptcgp-socket.is-bench-slot .ptcgp-ability-pill {
+  top: auto;
+  bottom: 18px;
+  left: -6px;
+  transform: translateZ(12px);
+  z-index: 14;
+}
+.play-arena.is-arena-3d .ptcgp-socket > .play-slot-energies,
+.play-arena.is-arena-3d .ptcgp-socket .ptcgp-slot-tags {
+  transform: translateZ(8px);
+  z-index: 10;
+}
+.play-arena.is-arena-3d .ptcgp-player-edge {
+  padding: 8px 62px 42px 46px;
+  min-height: 92px;
+  transform: translate3d(0, -4px, 18px) rotateX(calc(var(--arena-tilt) * -1));
+  transform-origin: center bottom;
+}
+.play-arena.is-arena-3d .play-energy-zone.ptcgp-ez {
+  right: 6px;
+  bottom: 18px;
+}
+.play-arena.is-arena-3d .ptcgp-hud-bottom-left {
+  left: 10px;
+  transform: translate3d(0, 0, 22px) rotateX(calc(var(--arena-tilt) * -1));
+  transform-origin: left bottom;
+}
+.play-arena.is-arena-3d .ptcgp-mat-overlay.is-result,
+.play-arena.is-arena-3d .ptcgp-active-sheet {
+  transform: translateZ(110px) rotateX(calc(var(--arena-tilt) * -1));
+  transform-origin: center center;
+}
+.play-arena.is-arena-3d .ptcgp-mat-overlay.is-banner,
+.play-arena.is-arena-3d .ptcgp-coin-banner {
+  transform: translateX(-50%) translateZ(96px) rotateX(calc(var(--arena-tilt) * -1));
+  transform-origin: center top;
+}
+
+/* 3D 戰場精緻建築感瑞士紅白 UI 配件覆寫（細銳 1.5px 墨線 + 克制建築投影） */
+.play-arena.is-arena-3d .ptcgp-turn-ribbon {
+  background: #ffffff;
+  color: #181b20;
+  border: 1.5px solid #181b20;
+  border-left: 4px solid #d62828;
+  box-shadow: 2px 2px 0 rgba(20, 22, 26, 0.16);
+}
+.play-arena.is-arena-3d .ptcgp-turn-ribbon.is-ai {
+  background: #181b20;
+  color: #ffffff;
+  border-left-color: #94a3b8;
+}
+.play-arena.is-arena-3d .ptcgp-turn-btn {
+  border: 1.5px solid #181b20;
+  border-radius: 2px;
+  box-shadow: inset -1.5px -1.5px 0 #991b1b, 2px 2px 0 rgba(20, 22, 26, 0.22);
+}
+.play-arena.is-arena-3d .ptcgp-turn-btn:hover:not(:disabled):not(.is-wait) {
+  background: #181b20;
+  border-left: 5px solid #d62828;
+  box-shadow: 2px 2px 0 #d62828;
+}
+.play-arena.is-arena-3d .ptcgp-hud-tab {
+  border: 1.5px solid #181b20;
+  background: #ffffff;
+  color: #181b20;
+  box-shadow: 2px 2px 0 rgba(20, 22, 26, 0.16);
+}
+.play-arena.is-arena-3d .ptcgp-hud-tab.is-ai {
+  border-bottom: 3px solid #181b20;
+  box-shadow: -2px 2px 0 rgba(20, 22, 26, 0.16);
+}
+.play-arena.is-arena-3d .ptcgp-hud-tab.is-me {
+  border-top: 3px solid #d62828;
+  box-shadow: 2px -2px 0 rgba(20, 22, 26, 0.16);
+}
+.play-arena.is-arena-3d .ptcgp-socket.play-slot {
+  border: 1.5px solid #181b20;
+  box-shadow: 2px 3px 0 rgba(20, 22, 26, 0.24);
+}
+.play-arena.is-arena-3d .ptcgp-socket.is-active-slot {
+  border: 2px solid #181b20;
+  box-shadow: 3px 4px 0 rgba(20, 22, 26, 0.26);
+}
+.play-arena.is-arena-3d .ptcgp-hp-badge {
+  border: 1.5px solid #181b20;
+  box-shadow: 2px 2px 0 rgba(20, 22, 26, 0.2);
+}
+.play-arena.is-arena-3d .play-energy-zone.ptcgp-ez,
+.play-arena.is-arena-3d .ptcgp-opp-ez {
+  border: 1.5px solid #181b20;
+  border-top: 5px solid var(--ez-accent, #d62828);
+  box-shadow: inset -1.5px -1.5px 0 #e2e8f0, 2px 3px 0 rgba(20, 22, 26, 0.2);
+}
+
+/* 四大高質感 3D 戰場桌面主題（預設 swiss 瑞士紅白 / park 精靈公園草皮 / rock 搖滾碳黑 / lab 天文藍圖） */
+
+/* Swiss court. The markings follow the actual turn controls, even on short screens. */
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-mat {
+  background:
+    linear-gradient(138deg, rgba(255, 251, 238, 0.44) 0%, rgba(255, 255, 255, 0) 34%, rgba(15, 23, 42, 0.045) 100%),
+    linear-gradient(90deg, #ce1f29 22%, transparent 22% 78%, #ce1f29 78%) center top / 100% 6px no-repeat,
+    linear-gradient(90deg, #23262b 22%, transparent 22% 78%, #23262b 78%) center bottom / 100% 6px no-repeat,
+    linear-gradient(90deg, transparent 4%, #d9d9d6 4% calc(4% + 1px), transparent calc(4% + 1px) calc(96% - 1px), #d9d9d6 calc(96% - 1px) 96%, transparent 96%) center / 100% 92% no-repeat,
+    radial-gradient(ellipse 48% 37% at 50% 45%, #fff 70%, transparent 71%),
+    radial-gradient(#16181b0c 0.9px, transparent 1px) 0 0 / 10px 10px,
+    linear-gradient(#fff1ef, #fff 48%, #f2f3f5);
+  border: 2px solid #262931;
+  border-bottom: 7px solid #d7d9dc;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), inset 0 0 0 4px #fff, 0 2px 0 #fff, 0 7px 0 #c92028, 0 10px 0 #831d24, 0 22px 36px rgba(15, 23, 42, 0.26), 0 10px 16px rgba(15, 23, 42, 0.14);
+}
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-mat::before,
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-mat::after { content: none; }
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-horizon {
+  z-index: auto;
+  background: linear-gradient(90deg, #d62828 10%, #c5c6c9 10% 90%, #d62828 90%) center / 100% 2px no-repeat;
+}
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-horizon::before {
+  content: "";
+  position: absolute;
+  width: clamp(154px, 21dvh, 206px);
+  aspect-ratio: 1;
+  border: 2px solid #d62828;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, #d62828 42%, #fff 43% 48%, #23262b 49% 51%, transparent 52%);
+  box-shadow: 0 0 0 5px #fff, 0 0 0 6px #d6282838;
+  pointer-events: none;
+  z-index: 1;
+}
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-horizon > * { z-index: 8; }
+.play-arena.is-arena-3d .ptcgp-socket.has-glb-model {
+  background: linear-gradient(155deg, #f3f5f8 25%, #dfe5ee 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 2px 5px 12px rgba(15, 23, 42, 0.24);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.has-glb-model,
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-socket.has-glb-model {
+  background: linear-gradient(155deg, #1d2638 25%, #111827 100%);
+  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.28), 2px 6px 14px rgba(2, 6, 23, 0.52);
+}
+.play-arena.is-arena-3d .ptcgp-socket.has-glb-model .ptcgp-slot-art {
+  opacity: 0.72;
+  filter: saturate(0.94) contrast(0.98);
+  mask-image: radial-gradient(ellipse 68% 58% at 50% 48%, rgba(0, 0, 0, 0.56) 18%, rgba(0, 0, 0, 0.94) 74%, #000 100%);
+  -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 48%, rgba(0, 0, 0, 0.56) 18%, rgba(0, 0, 0, 0.94) 74%, #000 100%);
+}
+.ptcgp-model-name { display: none; }
+.play-arena.is-arena-3d .ptcgp-socket.has-glb-model .ptcgp-model-name {
+  display: block;
+  position: absolute;
+  left: 2px;
+  right: 2px;
+  bottom: 2px;
+  text-align: center;
+  background: #fff;
+  font-size: clamp(9px, 1.28dvh, 12px);
+  font-weight: 800;
+  line-height: 1.25;
+  color: #15171a;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+.play-arena.is-arena-3d .ptcgp-opp-backs { margin-top: -15px; }
+.play-arena.is-arena-3d .ptcgp-opp-ez-main:not(:has(*))::before {
+  content: "";
+  display: block;
+  width: 12px;
+  height: 12px;
+  border: 2px solid #c5c6c9;
+  border-radius: 50%;
+}
+@media (min-width: 960px) {
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .ptcgp-opp-hand { padding: 0; }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .ptcgp-opp-backs { margin-top: -32px; }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .ptcgp-hud-tab.is-ai { top: -14px; }
+}
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-socket.is-empty {
+  --slot-corner: #64748b;
+  background-color: #f1f5f9;
+  background-image:
+    linear-gradient(to right, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to bottom, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to left, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to bottom, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to right, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to top, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to left, var(--slot-corner), var(--slot-corner)),
+    linear-gradient(to top, var(--slot-corner), var(--slot-corner));
+  background-repeat: no-repeat;
+  background-size: 9px 2px, 2px 9px, 9px 2px, 2px 9px, 9px 2px, 2px 9px, 9px 2px, 2px 9px;
+  background-position:
+    3px 3px, 3px 3px,
+    calc(100% - 3px) 3px, calc(100% - 3px) 3px,
+    3px calc(100% - 3px), 3px calc(100% - 3px),
+    calc(100% - 3px) calc(100% - 3px), calc(100% - 3px) calc(100% - 3px);
+  border: 1.5px solid #cbd5e1;
+  box-shadow: inset 0 2px 0 rgba(15, 23, 42, 0.06);
+}
+.play-arena.is-arena-3d[data-arena-theme="swiss"] .ptcgp-socket.is-ai-side.is-empty {
+  --slot-corner: #d62828;
+  background-color: #ffe8e8;
+  border-color: #fca5a5;
+}
+
+/* Theme 2: 精靈公園 (park) — 錦標賽條紋翡翠草皮球場 + 純白粉筆線 + 深林綠台座（告別廉價土棕色） */
+.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat {
+  background-color: #2d7a47;
+  background-image:
+    linear-gradient(135deg, rgba(255, 245, 200, 0.22) 0%, transparent 42%, rgba(5, 46, 22, 0.16) 100%),
+    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff calc(6% + 2.5px), transparent calc(6% + 2.5px), transparent calc(94% - 2.5px), #ffffff calc(94% - 2.5px), #ffffff 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff calc(6% + 2.5px), transparent calc(6% + 2.5px), transparent calc(94% - 2.5px), #ffffff calc(94% - 2.5px), #ffffff 94%, transparent 94%),
+    repeating-linear-gradient(180deg, #2d7a47 0px, #2d7a47 28px, #348950 28px, #348950 56px);
+  background-size: 100% 100%, 100% 2.5px, 100% 24%, 100% 2.5px, 100% 24%, 100% 100%;
+  background-position: 0 0, 0 24%, 0 0, 0 76%, 0 100%, 0 0;
+  border: 2.5px solid #14532d;
+  border-bottom: 12px solid #166534;
+  box-shadow: inset 0 1px 0 rgba(255, 250, 224, 0.45), 0 18px 0 #052e16, 0 28px 42px rgba(5, 36, 18, 0.48);
+}
+.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::after {
+  height: 3px;
+  background: #ffffff;
+}
+.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::before {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 3px solid #ffffff;
+  background: radial-gradient(circle, #ffffff 0 9px, #2d7a47 9px 15px, #ffffff 15px 18px, transparent 18px);
+  box-shadow: none;
+}
+.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-socket.is-empty {
+  background-color: rgba(20, 83, 45, 0.34);
+  background-image: none;
+  border: 2px solid rgba(255, 255, 255, 0.82);
+  box-shadow: inset 0 2px 0 rgba(5, 46, 22, 0.32);
+}
+
+/* Theme 3: 搖滾舞台 (rock) — 霧面碳黑鋼鐵舞台 (#131722) + 霓虹緋紅 (#ff2e63) 與電光青 (#00e5ff) 標線 */
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat {
+  background-color: #131722;
+  background-image:
+    linear-gradient(90deg, transparent 6%, #ff2e63 6%, #ff2e63 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #ff2e63 6%, #ff2e63 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #ff2e63 calc(94% - 2px), #ff2e63 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #00e5ff 6%, #00e5ff 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #00e5ff 6%, #00e5ff calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #00e5ff calc(94% - 2px), #00e5ff 94%, transparent 94%),
+    radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
+    linear-gradient(180deg, #181c2a 0%, #181c2a var(--mat-belt-y), #131722 var(--mat-belt-y), #131722 100%);
+  background-size: 100% 2px, 100% 24%, 100% 2px, 100% 24%, 14px 14px, 100% 100%;
+  background-position: 0 24%, 0 0, 0 76%, 0 100%, 0 0, 0 0;
+  border: 2.5px solid #334155;
+  border-bottom: 12px solid #0b0f19;
+  box-shadow: inset 0 1px 0 rgba(0, 229, 255, 0.35), 0 4px 0 #ff2e63, 0 20px 0 rgba(2, 6, 23, 0.65), 0 26px 48px rgba(255, 46, 99, 0.22), 0 16px 32px rgba(0, 229, 255, 0.14);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::after {
+  height: 3px;
+  background: linear-gradient(90deg, #ff2e63 0%, #00e5ff 100%);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::before {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2.5px solid #00e5ff;
+  background: radial-gradient(circle, #ff2e63 0 8px, #131722 8px 14px, #00e5ff 14px 17px, transparent 17px);
+  box-shadow: 0 0 0 5px rgba(255, 46, 99, 0.32);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.is-empty {
+  background-color: rgba(9, 13, 24, 0.65);
+  background-image: none;
+  border: 1.5px solid rgba(0, 229, 255, 0.62);
+  box-shadow: inset 0 2px 0 rgba(255, 46, 99, 0.25);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.is-ai-side.is-empty {
+  border-color: rgba(255, 46, 99, 0.68);
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button,
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn {
+  background: #131722;
+  color: #f8fafc;
+  border-color: #00e5ff;
+  box-shadow: 2px 2px 0 #090d16;
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button:hover,
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn:hover {
+  background: #ff2e63;
+  color: #ffffff;
+  border-color: #ff2e63;
+  box-shadow: 2px 2px 0 #00e5ff;
+}
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button.is-on,
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button.is-active,
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-on,
+.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-active {
+  background: #ff2e63;
+  color: #ffffff;
+  border-color: #ff99b4;
+}
+
+/* Theme 4: 天文基地 (lab) — 精密午夜藍圖 (#0f1c2e) + 天青 (#38bdf8) 與星金 (#fbbf24) 座標線 */
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat {
+  background-color: #0f1c2e;
+  background-image:
+    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #fbbf24 6%, #fbbf24 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #fbbf24 calc(94% - 2px), #fbbf24 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 94%, transparent 94%),
+    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #38bdf8 calc(94% - 2px), #38bdf8 94%, transparent 94%),
+    linear-gradient(to right, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
+    linear-gradient(180deg, #13233b 0%, #13233b var(--mat-belt-y), #0f1c2e var(--mat-belt-y), #0f1c2e 100%);
+  background-size: 100% 2px, 100% 24%, 100% 2px, 100% 24%, 16px 16px, 16px 16px, 100% 100%;
+  background-position: 0 24%, 0 0, 0 76%, 0 100%, 0 0, 0 0, 0 0;
+  border: 2.5px solid #1e3a5f;
+  border-bottom: 12px solid #0a1424;
+  box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.38), 0 4px 0 #38bdf8, 0 20px 0 rgba(4, 10, 22, 0.55), 0 26px 46px rgba(56, 189, 248, 0.22);
+}
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::after {
+  height: 3px;
+  background: linear-gradient(90deg, #fbbf24 0 14%, #38bdf8 14% 86%, #fbbf24 86% 100%);
+}
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::before {
+  width: 96px;
+  height: 96px;
+  border-radius: 50%;
+  border: 2.5px solid #38bdf8;
+  background: radial-gradient(circle, #fbbf24 0 8px, #0f1c2e 8px 14px, #38bdf8 14px 17px, transparent 17px);
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.22);
+}
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-socket.is-empty {
+  background-color: rgba(10, 20, 36, 0.56);
+  background-image: none;
+  border: 1.5px solid rgba(56, 189, 248, 0.72);
+  box-shadow: inset 0 2px 0 rgba(251, 191, 36, 0.16);
+}
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button,
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn {
+  background: #0f1c2e;
+  color: #e0f2fe;
+  border-color: #38bdf8;
+  box-shadow: 2px 2px 0 #070e19;
+}
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button.is-on,
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button.is-active,
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-on,
+.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-active {
+  background: #0284c7;
+  color: #ffffff;
+  border-color: #fbbf24;
+}
+
+/* 桌面寬屏 3D 桌面戰場佈局（>= 960px 且非行動裝置） */
+@media (min-width: 960px) {
+  body.is-ptcgp-fullscreen.is-ptcgp-3d:not(.is-ptcgp-mobile-play) main {
+    padding: 0;
+  }
+
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .ptcgp-3d-topbar {
+    display: flex;
+  }
+
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-layout {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    max-width: none;
+    height: 100%;
+    margin: 0;
+    gap: 0;
+    perspective: 1180px;
+    perspective-origin: 50% 42%;
+  }
+
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-mat {
+    --arena-tilt: 28deg;
+    width: min(740px, calc((100vw - 500px) * .85));
+    height: min(736px, 86dvh);
+    max-width: none;
+    max-height: none;
+    border-radius: 12px;
+    transform: translateY(-20px) rotateX(var(--arena-tilt));
+    transform-style: flat;
+    overflow: visible;
+  }
+
+  /* 3D 寬敞開闊的桌面備戰區與戰鬥場間距（3 隻備戰寶可夢大幅拉開不擁擠，2D 經典不受影響） */
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-zone-ai,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-zone-player {
+    padding: 2px 56px;
+    gap: 20px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-zone-ai {
+    padding-bottom: 10px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-zone-player {
+    padding-top: 14px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-bench-row.ptcgp-bench {
+    gap: clamp(44px, 5.0vw, 76px);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-socket.play-slot {
+    width: clamp(60px, 8.8dvh, 84px);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-socket.is-bench-slot.is-ai-side {
+    width: clamp(54px, 7.6dvh, 72px);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-socket.is-active-slot {
+    width: clamp(78px, 11.8dvh, 108px);
+  }
+
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::before,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::before,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::before {
+    width: 112px;
+    height: 112px;
+  }
+
+  /* 3D 桌面模式不傾斜的底部手牌列與底部記分牌（下移讓出備戰席底緣，同時與左下銘牌零重疊） */
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-player-edge {
+    padding: 10px 90px 22px 20px;
+    min-height: 102px;
+    transform: translate3d(0, 0px, 20px) rotateX(calc(var(--arena-tilt) * -1));
+    transform-origin: center bottom;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-hand.ptcgp-hand {
+    min-height: 86px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-hand-card.ptcgp-hand-card {
+    flex: 0 1 clamp(60px, 8.2dvh, 72px);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-energy-zone.ptcgp-ez {
+    right: 12px;
+    bottom: 14px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-hud-bottom-left {
+    bottom: -64px;
+    left: 0;
+    transform: translate3d(0, 0, 24px) rotateX(calc(var(--arena-tilt) * -1));
+    transform-origin: left bottom;
+    z-index: 16;
+  }
+
+  /* 左側緊湊建築瑞士白檢視與指令浮動側欄（不重疊中央 3D 桌墊） */
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-left-rail {
+    position: fixed;
+    left: 12px;
+    top: 52px;
+    bottom: 14px;
+    width: 224px;
+    height: auto;
+    z-index: 20;
+    padding: 10px;
+    background: #ffffff;
+    border: 1.5px solid #181b20;
+    border-top: 4px solid #d62828;
+    box-shadow: 3px 3px 0 rgba(20, 22, 26, 0.14);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-insp-img {
+    width: clamp(120px, 19dvh, 162px);
+  }
+
+  /* 右側緊湊建築瑞士白計分與戰報浮動側欄（不重疊中央 3D 桌墊） */
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-log-panel,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-layout.is-log-open .play-log-panel {
+    position: fixed;
+    right: 12px;
+    top: 52px;
+    bottom: 14px;
+    left: auto;
+    width: 224px;
+    height: auto;
+    z-index: 20;
+    padding: 10px;
+    background: #ffffff;
+    border: 1.5px solid #181b20;
+    border-top: 4px solid #d62828;
+    box-shadow: 3px 3px 0 rgba(20, 22, 26, 0.14);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-rail-hud,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-insp-thumb {
+    background-color: #f7f8fa;
+    border: 1.5px solid #e2e8f0;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-rail-actions .mini-pill,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-rail-actions button,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-atk-btn.is-ready,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-ability-btn,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-action-chip {
+    border: 1.5px solid #181b20;
+    box-shadow: 2px 2px 0 rgba(20, 22, 26, 0.14);
+  }
+
+  .is-arena-3d[data-arena-theme="swiss"] .play-log-list { gap: 0; }
+  .is-arena-3d[data-arena-theme="swiss"] .play-log-item {
+    background: #fff;
+    border: none;
+    padding: 8px 2px;
+    border-bottom: 1px solid #e0e1e4;
+  }
+  .is-arena-3d[data-arena-theme="swiss"] .play-log-turn { border: 0; }
+  .is-arena-3d[data-arena-theme="swiss"] .play-log-item.is-me .play-log-turn {
+    color: #c01d24;
+    background: #ffedec;
+  }
+  .is-arena-3d[data-arena-theme="swiss"] .play-log-item.is-ai .play-log-turn {
+    color: #23262b;
+    background: #edeff2;
+  }
+
+  /* 搖滾舞台主題專屬暗色碳黑側欄 */
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-left-rail,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-panel {
+    background: #131722;
+    color: #f8fafc;
+    border-color: #334155;
+    border-top-color: #ff2e63;
+    box-shadow: 3px 3px 0 rgba(2, 6, 23, 0.55);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-thumb,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-rail-hud,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-move,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-item {
+    background: #1b2131;
+    color: #f1f5f9;
+    border-color: #334155;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-name,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-move-head strong,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-head {
+    color: #f8fafc;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-text {
+    color: #cbd5e1;
+  }
+}
+
+/* 中等寬屏桌面（960px–1240px，例如 1080×800）：縮窄雙側欄確保中央 3D 桌墊零重疊 */
+@media (min-width: 960px) and (max-width: 1240px) {
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-left-rail {
+    left: 10px;
+    width: 196px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-log-panel,
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-layout.is-log-open .play-log-panel {
+    right: 10px;
+    width: 196px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-mat {
+    width: min(560px, calc((100vw - 440px) * .85));
+    height: min(736px, 86dvh);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-hud-bottom-left {
+    bottom: -52px;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-rail-hud {
+    padding: 5px;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-rail-medallions { gap: 4px; padding: 5px; }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-rail-medallions .ptcgp-pip { width: 16px; height: 16px; }
+}
+
+@media (min-width: 960px) and (max-height: 760px) {
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-player-edge {
+    padding: 4px 72px 14px 20px;
+    min-height: 0;
+  }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-hand.ptcgp-hand { min-height: 0; }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-hand-card.ptcgp-hand-card { flex-basis: 7.4dvh; }
+  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-hud-bottom-left { bottom: -44px; }
+}
+
+@media (max-width: 959px) {
+  .is-arena-3d .ptcgp-hud-tab.is-ai { top: -10px; }
+  .play-arena.is-arena-3d .ptcgp-mat { width: min(520px, 92vw); }
+}
+@media (max-width: 959px) and (max-height: 710px) {
+  .play-arena.is-arena-3d .ptcgp-mat {
+    --arena-tilt: 9deg;
+    height: calc(100dvh - 64px);
+    max-height: none;
+    transform: translateY(-8px) rotateX(var(--arena-tilt));
+  }
+  .play-arena.is-arena-3d .ptcgp-socket.play-slot { width: clamp(40px, 7.6dvh, 54px); }
+  .play-arena.is-arena-3d .ptcgp-socket.is-bench-slot.is-ai-side { width: clamp(36px, 6.2dvh, 46px); }
+  .play-arena.is-arena-3d .ptcgp-socket.is-active-slot { width: clamp(50px, 10dvh, 70px); }
+  .play-arena.is-arena-3d .ptcgp-zone-ai,
+  .play-arena.is-arena-3d .ptcgp-zone-player { gap: 12px; padding: 4px 14px; }
+  .play-arena.is-arena-3d .ptcgp-player-edge { min-height: 0; padding: 2px 54px 32px 44px; }
+  .play-arena.is-arena-3d .play-hand.ptcgp-hand { min-height: 0; padding-top: 0; }
+  .play-arena.is-arena-3d .play-hand-card.ptcgp-hand-card { flex-basis: 7.4dvh; }
+  .play-arena.is-arena-3d .play-energy-zone.ptcgp-ez { width: 40px; height: 40px; bottom: 14px; }
+  .play-arena.is-arena-3d .ptcgp-hud-bottom-left { left: 2px; }
+  .play-arena.is-arena-3d .ptcgp-hud-tab.is-ai { top: -16px; }
+  .play-arena.is-arena-3d .ptcgp-opp-backs { margin-top: -20px; }
+  .play-arena.is-arena-3d .ptcgp-pile { width: 27px; height: 38px; }
+  .play-arena.is-arena-3d .ptcgp-turn-btn,
+  .play-arena.is-arena-3d .ptcgp-setup-auto-btn { padding: 5px 7px; font-size: 11px; }
+  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge { padding: 0 2px 1px; min-width: 26px; }
+  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge strong { font-size: 10px; }
+}
+
+/* 行動裝置鎖定 3D 頂欄隱藏（改由 [≡] 選單操作） */
+body.is-ptcgp-mobile-play .ptcgp-3d-topbar {
+  display: none !important;
+}
+
+/* ============================================================================
+   3D 寶可夢卡牌詳情展示台（.modal-3d-stage，三欄展示：卡面 / 3D 聚光展台 / 招式資訊）
+   ============================================================================ */
+dialog:has(.modal-3d-stage) {
+  width: min(980px, calc(100vw - 24px));
+}
+.modal-card-layout:has(.modal-3d-stage) {
+  grid-template-columns: 215px 256px minmax(0, 1fr);
+  gap: 16px;
+}
+.modal-3d-stage {
+  background: radial-gradient(#1b1c2010 .9px, transparent 1px) 0 0 / 10px 10px,
+    linear-gradient(#fff, #edeff2);
+  border: 2px solid #141414;
+  border-radius: 4px;
+  box-shadow: 3px 3px 0 #141414;
+  padding: 12px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 296px;
+  position: relative;
+  overflow: hidden;
+  color: #181b20;
+}
+.modal-3d-stage:not(.has-glb-model) :is([data-action="modal-3d-spin"], [data-action="modal-3d-anim"]),
+.modal-3d-stage:not(.has-glb-model):has(img[src*="assets/pokemon/"]) .modal-3d-controls {
+  display: none;
+}
+.modal-3d-viewport,
+.modal-3d-figure-wrap {
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 236px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  position: relative;
+  padding-top: 8px;
+}
+.modal-3d-glb-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  display: block;
+  z-index: 3;
+  cursor: grab;
+  touch-action: none;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease-out;
+}
+.modal-3d-stage > .modal-3d-glb-canvas {
+  inset: 0 0 46px 0;
+  height: calc(100% - 46px);
+}
+.modal-3d-stage.has-glb-model .modal-3d-glb-canvas {
+  opacity: 1;
+  pointer-events: auto;
+}
+.modal-3d-glb-canvas:active {
+  cursor: grabbing;
+}
+.modal-3d-figure,
+.modal-3d-img {
+  transition: opacity 0.18s ease-out;
+}
+.modal-3d-stage.has-glb-model .modal-3d-figure,
+.modal-3d-stage.has-glb-model .modal-3d-img,
+.modal-3d-stage.has-glb-model .modal-3d-pedestal {
+  opacity: 0;
+  pointer-events: none;
+}
+.modal-3d-img {
+  max-width: 160px;
+  max-height: 170px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  position: relative;
+  z-index: 2;
+  image-rendering: auto;
+  filter: drop-shadow(0 8px 6px rgba(0, 0, 0, 0.55));
+  animation: ptcgp3dIdle 2.6s ease-in-out infinite;
+}
+.modal-3d-pedestal {
+  width: 148px;
+  height: 34px;
+  margin-top: -16px;
+  border-radius: 50%;
+  background: radial-gradient(ellipse at center, #c7cbd1, #fff 69%, #d62828 70%);
+  border: 2px solid #d62828;
+  box-shadow: 0 6px 0 #090d16;
+  position: relative;
+  z-index: 1;
+  transition: opacity 0.18s ease-out;
+}
+.modal-3d-controls,
+.modal-3d-actions {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  width: 100%;
+  position: relative;
+  z-index: 4;
+}
+.modal-3d-stage button {
+  padding: 4px 7px;
+  border-radius: 2px;
+  border: 1.5px solid #181b20;
+  background: #ffffff;
+  color: #181b20;
+  font-family: inherit;
+  font-size: 0.7rem;
+  font-weight: 800;
+  white-space: nowrap;
+  flex-shrink: 0;
+  box-shadow: 2px 2px 0 rgba(9, 13, 22, 0.45);
+  cursor: pointer;
+}
+.modal-3d-stage button:hover {
+  background: #141414;
+  color: #ffffff;
+  box-shadow: 2px 2px 0 #d62828;
+}
+.modal-3d-stage button.is-on,
+.modal-3d-stage button.is-active {
+  background: #d62828;
+  color: #ffffff;
+}
+@media (max-width: 768px) {
+  .modal-card-layout:has(.modal-3d-stage) {
+    grid-template-columns: 1fr;
+  }
+  .modal-3d-stage {
+    min-height: 220px;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {

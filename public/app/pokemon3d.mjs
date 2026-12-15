@@ -1,0 +1,3052 @@
+// Pocket Lab Real-Time 3D Pokémon Engine
+// Primary: Minecraft Cobblemon Bedrock (.geo.json + crisp pixel .png + optional emissive + live Molang/Keyframe skeletal animations)
+// Automatic Fallback: Pokemon-3D-api .glb (Draco) -> Showdown GIF -> local pixel sprite
+// Uses lazy dynamic import() of 'three' via importmap so Node tests and offline mode never break.
+
+const DEG = Math.PI / 180;
+const DRACO_PRIMARY_PATH = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
+const DRACO_FALLBACK_PATH = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
+const FALLBACK_CDN_BASE = 'https://cdn.jsdelivr.net/gh/Pokemon-3D-api/assets@main/models/opt/';
+const FALLBACK_RAW_BASE = 'https://raw.githubusercontent.com/Pokemon-3D-api/assets/main/models/opt/';
+const FALLBACK_COBBLEMON_BASE = 'assets/cobblemon/';
+
+let threeBundlePromise = null;
+let primaryLoaderBundle = null;
+let fallbackLoaderBundle = null;
+
+// Module-level caches (shared across re-renders & modal opens; never dispose cached textures/gltf scenes in destroy())
+const gltfCache = new Map();           // url -> Promise<{ scene, animations } | null>
+const cobblemonJsonCache = new Map();  // jsonUrl -> Promise<compiledData | null>
+const cobblemonTexCache = new Map();   // texUrl -> Promise<THREE.Texture | null>
+let cachedSleepZTex = null;
+
+function hasBrowserDom() {
+  return typeof window !== 'undefined' && typeof document !== 'undefined';
+}
+
+function nowMs() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
+    return performance.now();
+  }
+  return Date.now();
+}
+
+function isReducedMotion() {
+  if (!hasBrowserDom() || typeof window.matchMedia !== 'function') return false;
+  try {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  } catch {
+    return false;
+  }
+}
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function normalizeAngleDelta(from, to) {
+  let d = (to - from) % (Math.PI * 2);
+  if (d > Math.PI) d -= Math.PI * 2;
+  if (d < -Math.PI) d += Math.PI * 2;
+  return d;
+}
+
+function normalizeSide(side) {
+  if (side === 1 || side === '1' || side === 'ai') return 'ai';
+  return 'player';
+}
+
+function normalizeRole(role) {
+  if (role == null || role === '' || role === 0 || role === '0' || role === 'active') return 'active';
+  const s = String(role).trim().toLowerCase();
+  if (s === 'active' || s.startsWith('bench-')) return s;
+  const n = Number(s);
+  if (Number.isFinite(n) && n >= 1) return `bench-${n - 1}`;
+  return 'active';
+}
+
+// The Pokédex records lengths for some species. Compress those outliers and
+// fit the longest projected axis so a wide pose cannot spill into another card.
+export function computeOfficialHeightScale(heightM = 1.2) {
+  const h = Number.isFinite(heightM) && heightM > 0 ? heightM : 1.2;
+  // Soft-compress ultra-tall/long outliers (> 3.2m) so giants cap cleanly at 1.0
+  const eff = h <= 3.2 ? h : 3.2 + Math.log1p((h - 3.2) * 0.65) * 1.05;
+  return clamp(0.32 + Math.pow(eff / 3.4, 0.55) * 0.68, 0.42, 1);
+}
+
+// All dimensions are screen pixels except the posed width and height.
+export function fitBattlePose(width, height, top, bottom, poseWidth, poseHeight, heightM, roleScale = 1) {
+  const margin = Math.max(2, width * 0.035);
+  const safeTop = Math.max(top + 2, margin);
+  const safeBottom = height - Math.max(bottom + 2, margin);
+  const available = Math.max(1, safeBottom - safeTop);
+  const depthScale = Number.isFinite(roleScale) ? clamp(roleScale, 0.5, 1) : 1;
+  const scale = computeOfficialHeightScale(heightM) * depthScale * Math.min(
+    Math.max(1, width - 2 * margin) / Math.max(0.001, poseWidth),
+    available / Math.max(0.001, poseHeight)
+  );
+  const half = poseHeight * scale / 2;
+  const center = clamp(height / 2, safeTop + half, safeBottom - half);
+  return { scale, center, safeTop, safeBottom };
+}
+
+// True 1:1 official Pokédex height in meters across [0.28m .. 6.5m], with a relaxed
+// soft ceiling only for extreme >6.5m kaiju (e.g. Rayquaza 7m, Onix 8.8m, Wailord 14.5m).
+export function computeRealWorldHeightMeters(heightM = 1.2) {
+  const h = Number.isFinite(heightM) && heightM > 0 ? heightM : 1.2;
+  if (h <= 6.5) return Math.max(0.28, h);
+  return Math.min(9.5, 6.5 + Math.log1p((h - 6.5) * 0.45) * 1.65);
+}
+
+// Compute unified battlefield pixels-per-world-unit zoom directly from official Pokédex heightM.
+// Active & Bench share the SAME world meter scale (`refCardH`), independent of card buttons/badges.
+export function computeBattleWorldZoom({
+  heightM = 1.2,
+  rigRefSpan = 1.48,
+  poseWidth = 1.48,
+  poseHeight = 1.48,
+  refCardH = 148,
+  depthScale = 1,
+  isCompactViewport = false,
+  cssW = 1440,
+  cssH = 900
+} = {}) {
+  const meters = computeRealWorldHeightMeters(heightM);
+  const pxPerMeter = Math.max(16, refCardH * (isCompactViewport ? 0.245 : 0.27));
+  const minHeightPx = isCompactViewport ? 12 : 14;
+  const maxHeightPx = cssH * (isCompactViewport ? 0.36 : 0.44);
+  const maxWidthPx = cssW * (isCompactViewport ? 0.68 : 0.36);
+
+  const desiredHeightPx = clamp(meters * pxPerMeter * depthScale, minHeightPx, maxHeightPx);
+  const span = Math.max(0.36, Number.isFinite(rigRefSpan) ? rigRefSpan : 1.48);
+  let zoom = desiredHeightPx / span;
+
+  // Extreme screen-safety clamp only (does not affect 0.4m..6.5m 1:1 proportions)
+  if (poseHeight > 0.001 && poseHeight * zoom > maxHeightPx) {
+    zoom = maxHeightPx / poseHeight;
+  }
+  if (poseWidth > 0.001 && poseWidth * zoom > maxWidthPx) {
+    zoom = maxWidthPx / poseWidth;
+  }
+  return zoom;
+}
+
+function computeShowcaseHeightScale(heightM = 1.2) {
+  const h = Math.max(0.1, Number(heightM) || 1.2);
+  const normH = clamp(Math.log(Math.max(0.15, h) / 0.15) / Math.log(5.5 / 0.15), 0, 1);
+  return 0.78 + 0.28 * normH;
+}
+
+function parseStatusSet(raw) {
+  const out = new Set();
+  if (!raw) return out;
+  for (const part of String(raw).split(',')) {
+    const k = part.trim().toLowerCase();
+    if (k) out.add(k);
+  }
+  return out;
+}
+
+function defaultGetGlbUrls(slug, modelMap) {
+  const key = String(slug || '').trim().toLowerCase();
+  const rel = key && modelMap ? modelMap[key] : '';
+  if (!rel) return [];
+  return [FALLBACK_CDN_BASE + rel, FALLBACK_RAW_BASE + rel];
+}
+
+function defaultGetCobblemonSpec(slug, cobblemonMap) {
+  const key = String(slug || '').trim().toLowerCase();
+  const entry = key && cobblemonMap ? cobblemonMap[key] : null;
+  if (!entry) return null;
+  const flag = Array.isArray(entry) ? Number(entry[0] || 0) : Number(entry || 0);
+  if (!flag) return null;
+  const heightM = Array.isArray(entry) && Number.isFinite(Number(entry[1])) ? Number(entry[1]) : 1.2;
+  return {
+    slug: key,
+    jsonUrl: `${FALLBACK_COBBLEMON_BASE}${key}.json`,
+    texUrl: `${FALLBACK_COBBLEMON_BASE}${key}.png`,
+    emiUrl: flag === 2 ? `${FALLBACK_COBBLEMON_BASE}${key}_emi.png` : null,
+    heightM
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. CSP-Safe Recursive-Descent Molang Parser & Evaluator (ZERO eval/Function)
+// ---------------------------------------------------------------------------
+
+function tokenizeMolang(expr) {
+  const tokens = [];
+  const s = String(expr || '');
+  let i = 0;
+  const len = s.length;
+  while (i < len) {
+    const ch = s[i];
+    if (ch <= ' ') {
+      i++;
+      continue;
+    }
+    if ((ch >= '0' && ch <= '9') || (ch === '.' && i + 1 < len && s[i + 1] >= '0' && s[i + 1] <= '9')) {
+      let start = i;
+      while (i < len && ((s[i] >= '0' && s[i] <= '9') || s[i] === '.')) i++;
+      if (i < len && (s[i] === 'e' || s[i] === 'E')) {
+        i++;
+        if (i < len && (s[i] === '+' || s[i] === '-')) i++;
+        while (i < len && s[i] >= '0' && s[i] <= '9') i++;
+      }
+      tokens.push({ t: 'num', v: parseFloat(s.slice(start, i)) || 0 });
+      continue;
+    }
+    if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || ch === '_') {
+      let start = i;
+      while (
+        i < len && (
+          (s[i] >= 'a' && s[i] <= 'z') ||
+          (s[i] >= 'A' && s[i] <= 'Z') ||
+          (s[i] >= '0' && s[i] <= '9') ||
+          s[i] === '_' || s[i] === '.'
+        )
+      ) {
+        i++;
+      }
+      tokens.push({ t: 'id', v: s.slice(start, i).toLowerCase() });
+      continue;
+    }
+    const two = s.slice(i, i + 2);
+    if (two === '&&' || two === '||' || two === '==' || two === '!=' || two === '<=' || two === '>=') {
+      tokens.push({ t: 'op', v: two });
+      i += 2;
+      continue;
+    }
+    if ('+-*/%()?,:<>!'.includes(ch)) {
+      tokens.push({ t: 'op', v: ch });
+      i++;
+      continue;
+    }
+    i++;
+  }
+  return tokens;
+}
+
+function compileMolangExpr(input) {
+  if (typeof input === 'number') {
+    const val = Number.isFinite(input) ? input : 0;
+    return { k: 'num', v: val };
+  }
+  if (typeof input !== 'string') {
+    return { k: 'num', v: 0 };
+  }
+  const trimmed = input.trim();
+  if (!trimmed) return { k: 'num', v: 0 };
+  if (/^[+-]?(\d+\.?\d*|\.\d+)([eE][+-]?\d+)?$/.test(trimmed)) {
+    const num = Number(trimmed);
+    return { k: 'num', v: Number.isFinite(num) ? num : 0 };
+  }
+
+  const tokens = tokenizeMolang(trimmed);
+  let pos = 0;
+
+  function peek() { return pos < tokens.length ? tokens[pos] : null; }
+  function consume() { return pos < tokens.length ? tokens[pos++] : null; }
+  function matchOp(op) {
+    const tk = peek();
+    if (tk && tk.t === 'op' && tk.v === op) { pos++; return true; }
+    return false;
+  }
+
+  function parseTernary() {
+    let node = parseOr();
+    if (matchOp('?')) {
+      const a = parseTernary();
+      matchOp(':');
+      const b = parseTernary();
+      return { k: 'tern', c: node, a, b };
+    }
+    return node;
+  }
+  function parseOr() {
+    let left = parseAnd();
+    while (matchOp('||')) left = { k: 'bin', op: '||', l: left, r: parseAnd() };
+    return left;
+  }
+  function parseAnd() {
+    let left = parseCmp();
+    while (matchOp('&&')) left = { k: 'bin', op: '&&', l: left, r: parseCmp() };
+    return left;
+  }
+  function parseCmp() {
+    let left = parseAdd();
+    while (true) {
+      const tk = peek();
+      if (tk && tk.t === 'op' && (tk.v === '==' || tk.v === '!=' || tk.v === '<' || tk.v === '<=' || tk.v === '>' || tk.v === '>=')) {
+        pos++;
+        left = { k: 'bin', op: tk.v, l: left, r: parseAdd() };
+      } else break;
+    }
+    return left;
+  }
+  function parseAdd() {
+    let left = parseMul();
+    while (true) {
+      const tk = peek();
+      if (tk && tk.t === 'op' && (tk.v === '+' || tk.v === '-')) {
+        pos++;
+        left = { k: 'bin', op: tk.v, l: left, r: parseMul() };
+      } else break;
+    }
+    return left;
+  }
+  function parseMul() {
+    let left = parseUnary();
+    while (true) {
+      const tk = peek();
+      if (tk && tk.t === 'op' && (tk.v === '*' || tk.v === '/' || tk.v === '%')) {
+        pos++;
+        left = { k: 'bin', op: tk.v, l: left, r: parseUnary() };
+      } else break;
+    }
+    return left;
+  }
+  function parseUnary() {
+    const tk = peek();
+    if (tk && tk.t === 'op' && (tk.v === '+' || tk.v === '-' || tk.v === '!')) {
+      pos++;
+      const arg = parseUnary();
+      return tk.v === '+' ? arg : { k: 'un', op: tk.v, a: arg };
+    }
+    return parsePrimary();
+  }
+  function parsePrimary() {
+    const tk = peek();
+    if (!tk) return { k: 'num', v: 0 };
+    if (tk.t === 'num') { consume(); return { k: 'num', v: tk.v }; }
+    if (tk.t === 'op' && tk.v === '(') {
+      consume();
+      const inner = parseTernary();
+      matchOp(')');
+      return inner;
+    }
+    if (tk.t === 'id') {
+      consume();
+      const name = tk.v;
+      if (matchOp('(')) {
+        const args = [];
+        if (!matchOp(')')) {
+          do { args.push(parseTernary()); } while (matchOp(','));
+          matchOp(')');
+        }
+        return { k: 'call', fn: name, args };
+      }
+      if (name === 'math.pi' || name === 'pi') return { k: 'num', v: Math.PI };
+      if (name === 'q.anim_time' || name === 'query.anim_time' || name === 'q.life_time' || name === 'query.life_time' || name === 'q.time') {
+        return { k: 'time' };
+      }
+      return { k: 'num', v: 0 };
+    }
+    consume();
+    return { k: 'num', v: 0 };
+  }
+
+  try {
+    return parseTernary();
+  } catch {
+    return { k: 'num', v: 0 };
+  }
+}
+
+function evalMolangAst(node, animTime) {
+  if (!node) return 0;
+  let out = 0;
+  switch (node.k) {
+    case 'num': return node.v;
+    case 'time': return animTime;
+    case 'un': {
+      const a = evalMolangAst(node.a, animTime);
+      out = node.op === '-' ? -a : (a ? 0 : 1);
+      break;
+    }
+    case 'tern':
+      return evalMolangAst(node.c, animTime) ? evalMolangAst(node.a, animTime) : evalMolangAst(node.b, animTime);
+    case 'bin': {
+      const l = evalMolangAst(node.l, animTime);
+      if (node.op === '&&') return l ? (evalMolangAst(node.r, animTime) ? 1 : 0) : 0;
+      if (node.op === '||') return l ? 1 : (evalMolangAst(node.r, animTime) ? 1 : 0);
+      const r = evalMolangAst(node.r, animTime);
+      switch (node.op) {
+        case '+': out = l + r; break;
+        case '-': out = l - r; break;
+        case '*': out = l * r; break;
+        case '/': out = Math.abs(r) > 1e-8 ? l / r : 0; break;
+        case '%': out = Math.abs(r) > 1e-8 ? l % r : 0; break;
+        case '==': out = Math.abs(l - r) < 1e-6 ? 1 : 0; break;
+        case '!=': out = Math.abs(l - r) >= 1e-6 ? 1 : 0; break;
+        case '<': out = l < r ? 1 : 0; break;
+        case '<=': out = l <= r ? 1 : 0; break;
+        case '>': out = l > r ? 1 : 0; break;
+        case '>=': out = l >= r ? 1 : 0; break;
+        default: out = 0;
+      }
+      break;
+    }
+    case 'call': {
+      const fn = node.fn;
+      const args = node.args;
+      const a0 = args.length > 0 ? evalMolangAst(args[0], animTime) : 0;
+      const a1 = args.length > 1 ? evalMolangAst(args[1], animTime) : 0;
+      const a2 = args.length > 2 ? evalMolangAst(args[2], animTime) : 0;
+      switch (fn) {
+        case 'math.sin': out = Math.sin(a0 * DEG); break;
+        case 'math.cos': out = Math.cos(a0 * DEG); break;
+        case 'math.tan': out = Math.tan(a0 * DEG); break;
+        case 'math.asin': out = Math.asin(clamp(a0, -1, 1)) / DEG; break;
+        case 'math.acos': out = Math.acos(clamp(a0, -1, 1)) / DEG; break;
+        case 'math.atan': out = Math.atan(a0) / DEG; break;
+        case 'math.atan2': out = Math.atan2(a0, a1) / DEG; break;
+        case 'math.abs': out = Math.abs(a0); break;
+        case 'math.clamp': out = clamp(a0, a1, a2); break;
+        case 'math.min': {
+          out = a0;
+          for (let i = 1; i < args.length; i++) {
+            const v = evalMolangAst(args[i], animTime);
+            if (v < out) out = v;
+          }
+          break;
+        }
+        case 'math.max': {
+          out = a0;
+          for (let i = 1; i < args.length; i++) {
+            const v = evalMolangAst(args[i], animTime);
+            if (v > out) out = v;
+          }
+          break;
+        }
+        case 'math.floor': out = Math.floor(a0); break;
+        case 'math.ceil': out = Math.ceil(a0); break;
+        case 'math.round': out = Math.round(a0); break;
+        case 'math.trunc': out = Math.trunc(a0); break;
+        case 'math.pow': out = Math.pow(a0, a1); break;
+        case 'math.sqrt': out = a0 > 0 ? Math.sqrt(a0) : 0; break;
+        case 'math.mod': out = Math.abs(a1) > 1e-8 ? ((a0 % a1) + a1) % a1 : 0; break;
+        case 'math.lerp': out = lerp(a0, a1, a2); break;
+        case 'math.exp': out = Math.exp(clamp(a0, -20, 20)); break;
+        case 'math.ln': out = a0 > 0 ? Math.log(a0) : 0; break;
+        case 'math.hermite_blend': {
+          const x = clamp(a0, 0, 1);
+          out = 3 * x * x - 2 * x * x * x;
+          break;
+        }
+        default: out = 0;
+      }
+      break;
+    }
+    default: out = 0;
+  }
+  return Number.isFinite(out) ? out : 0;
+}
+
+// ---------------------------------------------------------------------------
+// 2. Bedrock Animation Track Compiler & Evaluator
+// ---------------------------------------------------------------------------
+
+function compileVec3(raw, defaultVal = 0) {
+  if (Array.isArray(raw)) {
+    return [
+      compileMolangExpr(raw[0] ?? defaultVal),
+      compileMolangExpr(raw[1] ?? defaultVal),
+      compileMolangExpr(raw[2] ?? defaultVal)
+    ];
+  }
+  if (typeof raw === 'number' || typeof raw === 'string') {
+    const ast = compileMolangExpr(raw);
+    return [ast, ast, ast];
+  }
+  const d = { k: 'num', v: defaultVal };
+  return [d, d, d];
+}
+
+function compileChannel(raw, defaultVal = 0) {
+  if (raw == null) return null;
+  if (Array.isArray(raw) || typeof raw === 'number' || typeof raw === 'string') {
+    return { kind: 'static', vec: compileVec3(raw, defaultVal) };
+  }
+  if (typeof raw === 'object') {
+    if (Array.isArray(raw.vector)) {
+      return { kind: 'static', vec: compileVec3(raw.vector, defaultVal) };
+    }
+    if (raw.post != null && !Object.keys(raw).some((k) => Number.isFinite(Number(k)))) {
+      return { kind: 'static', vec: compileVec3(raw.post, defaultVal) };
+    }
+    const keys = [];
+    for (const [k, val] of Object.entries(raw)) {
+      const t = Number(k);
+      if (!Number.isFinite(t)) continue;
+      let pre = null;
+      let post = null;
+      let catmull = false;
+      if (Array.isArray(val) || typeof val === 'number' || typeof val === 'string') {
+        post = compileVec3(val, defaultVal);
+      } else if (val && typeof val === 'object') {
+        if (val.pre != null) pre = compileVec3(val.pre, defaultVal);
+        if (val.post != null) post = compileVec3(val.post, defaultVal);
+        else if (val.vector != null) post = compileVec3(val.vector, defaultVal);
+        else if (pre) post = pre;
+        else post = compileVec3(defaultVal, defaultVal);
+        if (String(val.lerp_mode || '').toLowerCase() === 'catmullrom') catmull = true;
+      }
+      if (post) keys.push({ t, pre: pre || post, post, catmull });
+    }
+    if (!keys.length) return null;
+    keys.sort((a, b) => a.t - b.t);
+    return { kind: 'keys', keys };
+  }
+  return null;
+}
+
+function compileClip(rawClip) {
+  if (!rawClip || typeof rawClip !== 'object' || !rawClip.bones || typeof rawClip.bones !== 'object') {
+    return null;
+  }
+  const len = Number(rawClip.len ?? rawClip.animation_length ?? 0);
+  const loop = rawClip.loop === true || rawClip.loop === 'true';
+  const holdOnLast = rawClip.loop === 'hold_on_last_frame';
+  const tracks = [];
+  let maxKeyTime = 0;
+
+  for (const [boneName, channels] of Object.entries(rawClip.bones)) {
+    if (!channels || typeof channels !== 'object') continue;
+    const rot = compileChannel(channels.rotation, 0);
+    const pos = compileChannel(channels.position, 0);
+    const scale = compileChannel(channels.scale, 1);
+    if (!rot && !pos && !scale) continue;
+    for (const ch of [rot, pos, scale]) {
+      if (ch && ch.kind === 'keys' && ch.keys.length) {
+        const lastT = ch.keys[ch.keys.length - 1].t;
+        if (lastT > maxKeyTime) maxKeyTime = lastT;
+      }
+    }
+    tracks.push({ name: boneName.toLowerCase(), rawName: boneName, rot, pos, scale });
+  }
+
+  if (!tracks.length) return null;
+  return {
+    len: len > 0 ? len : maxKeyTime,
+    loop,
+    holdOnLast,
+    tracks
+  };
+}
+
+export function compileAnims(rawAnims) {
+  if (!rawAnims || typeof rawAnims !== 'object') {
+    return { idle: [], attack: null, special: null, recoil: null, faint: null, sleep: null, blink: null };
+  }
+  const idleRaw = Array.isArray(rawAnims.idle) ? rawAnims.idle : (rawAnims.idle ? [rawAnims.idle] : []);
+  const idle = idleRaw.map(compileClip).filter(Boolean);
+  return {
+    idle,
+    attack: compileClip(rawAnims.attack),
+    special: compileClip(rawAnims.special),
+    recoil: compileClip(rawAnims.recoil),
+    faint: compileClip(rawAnims.faint),
+    sleep: compileClip(rawAnims.sleep),
+    blink: compileClip(rawAnims.blink)
+  };
+}
+
+function catmullRom1D(p0, p1, p2, p3, u) {
+  const u2 = u * u;
+  const u3 = u2 * u;
+  return 0.5 * (
+    (2 * p1) +
+    (-p0 + p2) * u +
+    (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 +
+    (-p0 + 3 * p1 - 3 * p2 + p3) * u3
+  );
+}
+
+function evalVec3(vec, animTime, out) {
+  out[0] = evalMolangAst(vec[0], animTime);
+  out[1] = evalMolangAst(vec[1], animTime);
+  out[2] = evalMolangAst(vec[2], animTime);
+  return out;
+}
+
+const _vA = [0, 0, 0];
+const _vB = [0, 0, 0];
+const _v0 = [0, 0, 0];
+const _v3 = [0, 0, 0];
+
+function evalChannel(ch, clipTime, animTime, out) {
+  if (ch.kind === 'static') return evalVec3(ch.vec, animTime, out);
+  const keys = ch.keys;
+  const n = keys.length;
+  if (n === 1 || clipTime <= keys[0].t) return evalVec3(keys[0].post, animTime, out);
+  if (clipTime >= keys[n - 1].t) return evalVec3(keys[n - 1].post, animTime, out);
+
+  let idx = 0;
+  for (let i = 0; i < n - 1; i++) {
+    if (clipTime >= keys[i].t && clipTime <= keys[i + 1].t) { idx = i; break; }
+  }
+  const kA = keys[idx];
+  const kB = keys[idx + 1];
+  const span = kB.t - kA.t;
+  const u = span > 1e-6 ? clamp((clipTime - kA.t) / span, 0, 1) : 0;
+
+  evalVec3(kA.post, animTime, _vA);
+  evalVec3(kB.pre, animTime, _vB);
+
+  if (kA.catmull || kB.catmull) {
+    const kPrev = keys[Math.max(0, idx - 1)];
+    const kNext = keys[Math.min(n - 1, idx + 2)];
+    evalVec3(kPrev.post, animTime, _v0);
+    evalVec3(kNext.pre, animTime, _v3);
+    out[0] = catmullRom1D(_v0[0], _vA[0], _vB[0], _v3[0], u);
+    out[1] = catmullRom1D(_v0[1], _vA[1], _vB[1], _v3[1], u);
+    out[2] = catmullRom1D(_v0[2], _vA[2], _vB[2], _v3[2], u);
+  } else {
+    out[0] = lerp(_vA[0], _vB[0], u);
+    out[1] = lerp(_vA[1], _vB[1], u);
+    out[2] = lerp(_vA[2], _vB[2], u);
+  }
+  return out;
+}
+
+const _tmpVec = [0, 0, 0];
+
+function applyClipAdditive(clip, boneMap, rawTime, weight = 1, forceLoop = false) {
+  if (!clip || weight <= 0) return;
+  let clipTime = rawTime;
+  if (clip.len > 0) {
+    if (clip.loop || forceLoop) {
+      clipTime = ((rawTime % clip.len) + clip.len) % clip.len;
+    } else {
+      clipTime = clamp(rawTime, 0, clip.len);
+    }
+  }
+  const evalT = clip.len > 0 ? clipTime : rawTime;
+
+  for (let i = 0; i < clip.tracks.length; i++) {
+    const tr = clip.tracks[i];
+    const b = boneMap.get(tr.name);
+    if (!b) continue;
+    const g = b.group;
+
+    if (tr.rot) {
+      evalChannel(tr.rot, clipTime, evalT, _tmpVec);
+      g.rotation.x += (-_tmpVec[0] * DEG) * weight;
+      g.rotation.y += (-_tmpVec[1] * DEG) * weight;
+      g.rotation.z += (_tmpVec[2] * DEG) * weight;
+    }
+    if (tr.pos) {
+      evalChannel(tr.pos, clipTime, evalT, _tmpVec);
+      g.position.x += (-_tmpVec[0]) * weight;
+      g.position.y += (_tmpVec[1]) * weight;
+      g.position.z += (_tmpVec[2]) * weight;
+    }
+    if (tr.scale) {
+      evalChannel(tr.scale, clipTime, evalT, _tmpVec);
+      g.scale.x *= lerp(1, _tmpVec[0], weight);
+      g.scale.y *= lerp(1, _tmpVec[1], weight);
+      g.scale.z *= lerp(1, _tmpVec[2], weight);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 3. Verified Bedrock .geo.json -> Three.js BufferGeometry & Skeleton Builder
+// ---------------------------------------------------------------------------
+
+function pushQuad(posArr, normArr, uvArr, idxArr, tl, tr, br, bl, n, uvTL, uvTR, uvBR, uvBL) {
+  const base = posArr.length / 3;
+  posArr.push(
+    tl[0], tl[1], tl[2],
+    tr[0], tr[1], tr[2],
+    br[0], br[1], br[2],
+    bl[0], bl[1], bl[2]
+  );
+  normArr.push(
+    n[0], n[1], n[2],
+    n[0], n[1], n[2],
+    n[0], n[1], n[2],
+    n[0], n[1], n[2]
+  );
+  uvArr.push(
+    uvTL[0], uvTL[1],
+    uvTR[0], uvTR[1],
+    uvBR[0], uvBR[1],
+    uvBL[0], uvBL[1]
+  );
+  idxArr.push(base, base + 3, base + 2, base, base + 2, base + 1);
+}
+
+function makeUvQuad(uPx, vPx, wPx, hPx, tw, th, flipU = false, rotDeg = 0) {
+  let u0 = uPx / tw;
+  let u1 = (uPx + wPx) / tw;
+  const vTop = 1 - vPx / th;
+  const vBot = 1 - (vPx + hPx) / th;
+  if (flipU) {
+    const tmp = u0;
+    u0 = u1;
+    u1 = tmp;
+  }
+  const corners = [
+    [u0, vTop],
+    [u1, vTop],
+    [u1, vBot],
+    [u0, vBot]
+  ];
+  const steps = ((Math.round((rotDeg || 0) / 90) % 4) + 4) % 4;
+  if (steps === 0) return corners;
+  return [
+    corners[(4 - steps) % 4],
+    corners[(5 - steps) % 4],
+    corners[(6 - steps) % 4],
+    corners[(7 - steps) % 4]
+  ];
+}
+
+function appendCubeToBuffers(cube, bone, refPivotThree, tw, th, posArr, normArr, uvArr, idxArr) {
+  const origin = cube.origin;
+  const size = cube.size;
+  if (!Array.isArray(origin) || !Array.isArray(size)) return;
+
+  const ox = Number(origin[0]) || 0;
+  const oy = Number(origin[1]) || 0;
+  const oz = Number(origin[2]) || 0;
+  const sx = Number(size[0]) || 0;
+  const sy = Number(size[1]) || 0;
+  const sz = Number(size[2]) || 0;
+  const inf = typeof cube.inflate === 'number'
+    ? cube.inflate
+    : (typeof bone.inflate === 'number' ? bone.inflate : 0);
+
+  const x0 = -(ox + sx) - inf - refPivotThree[0];
+  const x1 = -ox + inf - refPivotThree[0];
+  const y0 = oy - inf - refPivotThree[1];
+  const y1 = oy + sy + inf - refPivotThree[1];
+  const z0 = oz - inf - refPivotThree[2];
+  const z1 = oz + sz + inf - refPivotThree[2];
+
+  const faces = {
+    north: {
+      v: [[x1, y1, z0], [x0, y1, z0], [x0, y0, z0], [x1, y0, z0]],
+      n: [0, 0, -1],
+      area: Math.abs((x1 - x0) * (y1 - y0))
+    },
+    south: {
+      v: [[x0, y1, z1], [x1, y1, z1], [x1, y0, z1], [x0, y0, z1]],
+      n: [0, 0, 1],
+      area: Math.abs((x1 - x0) * (y1 - y0))
+    },
+    east: {
+      v: [[x1, y1, z1], [x1, y1, z0], [x1, y0, z0], [x1, y0, z1]],
+      n: [1, 0, 0],
+      area: Math.abs((z1 - z0) * (y1 - y0))
+    },
+    west: {
+      v: [[x0, y1, z0], [x0, y1, z1], [x0, y0, z1], [x0, y0, z0]],
+      n: [-1, 0, 0],
+      area: Math.abs((z1 - z0) * (y1 - y0))
+    },
+    up: {
+      v: [[x0, y1, z0], [x1, y1, z0], [x1, y1, z1], [x0, y1, z1]],
+      n: [0, 1, 0],
+      area: Math.abs((x1 - x0) * (z1 - z0))
+    },
+    down: {
+      v: [[x0, y0, z1], [x1, y0, z1], [x1, y0, z0], [x0, y0, z0]],
+      n: [0, -1, 0],
+      area: Math.abs((x1 - x0) * (z1 - z0))
+    }
+  };
+
+  if (Array.isArray(cube.uv)) {
+    const u = Number(cube.uv[0]) || 0;
+    const v = Number(cube.uv[1]) || 0;
+    const w = Math.floor(sx);
+    const h = Math.floor(sy);
+    const d = Math.floor(sz);
+    const mirror = typeof cube.mirror === 'boolean' ? cube.mirror : Boolean(bone.mirror);
+
+    const boxSpecs = {
+      east:  mirror ? [u + d + w, v + d, d, h] : [u, v + d, d, h],
+      north: [u + d, v + d, w, h],
+      west:  mirror ? [u, v + d, d, h] : [u + d + w, v + d, d, h],
+      south: [u + d + w + d, v + d, w, h],
+      up:    [u + d + w, v + d, -w, -d],
+      down:  [u + d + w + w, v, -w, d]
+    };
+
+    for (const key of ['north', 'south', 'east', 'west', 'up', 'down']) {
+      const f = faces[key];
+      if (f.area <= 1e-8) continue;
+      const [bu, bv, bw, bh] = boxSpecs[key];
+      if (bw === 0 || bh === 0) continue;
+      const [uvTL, uvTR, uvBR, uvBL] = makeUvQuad(bu, bv, bw, bh, tw, th, mirror, 0);
+      pushQuad(posArr, normArr, uvArr, idxArr, f.v[0], f.v[1], f.v[2], f.v[3], f.n, uvTL, uvTR, uvBR, uvBL);
+    }
+  } else if (cube.uv && typeof cube.uv === 'object') {
+    for (const key of ['north', 'south', 'east', 'west', 'up', 'down']) {
+      const fSpec = cube.uv[key];
+      if (!fSpec || !Array.isArray(fSpec.uv) || !Array.isArray(fSpec.uv_size)) continue;
+      const f = faces[key];
+      if (f.area <= 1e-8) continue;
+      const fu = Number(fSpec.uv[0]) || 0;
+      const fv = Number(fSpec.uv[1]) || 0;
+      const fw = Number(fSpec.uv_size[0]) || 0;
+      const fh = Number(fSpec.uv_size[1]) || 0;
+      if (fw === 0 || fh === 0) continue;
+      const rotDeg = Number(fSpec.uv_rotation || 0);
+      const [uvTL, uvTR, uvBR, uvBL] = makeUvQuad(fu, fv, fw, fh, tw, th, false, rotDeg);
+      pushQuad(posArr, normArr, uvArr, idxArr, f.v[0], f.v[1], f.v[2], f.v[3], f.n, uvTL, uvTR, uvBR, uvBL);
+    }
+  }
+}
+
+function buildBufferGeometryFromArrays(THREE, posArr, normArr, uvArr, idxArr) {
+  if (!posArr.length || !idxArr.length) return null;
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(posArr, 3));
+  geo.setAttribute('normal', new THREE.Float32BufferAttribute(normArr, 3));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute(uvArr, 2));
+  geo.setIndex(idxArr);
+  geo.computeBoundingSphere();
+  return geo;
+}
+
+export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarget, heightFactor, isShowcase = false) {
+  const geoDef = compiledData.geo;
+  const tw = Number(geoDef.tw) || 64;
+  const th = Number(geoDef.th) || 64;
+  const bonesDef = Array.isArray(geoDef.bones) ? geoDef.bones : [];
+
+  const disposables = [];
+
+  const baseMat = new THREE.MeshStandardMaterial({
+    map: baseTex,
+    alphaTest: 0.1,
+    roughness: 0.56,
+    metalness: 0.10,
+    envMapIntensity: 0.78,
+    side: THREE.DoubleSide
+  });
+  disposables.push(baseMat);
+
+  let emiMat = null;
+  if (emiTex) {
+    emiMat = new THREE.MeshBasicMaterial({
+      map: emiTex,
+      transparent: true,
+      alphaTest: 0.05,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1
+    });
+    disposables.push(emiMat);
+  }
+
+  const bedrockRoot = new THREE.Group();
+  bedrockRoot.rotation.y = Math.PI;
+
+  const boneRecords = new Map();
+  const orderedRecords = [];
+
+  for (const b of bonesDef) {
+    if (!b || !b.name) continue;
+    const piv = Array.isArray(b.pivot) ? b.pivot : [0, 0, 0];
+    const pivotThree = [-(Number(piv[0]) || 0), Number(piv[1]) || 0, Number(piv[2]) || 0];
+    const rot = Array.isArray(b.rotation) ? b.rotation : [0, 0, 0];
+    const baseRot = [
+      -(Number(rot[0]) || 0) * DEG,
+      -(Number(rot[1]) || 0) * DEG,
+      (Number(rot[2]) || 0) * DEG
+    ];
+
+    const group = new THREE.Group();
+    group.name = b.name;
+    group.rotation.order = 'ZYX';
+    group.rotation.set(baseRot[0], baseRot[1], baseRot[2]);
+
+    const rec = {
+      name: String(b.name).toLowerCase(),
+      parentName: b.parent ? String(b.parent).toLowerCase() : null,
+      group,
+      pivotThree,
+      basePos: [0, 0, 0],
+      baseRot,
+      idleBaselineY: 0,
+      rawBone: b
+    };
+    boneRecords.set(rec.name, rec);
+    orderedRecords.push(rec);
+  }
+
+  const topLevelBones = [];
+  for (const rec of orderedRecords) {
+    const parentRec = rec.parentName ? boneRecords.get(rec.parentName) : null;
+    const pPiv = parentRec ? parentRec.pivotThree : [0, 0, 0];
+    const lx = rec.pivotThree[0] - pPiv[0];
+    const ly = rec.pivotThree[1] - pPiv[1];
+    const lz = rec.pivotThree[2] - pPiv[2];
+    rec.basePos = [lx, ly, lz];
+    rec.group.position.set(lx, ly, lz);
+
+    if (parentRec) {
+      parentRec.group.add(rec.group);
+    } else {
+      bedrockRoot.add(rec.group);
+      topLevelBones.push(rec);
+    }
+  }
+
+  const attachMesh = (parentGroup, bufGeo) => {
+    if (!bufGeo) return;
+    disposables.push(bufGeo);
+    const mesh = new THREE.Mesh(bufGeo, baseMat);
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    parentGroup.add(mesh);
+    if (emiMat) {
+      const emiMesh = new THREE.Mesh(bufGeo, emiMat);
+      parentGroup.add(emiMesh);
+    }
+  };
+
+  for (const rec of orderedRecords) {
+    const cubes = Array.isArray(rec.rawBone.cubes) ? rec.rawBone.cubes : [];
+    if (!cubes.length) continue;
+
+    const mergedPos = [];
+    const mergedNorm = [];
+    const mergedUv = [];
+    const mergedIdx = [];
+
+    for (const cube of cubes) {
+      if (!cube) continue;
+      const cRot = Array.isArray(cube.rotation) ? cube.rotation : null;
+      const hasRot = Boolean(cRot && ((Number(cRot[0]) || 0) !== 0 || (Number(cRot[1]) || 0) !== 0 || (Number(cRot[2]) || 0) !== 0));
+
+      if (!hasRot) {
+        appendCubeToBuffers(cube, rec.rawBone, rec.pivotThree, tw, th, mergedPos, mergedNorm, mergedUv, mergedIdx);
+      } else {
+        const cPivRaw = Array.isArray(cube.pivot) ? cube.pivot : (Array.isArray(rec.rawBone.pivot) ? rec.rawBone.pivot : [0, 0, 0]);
+        const cPivThree = [-(Number(cPivRaw[0]) || 0), Number(cPivRaw[1]) || 0, Number(cPivRaw[2]) || 0];
+        const cGroup = new THREE.Group();
+        cGroup.position.set(
+          cPivThree[0] - rec.pivotThree[0],
+          cPivThree[1] - rec.pivotThree[1],
+          cPivThree[2] - rec.pivotThree[2]
+        );
+        cGroup.rotation.order = 'ZYX';
+        cGroup.rotation.set(
+          -(Number(cRot[0]) || 0) * DEG,
+          -(Number(cRot[1]) || 0) * DEG,
+          (Number(cRot[2]) || 0) * DEG
+        );
+        rec.group.add(cGroup);
+
+        const cPos = [];
+        const cNorm = [];
+        const cUv = [];
+        const cIdx = [];
+        appendCubeToBuffers(cube, rec.rawBone, cPivThree, tw, th, cPos, cNorm, cUv, cIdx);
+        attachMesh(cGroup, buildBufferGeometryFromArrays(THREE, cPos, cNorm, cUv, cIdx));
+      }
+    }
+
+    attachMesh(rec.group, buildBufferGeometryFromArrays(THREE, mergedPos, mergedNorm, mergedUv, mergedIdx));
+  }
+
+  const anims = compiledData.anims;
+  const animatedSet = new Set();
+  const collectClips = [
+    ...anims.idle,
+    anims.attack,
+    anims.special,
+    anims.recoil,
+    anims.faint,
+    anims.sleep,
+    anims.blink
+  ].filter(Boolean);
+  for (const clip of collectClips) {
+    for (const tr of clip.tracks) {
+      const b = boneRecords.get(tr.name);
+      if (b) animatedSet.add(b);
+    }
+  }
+  const animatedBones = Array.from(animatedSet);
+
+  // Apply idle pose at t = 0.25 BEFORE computing Box3 normalization
+  for (const clip of anims.idle) {
+    applyClipAdditive(clip, boneRecords, 0.25, 1);
+  }
+  for (const rec of topLevelBones) {
+    rec.idleBaselineY = rec.group.position.y;
+  }
+  bedrockRoot.updateMatrixWorld(true);
+
+  const box = new THREE.Box3().setFromObject(bedrockRoot);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let offsetZ = 0;
+  let shadowRadius = 0.36;
+  let modelHeight = baseTarget * heightFactor;
+  let rigRefSpan = baseTarget * heightFactor;
+
+  if (!box.isEmpty()) {
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (Number.isFinite(maxDim) && maxDim > 1e-4) {
+      const desiredH = baseTarget * heightFactor;
+      if (isShowcase) {
+        scale = Math.min(desiredH / Math.max(size.y, maxDim * 0.58), (baseTarget * 1.24) / maxDim);
+        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.42, 0.24, 0.58);
+      } else {
+        const bodyH = Math.max(size.y, maxDim * 0.42, 0.001);
+        scale = Math.min(desiredH / bodyH, (desiredH * 2.35) / Math.max(maxDim, 0.001));
+        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.36, 0.22, 0.68);
+      }
+      offsetX = -center.x * scale;
+      offsetY = -box.min.y * scale;
+      offsetZ = -center.z * scale;
+      modelHeight = clamp(size.y * scale, 0.36, desiredH * 1.35);
+      rigRefSpan = Math.max(size.y * scale, maxDim * scale * 0.62, 0.36);
+    }
+  }
+
+  const normGroup = new THREE.Group();
+  bedrockRoot.scale.setScalar(scale);
+  bedrockRoot.position.set(offsetX, offsetY, offsetZ);
+  normGroup.add(bedrockRoot);
+
+  const root = new THREE.Group();
+  root.add(normGroup);
+
+  const animState = {
+    anims,
+    boneRecords,
+    animatedBones,
+    topLevelBones,
+    scale,
+    baseMat,
+    idleTime: 0.25 + Math.random() * 0.6,
+    sleepTime: Math.random() * 0.6,
+    nextBlinkMs: nowMs() + 2400 + Math.random() * 2600,
+    blinkStartMs: 0,
+    overlay: null,        // { clip, startMs, durationMs, holdEnd }
+    faintState: null      // { clip, startMs, durationMs }
+  };
+
+  return { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan };
+}
+
+export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
+  if (!animState) return;
+  const { anims, boneRecords, animatedBones, topLevelBones, scale } = animState;
+
+  // Reset animated bones to bind pose
+  for (let i = 0; i < animatedBones.length; i++) {
+    const b = animatedBones[i];
+    const g = b.group;
+    g.position.set(b.basePos[0], b.basePos[1], b.basePos[2]);
+    g.rotation.set(b.baseRot[0], b.baseRot[1], b.baseRot[2]);
+    g.scale.set(1, 1, 1);
+  }
+
+  const isFainted = Boolean(animState.faintState);
+  const isSleep = !isFainted && statuses && statuses.has('sleep');
+  const isParalyze = !isFainted && statuses && statuses.has('paralyze');
+  const isBurn = !isFainted && statuses && statuses.has('burn');
+  const isPoison = !isFainted && statuses && statuses.has('poison');
+
+  // Speed modulation by Special Status Condition
+  let speedMult = 1.0;
+  if (isParalyze) speedMult = 0.12;
+  else if (isPoison) speedMult = 0.62;
+  else if (isBurn) speedMult = 1.28;
+  else if (isSleep) speedMult = 0.55;
+
+  if (!reduced) {
+    if (isSleep) animState.sleepTime += dt * 0.55;
+    else animState.idleTime += dt * speedMult;
+  }
+
+  // 1. Faint state takes full control and holds final frame smoothly
+  if (isFainted) {
+    const fs = animState.faintState;
+    const elapsed = Math.max(0, tMs - fs.startMs);
+    if (fs.clip) {
+      applyClipAdditive(fs.clip, boneRecords, elapsed * 0.001, 1, false);
+    } else {
+      for (let i = 0; i < anims.idle.length; i++) {
+        applyClipAdditive(anims.idle[i], boneRecords, animState.idleTime, 1);
+      }
+    }
+    return;
+  }
+
+  // 2. Sleep or normal Idle layer
+  if (isSleep && anims.sleep) {
+    applyClipAdditive(anims.sleep, boneRecords, animState.sleepTime, 1, true);
+  } else {
+    for (let i = 0; i < anims.idle.length; i++) {
+      applyClipAdditive(anims.idle[i], boneRecords, animState.idleTime, 1);
+    }
+  }
+
+  // 3. Periodic blink (skip while sleeping)
+  if (anims.blink && !reduced && !isSleep) {
+    const blinkLenMs = Math.max(120, (anims.blink.len || 0.22) * 1000);
+    if (animState.blinkStartMs > 0) {
+      const elapsed = tMs - animState.blinkStartMs;
+      if (elapsed >= 0 && elapsed <= blinkLenMs) {
+        applyClipAdditive(anims.blink, boneRecords, elapsed * 0.001, 1);
+      } else {
+        animState.blinkStartMs = 0;
+        animState.nextBlinkMs = tMs + 3500 + Math.random() * 2000;
+      }
+    } else if (tMs >= animState.nextBlinkMs) {
+      animState.blinkStartMs = tMs;
+      applyClipAdditive(anims.blink, boneRecords, 0, 1);
+    }
+  }
+
+  // 4. One-shot attack / special / recoil overlay with smooth fade-in/out
+  if (animState.overlay) {
+    const ov = animState.overlay;
+    const elapsed = tMs - ov.startMs;
+    if (elapsed >= 0 && elapsed < ov.durationMs) {
+      const fadeIn = clamp(elapsed / 80, 0, 1);
+      const fadeOut = clamp((ov.durationMs - elapsed) / 140, 0, 1);
+      const w = Math.min(fadeIn, fadeOut);
+      applyClipAdditive(ov.clip, boneRecords, elapsed * 0.001, w);
+    } else if (elapsed >= ov.durationMs) {
+      animState.overlay = null;
+    }
+  }
+
+  // 5. Grounding guard: keep top-level root bone Y within [0, 0.10] world units of baseline during idle
+  if (!isSleep && !animState.overlay && scale > 1e-4) {
+    const maxLiftLocal = 0.10 / scale;
+    const minDropLocal = -0.02 / scale;
+    for (let i = 0; i < topLevelBones.length; i++) {
+      const b = topLevelBones[i];
+      const deltaY = b.group.position.y - b.idleBaselineY;
+      if (deltaY > maxLiftLocal) b.group.position.y = b.idleBaselineY + maxLiftLocal;
+      else if (deltaY < minDropLocal) b.group.position.y = b.idleBaselineY + minDropLocal;
+    }
+  }
+}
+
+export function triggerCobblemonOverlay(animState, clipKey, startMs = nowMs()) {
+  if (!animState || !animState.anims) return false;
+  let clip = null;
+  if (clipKey === 'special') {
+    clip = animState.anims.special || animState.anims.attack;
+  } else if (clipKey === 'attack') {
+    clip = animState.anims.attack || animState.anims.special;
+  } else {
+    clip = animState.anims[clipKey];
+  }
+  if (!clip) return false;
+  const defaultSec = clipKey === 'recoil' ? 0.55 : 0.85;
+  const rawMs = (clip.len > 0 ? clip.len : defaultSec) * 1000;
+  const durationMs = clipKey === 'recoil'
+    ? clamp(rawMs, 350, 900)
+    : clamp(rawMs, 480, 1400);
+  animState.overlay = { clip, startMs, durationMs };
+  return true;
+}
+
+// ---------------------------------------------------------------------------
+// 4. 3D Pixel Special Status Condition VFX (Sleep / Paralyze / Burn / Poison / Confuse)
+// ---------------------------------------------------------------------------
+
+function getSleepZTexture(THREE) {
+  if (cachedSleepZTex) return cachedSleepZTex;
+  if (!hasBrowserDom()) return null;
+  const cv = document.createElement('canvas');
+  cv.width = 32;
+  cv.height = 32;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  ctx.clearRect(0, 0, 32, 32);
+  // Crisp blocky pixel 'Z' with dark outline & sky-white fill
+  const px = (x, y, w, h, col) => { ctx.fillStyle = col; ctx.fillRect(x, y, w, h); };
+  // Outline
+  px(4, 3, 24, 7, '#0f172a');
+  px(18, 9, 9, 5, '#0f172a');
+  px(13, 13, 10, 6, '#0f172a');
+  px(7, 17, 10, 6, '#0f172a');
+  px(4, 22, 24, 7, '#0f172a');
+  // Sky-white core
+  px(6, 5, 20, 4, '#e0f2fe');
+  px(20, 9, 5, 4, '#bae6fd');
+  px(15, 13, 6, 4, '#7dd3fc');
+  px(9, 17, 6, 5, '#bae6fd');
+  px(6, 24, 20, 4, '#ffffff');
+
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.needsUpdate = true;
+  cachedSleepZTex = tex;
+  return tex;
+}
+
+function createStatusVfxController(THREE, modelHeight) {
+  const group = new THREE.Group();
+  const disposables = [];
+  const cubeGeo = new THREE.BoxGeometry(1, 1, 1);
+  disposables.push(cubeGeo);
+
+  // Sleep Z sprites (3 rising pixel Zs)
+  const sleepGroup = new THREE.Group();
+  const zTex = getSleepZTexture(THREE);
+  const sleepSprites = [];
+  for (let i = 0; i < 3; i++) {
+    const mat = new THREE.SpriteMaterial({
+      map: zTex,
+      transparent: true,
+      opacity: 0.95,
+      depthWrite: false
+    });
+    disposables.push(mat);
+    const sp = new THREE.Sprite(mat);
+    sleepGroup.add(sp);
+    sleepSprites.push({ sp, mat, phase: i / 3 });
+  }
+  sleepGroup.visible = false;
+  group.add(sleepGroup);
+
+  // Paralyze golden spark cubes (6 popping around body)
+  const paraGroup = new THREE.Group();
+  const paraMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  disposables.push(paraMat);
+  const paraCubes = [];
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(cubeGeo, paraMat);
+    paraGroup.add(m);
+    paraCubes.push({ m, ang: (i / 6) * Math.PI * 2, hFrac: 0.25 + (i % 3) * 0.28, phase: i * 1.1 });
+  }
+  paraGroup.visible = false;
+  group.add(paraGroup);
+
+  // Burn rising orange/gold ember cubes (6)
+  const burnGroup = new THREE.Group();
+  const burnMats = [
+    new THREE.MeshBasicMaterial({ color: 0xf97316 }),
+    new THREE.MeshBasicMaterial({ color: 0xfbbf24 }),
+    new THREE.MeshBasicMaterial({ color: 0xef4444 })
+  ];
+  disposables.push(...burnMats);
+  const burnCubes = [];
+  for (let i = 0; i < 6; i++) {
+    const m = new THREE.Mesh(cubeGeo, burnMats[i % 3]);
+    burnGroup.add(m);
+    burnCubes.push({ m, ang: (i / 6) * Math.PI * 2, rad: 0.28 + (i % 2) * 0.16, phase: i / 6 });
+  }
+  burnGroup.visible = false;
+  group.add(burnGroup);
+
+  // Poison rising violet bubble cubes (5)
+  const poisonGroup = new THREE.Group();
+  const poisonMats = [
+    new THREE.MeshBasicMaterial({ color: 0xa855f7 }),
+    new THREE.MeshBasicMaterial({ color: 0xd8b4fe })
+  ];
+  disposables.push(...poisonMats);
+  const poisonCubes = [];
+  for (let i = 0; i < 5; i++) {
+    const m = new THREE.Mesh(cubeGeo, poisonMats[i % 2]);
+    poisonGroup.add(m);
+    poisonCubes.push({ m, ang: (i / 5) * Math.PI * 2 + 0.4, rad: 0.26 + (i % 2) * 0.14, phase: i / 5 });
+  }
+  poisonGroup.visible = false;
+  group.add(poisonGroup);
+
+  // Confuse 3 orbiting golden pixel star cubes above head
+  const confuseGroup = new THREE.Group();
+  const confuseMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
+  disposables.push(confuseMat);
+  const confuseCubes = [];
+  for (let i = 0; i < 3; i++) {
+    const m = new THREE.Mesh(cubeGeo, confuseMat);
+    confuseGroup.add(m);
+    confuseCubes.push({ m, offset: (i / 3) * Math.PI * 2 });
+  }
+  confuseGroup.visible = false;
+  group.add(confuseGroup);
+
+  const headY = Math.max(0.55, modelHeight * 1.06);
+  const bodyY = Math.max(0.28, modelHeight * 0.52);
+
+  function update(statuses, tSec, reduced) {
+    const hasSleep = Boolean(statuses && statuses.has('sleep'));
+    const hasPara = Boolean(statuses && statuses.has('paralyze'));
+    const hasBurn = Boolean(statuses && statuses.has('burn'));
+    const hasPoison = Boolean(statuses && statuses.has('poison'));
+    const hasConfuse = Boolean(statuses && statuses.has('confuse'));
+
+    sleepGroup.visible = hasSleep;
+    if (hasSleep) {
+      for (const item of sleepSprites) {
+        const p = reduced ? (item.phase * 0.7 + 0.15) : ((tSec * 0.45 + item.phase) % 1);
+        const s = lerp(0.11, 0.24, p);
+        item.sp.scale.set(s, s, 1);
+        item.sp.position.set(Math.sin(p * Math.PI * 2) * 0.12 + p * 0.14, headY + p * 0.48, 0.12);
+        item.mat.opacity = p < 0.2 ? (p / 0.2) : (p > 0.75 ? (1 - p) / 0.25 : 0.95);
+      }
+    }
+
+    paraGroup.visible = hasPara;
+    if (hasPara) {
+      const cycle = tSec % 1.3;
+      const spasm = cycle < 0.22;
+      for (const c of paraCubes) {
+        const flick = Math.sin(tSec * 28 + c.phase) > (spasm ? -0.4 : 0.45);
+        c.m.visible = reduced || flick;
+        const rad = 0.34 + (spasm ? 0.10 : 0.02);
+        const a = c.ang + (spasm ? tSec * 6 : 0);
+        const sz = spasm ? 0.085 : 0.055;
+        c.m.scale.set(sz, sz * 1.5, sz);
+        c.m.position.set(Math.cos(a) * rad, modelHeight * c.hFrac, Math.sin(a) * rad);
+        c.m.rotation.set(tSec * 8, tSec * 6, c.phase);
+      }
+    }
+
+    burnGroup.visible = hasBurn;
+    if (hasBurn) {
+      for (const c of burnCubes) {
+        const p = reduced ? c.phase : ((tSec * 0.95 + c.phase) % 1);
+        const sz = lerp(0.085, 0.025, p);
+        c.m.scale.set(sz, sz, sz);
+        c.m.position.set(
+          Math.cos(c.ang + p * 1.8) * c.rad,
+          0.08 + p * (modelHeight * 0.95),
+          Math.sin(c.ang + p * 1.8) * c.rad
+        );
+        c.m.rotation.set(p * 4, p * 5, 0);
+      }
+    }
+
+    poisonGroup.visible = hasPoison;
+    if (hasPoison) {
+      for (const c of poisonCubes) {
+        const p = reduced ? c.phase : ((tSec * 0.65 + c.phase) % 1);
+        const sz = (p < 0.8 ? lerp(0.045, 0.095, p / 0.8) : lerp(0.095, 0.01, (p - 0.8) / 0.2));
+        c.m.scale.set(sz, sz, sz);
+        c.m.position.set(
+          Math.cos(c.ang + Math.sin(p * 4) * 0.3) * c.rad,
+          0.12 + p * (modelHeight * 0.92),
+          Math.sin(c.ang + Math.sin(p * 4) * 0.3) * c.rad
+        );
+      }
+    }
+
+    confuseGroup.visible = hasConfuse;
+    if (hasConfuse) {
+      const spin = reduced ? 0.4 : tSec * 3.4;
+      for (const c of confuseCubes) {
+        const a = spin + c.offset;
+        c.m.scale.set(0.085, 0.085, 0.085);
+        c.m.position.set(Math.cos(a) * 0.34, headY + 0.06 + Math.sin(a * 2) * 0.04, Math.sin(a) * 0.34);
+        c.m.rotation.set(a, a * 1.4, Math.PI * 0.25);
+      }
+    }
+
+    // Return subtle procedural body posture offsets & emissive tint
+    let bodyRotX = 0;
+    let bodyRotZ = 0;
+    let bodyRotY = 0;
+    let bodyPosX = 0;
+    let bodyPosY = 0;
+    if (!reduced) {
+      if (hasSleep) {
+        bodyRotX += 0.14;
+        bodyRotZ += Math.sin(tSec * 1.2) * 0.05;
+      }
+      if (hasPara) {
+        const cyc = tSec % 1.3;
+        if (cyc < 0.20) {
+          bodyPosX += Math.sin(tSec * 85) * 0.055;
+          bodyRotZ += Math.sin(tSec * 70) * 0.07;
+        }
+      }
+      if (hasPoison) {
+        bodyRotX += 0.10;
+        bodyPosY -= 0.02;
+      }
+      if (hasConfuse) {
+        bodyRotZ += Math.sin(tSec * 4.2) * 0.13;
+        bodyRotY += Math.cos(tSec * 2.8) * 0.18;
+      }
+    }
+    return { bodyRotX, bodyRotY, bodyRotZ, bodyPosX, bodyPosY, bodyY };
+  }
+
+  function dispose() {
+    for (const d of disposables) {
+      try { if (d && typeof d.dispose === 'function') d.dispose(); } catch {}
+    }
+    disposables.length = 0;
+  }
+
+  return { group, update, dispose };
+}
+
+function updateMaterialEmissive(baseMat, statuses, tSec, hitFlashFrac) {
+  if (!baseMat || !baseMat.emissive) return;
+  if (hitFlashFrac > 0) {
+    // Crisp white-crimson hit flash
+    baseMat.emissive.setRGB(0.85 * hitFlashFrac, 0.38 * hitFlashFrac, 0.35 * hitFlashFrac);
+    return;
+  }
+  if (statuses && statuses.has('burn')) {
+    const p = 0.16 + 0.16 * (0.5 + 0.5 * Math.sin(tSec * 6.5));
+    baseMat.emissive.setRGB(p * 1.1, p * 0.32, 0.02);
+    return;
+  }
+  if (statuses && statuses.has('poison')) {
+    const p = 0.14 + 0.14 * (0.5 + 0.5 * Math.sin(tSec * 3.8));
+    baseMat.emissive.setRGB(p * 0.65, p * 0.10, p * 0.95);
+    return;
+  }
+  if (statuses && statuses.has('paralyze')) {
+    const cyc = tSec % 1.3;
+    const p = cyc < 0.20 ? 0.35 : 0.04;
+    baseMat.emissive.setRGB(p, p * 0.85, p * 0.1);
+    return;
+  }
+  baseMat.emissive.setRGB(0, 0, 0);
+}
+
+// ---------------------------------------------------------------------------
+// 5. Lazy Three.js + Cached Asset Loaders (Cobblemon JSON/PNG & GLB Fallback)
+// ---------------------------------------------------------------------------
+
+async function loadThree() {
+  if (!hasBrowserDom()) return null;
+  if (!threeBundlePromise) {
+    threeBundlePromise = import('three')
+      .then(THREE => ({ THREE }))
+      .catch(() => {
+        threeBundlePromise = null;
+        return null;
+      });
+  }
+  return threeBundlePromise;
+}
+
+async function fetchCobblemonJsonCached(jsonUrl) {
+  if (!jsonUrl) return null;
+  if (cobblemonJsonCache.has(jsonUrl)) return cobblemonJsonCache.get(jsonUrl);
+  const task = (async () => {
+    try {
+      const res = await fetch(jsonUrl);
+      if (!res.ok) return null;
+      const raw = await res.json();
+      if (!raw || !raw.geo || !Array.isArray(raw.geo.bones)) return null;
+      return { geo: raw.geo, anims: compileAnims(raw.anims) };
+    } catch {
+      return null;
+    }
+  })();
+  cobblemonJsonCache.set(jsonUrl, task);
+  const result = await task;
+  if (!result) cobblemonJsonCache.delete(jsonUrl);
+  return result;
+}
+
+async function fetchPixelTextureCached(THREE, texUrl) {
+  if (!texUrl || !THREE) return null;
+  if (cobblemonTexCache.has(texUrl)) return cobblemonTexCache.get(texUrl);
+  const task = new Promise((resolve) => {
+    const loader = new THREE.TextureLoader();
+    loader.setCrossOrigin('anonymous');
+    loader.load(
+      texUrl,
+      (tex) => {
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.magFilter = THREE.NearestFilter;
+        tex.minFilter = THREE.NearestFilter;
+        tex.generateMipmaps = false;
+        tex.needsUpdate = true;
+        resolve(tex);
+      },
+      undefined,
+      () => resolve(null)
+    );
+  });
+  cobblemonTexCache.set(texUrl, task);
+  const result = await task;
+  if (!result) cobblemonTexCache.delete(texUrl);
+  return result;
+}
+
+async function fetchCobblemonBundle(THREE, spec) {
+  if (!spec || !spec.jsonUrl || !spec.texUrl) return null;
+  const [compiledData, baseTex, emiTex] = await Promise.all([
+    fetchCobblemonJsonCached(spec.jsonUrl),
+    fetchPixelTextureCached(THREE, spec.texUrl),
+    spec.emiUrl ? fetchPixelTextureCached(THREE, spec.emiUrl) : Promise.resolve(null)
+  ]);
+  if (!compiledData || !baseTex) return null;
+  return { compiledData, baseTex, emiTex };
+}
+
+function getLoaderBundle(bundle, useFallbackDraco = false) {
+  const { GLTFLoader, DRACOLoader } = bundle;
+  if (!useFallbackDraco) {
+    if (!primaryLoaderBundle) {
+      const draco = new DRACOLoader();
+      draco.setDecoderPath(DRACO_PRIMARY_PATH);
+      const gltf = new GLTFLoader();
+      gltf.setCrossOrigin('anonymous');
+      gltf.setDRACOLoader(draco);
+      primaryLoaderBundle = { gltf, draco };
+    }
+    return primaryLoaderBundle;
+  }
+  if (!fallbackLoaderBundle) {
+    const draco = new DRACOLoader();
+    draco.setDecoderPath(DRACO_FALLBACK_PATH);
+    const gltf = new GLTFLoader();
+    gltf.setCrossOrigin('anonymous');
+    gltf.setDRACOLoader(draco);
+    fallbackLoaderBundle = { gltf, draco };
+  }
+  return fallbackLoaderBundle;
+}
+
+function loadUrlWithLoader(loader, url) {
+  return new Promise((resolve, reject) => {
+    loader.load(url, (gltf) => resolve(gltf), undefined, (err) => reject(err || new Error(`Failed to load ${url}`)));
+  });
+}
+
+async function fetchGlbCached(urls) {
+  const list = Array.isArray(urls) ? urls.filter(Boolean) : [];
+  if (!list.length) return null;
+  const cacheKey = list[0];
+  if (gltfCache.has(cacheKey)) return gltfCache.get(cacheKey);
+
+  const task = (async () => {
+    const bundle = await loadThree();
+    if (!bundle) return null;
+    // The bundled voxel rigs have no dependency on GLTF or Draco.
+    if (!bundle.GLTFLoader) {
+      try {
+        const [{ GLTFLoader }, { DRACOLoader }, SkeletonUtils] = await Promise.all([
+          import('three/addons/loaders/GLTFLoader.js'),
+          import('three/addons/loaders/DRACOLoader.js'),
+          import('three/addons/utils/SkeletonUtils.js')
+        ]);
+        Object.assign(bundle, { GLTFLoader, DRACOLoader, SkeletonUtils });
+      } catch {
+        return null;
+      }
+    }
+    const primary = getLoaderBundle(bundle, false);
+    for (const url of list) {
+      try {
+        const gltf = await loadUrlWithLoader(primary.gltf, url);
+        if (gltf && gltf.scene) return { scene: gltf.scene, animations: Array.isArray(gltf.animations) ? gltf.animations : [] };
+      } catch {}
+    }
+    const fallback = getLoaderBundle(bundle, true);
+    for (const url of list) {
+      try {
+        const gltf = await loadUrlWithLoader(fallback.gltf, url);
+        if (gltf && gltf.scene) return { scene: gltf.scene, animations: Array.isArray(gltf.animations) ? gltf.animations : [] };
+      } catch {}
+    }
+    return null;
+  })();
+
+  gltfCache.set(cacheKey, task);
+  const result = await task;
+  if (!result) gltfCache.delete(cacheKey);
+  return result;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Shared Studio Lighting, Ground Contact Shadow Disc & GLB Normalization
+// ---------------------------------------------------------------------------
+
+const THEME_LIGHT_PALETTES = {
+  swiss: {
+    hemiSky: 0xdbeafe, hemiGround: 0x334155, hemiInt: 0.58,
+    keyColor: 0xffeccf, keyInt: 2.85, keyPos: [4.2, 5.2, 2.2],
+    rimColor: 0x60a5fa, rimInt: 1.85, rimPos: [-4.0, 3.0, -3.5],
+    bounceColor: 0xffcbb8, bounceInt: 0.50, bouncePos: [0.4, -2.6, 2.5],
+    shadowColor: 0x0f172a, shadowOpacity: 0.38
+  },
+  park: {
+    hemiSky: 0xd0ebff, hemiGround: 0x1e4d2b, hemiInt: 0.64,
+    keyColor: 0xffdf9e, keyInt: 2.95, keyPos: [4.4, 5.0, 2.0],
+    rimColor: 0x7dd3fc, rimInt: 1.65, rimPos: [-4.0, 3.2, -3.4],
+    bounceColor: 0x86efac, bounceInt: 0.48, bouncePos: [0, -2.8, 2.2],
+    shadowColor: 0x071d10, shadowOpacity: 0.40
+  },
+  rock: {
+    hemiSky: 0xa78bfa, hemiGround: 0x1e1033, hemiInt: 0.48,
+    keyColor: 0xffe8cc, keyInt: 2.65, keyPos: [3.6, 5.4, 2.6],
+    rimColor: 0x00e5ff, rimInt: 2.25, rimPos: [-3.8, 3.0, -3.2],
+    bounceColor: 0xff2e63, bounceInt: 1.30, bouncePos: [2.4, -2.2, 2.0],
+    shadowColor: 0x040610, shadowOpacity: 0.46
+  },
+  lab: {
+    hemiSky: 0x93c5fd, hemiGround: 0x0f1d33, hemiInt: 0.52,
+    keyColor: 0xe2f0ff, keyInt: 2.75, keyPos: [3.8, 5.6, 2.4],
+    rimColor: 0xfbbf24, rimInt: 1.85, rimPos: [-4.0, 3.2, -3.4],
+    bounceColor: 0x38bdf8, bounceInt: 1.05, bouncePos: [0, -2.6, 2.4],
+    shadowColor: 0x030914, shadowOpacity: 0.42
+  }
+};
+
+function createStudioEnvMap(THREE, renderer) {
+  if (!THREE || !renderer || typeof THREE.PMREMGenerator !== 'function') return null;
+  let pmrem = null;
+  const tempDisposables = [];
+  try {
+    pmrem = new THREE.PMREMGenerator(renderer);
+    const envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0x1b2232);
+
+    const addLightCard = (w, h, pos, target, r, g, b, mult) => {
+      const geo = new THREE.PlaneGeometry(w, h);
+      const col = new THREE.Color(r, g, b).multiplyScalar(mult);
+      const mat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      mesh.lookAt(target[0], target[1], target[2]);
+      envScene.add(mesh);
+      tempDisposables.push(geo, mat);
+    };
+
+    // Softbox studio enclosure for crisp PBR reflections & diffuse indirect bounce
+    addLightCard(10, 10, [0, 6.2, 0], [0, 0, 0], 0.96, 0.98, 1.0, 1.95);
+    addLightCard(7, 7, [5.2, 4.4, 4.0], [0, 0, 0], 1.0, 0.92, 0.82, 3.15);
+    addLightCard(6, 7, [-5.2, 3.2, -3.8], [0, 0, 0], 0.56, 0.82, 1.0, 2.45);
+    addLightCard(7, 4, [4.8, -1.6, -2.2], [0, 0, 0], 1.0, 0.88, 0.82, 0.95);
+    addLightCard(12, 12, [0, -4.6, 0], [0, 0, 0], 0.68, 0.72, 0.80, 0.68);
+
+    const envRT = pmrem.fromScene(envScene, 0.035);
+    for (const d of tempDisposables) {
+      try { d.dispose(); } catch {}
+    }
+    pmrem.dispose();
+    return { envRT, envMap: envRT.texture };
+  } catch {
+    for (const d of tempDisposables) {
+      try { d.dispose(); } catch {}
+    }
+    if (pmrem) {
+      try { pmrem.dispose(); } catch {}
+    }
+    return null;
+  }
+}
+
+function createSoftShadowTexture(THREE) {
+  if (!hasBrowserDom()) return null;
+  const cv = document.createElement('canvas');
+  cv.width = 128;
+  cv.height = 128;
+  const ctx = cv.getContext('2d');
+  if (!ctx) return null;
+  const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
+  grad.addColorStop(0, 'rgba(10, 14, 24, 0.52)');
+  grad.addColorStop(0.52, 'rgba(10, 14, 24, 0.24)');
+  grad.addColorStop(1, 'rgba(10, 14, 24, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, 128, 128);
+  const tex = new THREE.CanvasTexture(cv);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function applyThemeLights(rig, theme = 'swiss', shadowHelper = null) {
+  if (!rig) return;
+  const pal = THEME_LIGHT_PALETTES[theme] || THEME_LIGHT_PALETTES.swiss;
+  if (rig.hemi) {
+    rig.hemi.color.setHex(pal.hemiSky);
+    rig.hemi.groundColor.setHex(pal.hemiGround);
+    rig.hemi.intensity = pal.hemiInt;
+  }
+  if (rig.key) {
+    rig.key.color.setHex(pal.keyColor);
+    rig.key.intensity = pal.keyInt;
+    rig.key.position.set(pal.keyPos[0], pal.keyPos[1], pal.keyPos[2]);
+  }
+  if (rig.rim) {
+    rig.rim.color.setHex(pal.rimColor);
+    rig.rim.intensity = pal.rimInt;
+    rig.rim.position.set(pal.rimPos[0], pal.rimPos[1], pal.rimPos[2]);
+  }
+  if (rig.bounce) {
+    rig.bounce.color.setHex(pal.bounceColor);
+    rig.bounce.intensity = pal.bounceInt;
+    rig.bounce.position.set(pal.bouncePos[0], pal.bouncePos[1], pal.bouncePos[2]);
+  }
+  if (shadowHelper && shadowHelper.castMat) {
+    shadowHelper.castMat.color.setHex(pal.shadowColor);
+    shadowHelper.castMat.opacity = pal.shadowOpacity;
+  }
+}
+
+function addStudioLights(THREE, scene, theme = 'swiss') {
+  const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x475569, 0.85);
+  scene.add(hemi);
+
+  const key = new THREE.DirectionalLight(0xfff5e4, 2.55);
+  key.position.set(3.2, 5.8, 3.6);
+  key.target.position.set(0, 0.65, 0);
+  scene.add(key.target);
+  key.castShadow = true;
+  if (key.shadow) {
+    key.shadow.mapSize.set(512, 512);
+    key.shadow.camera.near = 0.5;
+    key.shadow.camera.far = 20;
+    key.shadow.camera.left = -2.8;
+    key.shadow.camera.right = 2.8;
+    key.shadow.camera.top = 2.8;
+    key.shadow.camera.bottom = -2.8;
+    key.shadow.bias = -0.0015;
+    key.shadow.normalBias = 0.025;
+    key.shadow.radius = 2.4;
+  }
+  scene.add(key);
+
+  const rim = new THREE.DirectionalLight(0x7dd3fc, 1.45);
+  rim.position.set(-3.8, 3.2, -3.4);
+  scene.add(rim);
+
+  const bounce = new THREE.DirectionalLight(0xffd6c9, 0.55);
+  bounce.position.set(0.4, -2.6, 2.5);
+  scene.add(bounce);
+
+  const rig = { hemi, key, rim, bounce };
+  applyThemeLights(rig, theme);
+  return rig;
+}
+
+function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
+  const geo = new THREE.CircleGeometry(radius, 32);
+  const tex = createSoftShadowTexture(THREE);
+  const mat = new THREE.MeshBasicMaterial({
+    map: tex,
+    color: 0xffffff,
+    transparent: true,
+    opacity: 0.52,
+    depthWrite: false
+  });
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.rotation.x = -Math.PI * 0.5;
+  mesh.position.set(0, 0.004, 0);
+
+  const pal = THEME_LIGHT_PALETTES[theme] || THEME_LIGHT_PALETTES.swiss;
+  const castGeo = new THREE.PlaneGeometry(6.4, 6.4);
+  const castMat = new THREE.ShadowMaterial({
+    color: pal.shadowColor,
+    opacity: pal.shadowOpacity,
+    transparent: true,
+    depthWrite: false
+  });
+  const castMesh = new THREE.Mesh(castGeo, castMat);
+  castMesh.rotation.x = -Math.PI * 0.5;
+  castMesh.receiveShadow = true;
+  castMesh.position.set(0, -0.002, 0);
+
+  return { mesh, geo, mat, tex, castMesh, castGeo, castMat };
+}
+
+function normalizeClonedGlbModel(bundle, gltfData, baseTarget, heightFactor, isShowcase = false) {
+  const { THREE, SkeletonUtils } = bundle;
+  const clone = SkeletonUtils.clone(gltfData.scene);
+
+  clone.traverse((obj) => {
+    if (obj.isSkinnedMesh) obj.frustumCulled = false;
+    if (obj.isMesh) {
+      obj.castShadow = true;
+      obj.receiveShadow = true;
+    }
+    if (obj.isMesh && obj.material) {
+      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+      for (const m of mats) {
+        if (!m) continue;
+        if ((m.transparent || m.alphaTest > 0) && m.side !== THREE.DoubleSide) m.side = THREE.DoubleSide;
+        if ('envMapIntensity' in m) m.envMapIntensity = 0.95;
+        if (typeof m.metalness === 'number' && m.metalness > 0.6) {
+          m.metalness = 0.48;
+          if (typeof m.roughness === 'number' && m.roughness < 0.3) m.roughness = 0.32;
+        }
+      }
+    }
+  });
+
+  clone.updateMatrixWorld(true);
+  const box = new THREE.Box3().setFromObject(clone);
+  const size = new THREE.Vector3();
+  const center = new THREE.Vector3();
+
+  let scale = 1;
+  let offsetX = 0;
+  let offsetY = 0;
+  let offsetZ = 0;
+  let shadowRadius = 0.38;
+  let modelHeight = baseTarget * heightFactor;
+  let rigRefSpan = baseTarget * heightFactor;
+
+  if (!box.isEmpty()) {
+    box.getSize(size);
+    box.getCenter(center);
+    const maxDim = Math.max(size.x, size.y, size.z);
+    if (Number.isFinite(maxDim) && maxDim > 1e-4) {
+      const desiredH = baseTarget * heightFactor;
+      if (isShowcase) {
+        scale = Math.min(desiredH / Math.max(size.y, maxDim * 0.58), (baseTarget * 1.24) / maxDim);
+        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.42, 0.24, 0.58);
+      } else {
+        const bodyH = Math.max(size.y, maxDim * 0.42, 0.001);
+        scale = Math.min(desiredH / bodyH, (desiredH * 2.35) / Math.max(maxDim, 0.001));
+        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.36, 0.22, 0.68);
+      }
+      offsetX = -center.x * scale;
+      offsetY = -box.min.y * scale;
+      offsetZ = -center.z * scale;
+      modelHeight = clamp(size.y * scale, 0.36, desiredH * 1.35);
+      rigRefSpan = Math.max(size.y * scale, maxDim * scale * 0.62, 0.36);
+    }
+  }
+
+  const root = new THREE.Group();
+  // Animated GLB root tracks must never overwrite the normalization transform.
+  const pivot = new THREE.Group();
+  pivot.scale.setScalar(scale);
+  pivot.position.set(offsetX, offsetY, offsetZ);
+  pivot.add(clone);
+  root.add(pivot);
+
+  let mixer = null;
+  if (gltfData.animations && gltfData.animations.length > 0) {
+    try {
+      mixer = new THREE.AnimationMixer(clone);
+      const idle = gltfData.animations.find(clip => /idle|wait|standing/i.test(clip.name));
+      const action = mixer.clipAction(idle || gltfData.animations[0]);
+      action.play();
+      mixer.update(0);
+    } catch {
+      mixer = null;
+    }
+  }
+
+  return { root, clone, mixer, shadowRadius, modelHeight, rigRefSpan };
+}
+
+function configureRenderer(THREE, canvasEl) {
+  const renderer = new THREE.WebGLRenderer({
+    canvas: canvasEl,
+    alpha: true,
+    antialias: true,
+    powerPreference: 'high-performance'
+  });
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
+  renderer.setClearColor(0x000000, 0);
+  renderer.autoClear = false;
+  return renderer;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Battlefield3DModels (Single WebGLRenderer + ScissorTest for up to 8 slots)
+// ---------------------------------------------------------------------------
+
+export class Battlefield3DModels {
+  constructor(canvasEl, stageEl, { cobblemonMap = {}, getCobblemonSpec = null, modelMap = {}, getGlbUrls = null, theme = 'swiss' } = {}) {
+    this.canvasEl = canvasEl || null;
+    this.stageEl = stageEl || null;
+    this.cobblemonMap = cobblemonMap || {};
+    this.getCobblemonSpec = typeof getCobblemonSpec === 'function' ? getCobblemonSpec : defaultGetCobblemonSpec;
+    this.modelMap = modelMap || {};
+    this.getGlbUrls = typeof getGlbUrls === 'function' ? getGlbUrls : defaultGetGlbUrls;
+    this.theme = THEME_LIGHT_PALETTES[theme] ? theme : 'swiss';
+
+    this.bundle = null;
+    this.renderer = null;
+    this.envBundle = null;
+    this.camera = null;
+    this._projOrigin = null;
+    this.slots = new Map();
+    this.loadGen = 0;
+
+    this.destroyed = false;
+    this.paused = false;
+    this.reduced = isReducedMotion();
+    this.rafId = 0;
+    this.lastFrameMs = 0;
+    this.cssW = 0;
+    this.cssH = 0;
+    this.dpr = 1;
+    this.resizeObserver = null;
+    this.onWinResize = null;
+
+    if (hasBrowserDom() && this.canvasEl) {
+      this._initAsync();
+    }
+  }
+
+  async _initAsync() {
+    const bundle = await loadThree();
+    if (this.destroyed || !bundle || !this.canvasEl || !this.canvasEl.isConnected) return;
+
+    try {
+      this.bundle = bundle;
+      const { THREE } = bundle;
+      this.renderer = configureRenderer(THREE, this.canvasEl);
+      this.envBundle = createStudioEnvMap(THREE, this.renderer);
+      this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 100);
+      this.camera.position.z = 50;
+      this.poseBounds = new THREE.Box3();
+
+      this._setupResize();
+      this.resize();
+      if (this.stageEl) this.syncSlots(this.stageEl);
+      this._scheduleFrame();
+    } catch {
+      this.renderer = null;
+    }
+  }
+
+  _setupResize() {
+    if (!hasBrowserDom()) return;
+    this.onWinResize = () => this.resize();
+    window.addEventListener('resize', this.onWinResize, { passive: true });
+    if (typeof ResizeObserver === 'function' && (this.canvasEl || this.stageEl)) {
+      try {
+        this.resizeObserver = new ResizeObserver(() => this.resize());
+        this.resizeObserver.observe(this.canvasEl || this.stageEl);
+      } catch {
+        this.resizeObserver = null;
+      }
+    }
+  }
+
+  setCobblemonMap(map) { this.cobblemonMap = map || {}; }
+  setModelMap(map) { this.modelMap = map || {}; }
+  setTheme(theme) {
+    const next = THEME_LIGHT_PALETTES[theme] ? theme : 'swiss';
+    if (next === this.theme) return;
+    this.theme = next;
+    for (const entry of this.slots.values()) {
+      if (entry.lightRig) applyThemeLights(entry.lightRig, next, entry.shadowHelper);
+    }
+  }
+
+  setPaused(paused) {
+    this.paused = Boolean(paused);
+    if (this.paused) {
+      this._stopLoop();
+    } else if (!this.destroyed && this.renderer) {
+      this.lastFrameMs = 0;
+      this._scheduleFrame();
+    }
+  }
+
+  resize() {
+    if (this.destroyed || !this.renderer || !this.canvasEl || !hasBrowserDom()) return;
+    const rect = this.canvasEl.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width || window.innerWidth || 1));
+    const h = Math.max(1, Math.round(rect.height || window.innerHeight || 1));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (w !== this.cssW || h !== this.cssH || dpr !== this.dpr) {
+      this.cssW = w;
+      this.cssH = h;
+      this.dpr = dpr;
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, false);
+    }
+  }
+
+  syncSlots(stageEl) {
+    if (this.destroyed) return;
+    if (stageEl) this.stageEl = stageEl;
+    const rootEl = this.stageEl;
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+    if (!this.bundle || !this.renderer) return;
+
+    const foundKeys = new Set();
+    const sockets = rootEl.querySelectorAll('.ptcgp-socket[data-glb-slug]');
+
+    for (const socketEl of sockets) {
+      const slug = String(socketEl.dataset.glbSlug || '').trim().toLowerCase();
+      if (!slug) continue;
+
+      const side = normalizeSide(socketEl.dataset.glbSide ?? socketEl.dataset.side);
+      const role = normalizeRole(socketEl.dataset.glbRole ?? socketEl.dataset.slot);
+      const statuses = parseStatusSet(socketEl.dataset.glbStatus || '');
+      const key = `${side}:${role}`;
+      foundKeys.add(key);
+
+      const cobSpec = this.getCobblemonSpec(slug, this.cobblemonMap);
+      const glbUrls = this.getGlbUrls(slug, this.modelMap);
+      const desiredSource = cobSpec ? 'cobblemon' : (glbUrls && glbUrls.length ? 'glb' : null);
+
+      const existing = this.slots.get(key);
+      if (existing && existing.slug === slug && existing.requestedSource === desiredSource) {
+        existing.socketEl = socketEl;
+        existing.statuses = statuses;
+        if (existing.ready) socketEl.classList.add('has-glb-model');
+        continue;
+      }
+
+      if (existing) {
+        this._disposeSlotEntry(existing);
+        this.slots.delete(key);
+      }
+
+      if (!desiredSource) {
+        socketEl.classList.remove('has-glb-model');
+        continue;
+      }
+
+      const gen = ++this.loadGen;
+      const entry = {
+        key,
+        slug,
+        side,
+        role,
+        source: desiredSource,
+        requestedSource: desiredSource,
+        statuses,
+        socketEl,
+        gen,
+        ready: false,
+        scene: null,
+        root: null,
+        baseMat: null,
+        mixer: null,
+        cobblemonAnim: null,
+        statusVfx: null,
+        disposables: [],
+        shadowHelper: null,
+        phase: Math.random() * Math.PI * 2,
+        lungeStartMs: 0,
+        lungeProcedural: false,
+        hitStartMs: 0,
+        hitProcedural: false,
+        faintStartMs: 0,
+        faintProcedural: false
+      };
+      this.slots.set(key, entry);
+      this._loadSlotModel(entry, cobSpec, glbUrls);
+    }
+
+    for (const [key, entry] of this.slots.entries()) {
+      if (!foundKeys.has(key)) {
+        this._disposeSlotEntry(entry);
+        this.slots.delete(key);
+      }
+    }
+
+    if (!this.paused) this._scheduleFrame();
+  }
+
+  async _loadSlotModel(entry, cobSpec, glbUrls) {
+    if (this.destroyed || !this.bundle) return;
+    const { THREE } = this.bundle;
+    const baseTarget = 1.48;
+    entry.heightM = cobSpec?.heightM ?? this.cobblemonMap[entry.slug]?.[1];
+    // Normalize rig units once. The per-card camera applies the species scale.
+    const heightFactor = 1;
+
+    // Primary: Cobblemon Bedrock voxel model
+    if (cobSpec) {
+      const cobData = await fetchCobblemonBundle(THREE, cobSpec);
+      if (this.destroyed || !this.bundle) return;
+      const current = this.slots.get(entry.key);
+      if (!current || current.gen !== entry.gen) return;
+
+      if (cobData) {
+        const scene = new THREE.Scene();
+        if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
+        const lightRig = addStudioLights(THREE, scene, this.theme);
+
+        const { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan } = buildCobblemonRig(
+          THREE,
+          cobData.compiledData,
+          cobData.baseTex,
+          cobData.emiTex,
+          baseTarget,
+          heightFactor,
+          false
+        );
+        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme);
+        const statusVfx = createStatusVfxController(THREE, modelHeight);
+        if (shadowHelper.castMesh) scene.add(shadowHelper.castMesh);
+        scene.add(shadowHelper.mesh);
+        scene.add(root);
+        scene.add(statusVfx.group);
+
+        current.source = 'cobblemon';
+        current.scene = scene;
+        current.lightRig = lightRig;
+        current.root = root;
+        current.rigRefSpan = rigRefSpan;
+        current.baseMat = baseMat;
+        current.cobblemonAnim = animState;
+        current.statusVfx = statusVfx;
+        current.disposables = disposables;
+        current.shadowHelper = shadowHelper;
+        current.ready = true;
+
+        if (current.socketEl && current.socketEl.isConnected) {
+          current.socketEl.classList.add('has-glb-model');
+        }
+        if (!this.paused) this._scheduleFrame();
+        return;
+      }
+    }
+
+    // Fallback: Pokemon-3D-api .glb model
+    if (glbUrls && glbUrls.length) {
+      const gltfData = await fetchGlbCached(glbUrls);
+      if (this.destroyed || !this.bundle) return;
+      const current = this.slots.get(entry.key);
+      if (!current || current.gen !== entry.gen) return;
+
+      if (gltfData && gltfData.scene) {
+        const scene = new THREE.Scene();
+        if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
+        const lightRig = addStudioLights(THREE, scene, this.theme);
+
+        const { root, mixer, shadowRadius, modelHeight, rigRefSpan } = normalizeClonedGlbModel(
+          this.bundle,
+          gltfData,
+          baseTarget,
+          heightFactor,
+          false
+        );
+        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme);
+        const statusVfx = createStatusVfxController(THREE, modelHeight);
+        if (shadowHelper.castMesh) scene.add(shadowHelper.castMesh);
+        scene.add(shadowHelper.mesh);
+        scene.add(root);
+        scene.add(statusVfx.group);
+
+        current.source = 'glb';
+        current.scene = scene;
+        current.lightRig = lightRig;
+        current.root = root;
+        current.rigRefSpan = rigRefSpan;
+        current.mixer = mixer;
+        current.statusVfx = statusVfx;
+        current.shadowHelper = shadowHelper;
+        current.ready = true;
+
+        if (current.socketEl && current.socketEl.isConnected) {
+          current.socketEl.classList.add('has-glb-model');
+        }
+        if (!this.paused) this._scheduleFrame();
+        return;
+      }
+    }
+
+    const current = this.slots.get(entry.key);
+    if (current && current.gen === entry.gen) {
+      if (current.socketEl && current.socketEl.isConnected) {
+        current.socketEl.classList.remove('has-glb-model');
+      }
+      this.slots.delete(entry.key);
+    }
+  }
+
+  _disposeSlotEntry(entry) {
+    if (!entry) return;
+    if (entry.socketEl && entry.socketEl.isConnected) {
+      entry.socketEl.classList.remove('has-glb-model');
+    }
+    if (entry.mixer) {
+      try { entry.mixer.stopAllAction(); } catch {}
+      entry.mixer = null;
+    }
+    if (entry.statusVfx) {
+      try { entry.statusVfx.dispose(); } catch {}
+      entry.statusVfx = null;
+    }
+    if (Array.isArray(entry.disposables)) {
+      for (const item of entry.disposables) {
+        try { if (item && typeof item.dispose === 'function') item.dispose(); } catch {}
+      }
+      entry.disposables.length = 0;
+    }
+    if (entry.shadowHelper) {
+      try {
+        entry.shadowHelper.geo.dispose();
+        entry.shadowHelper.mat.dispose();
+        if (entry.shadowHelper.tex) entry.shadowHelper.tex.dispose();
+        if (entry.shadowHelper.castGeo) entry.shadowHelper.castGeo.dispose();
+        if (entry.shadowHelper.castMat) entry.shadowHelper.castMat.dispose();
+      } catch {}
+      entry.shadowHelper = null;
+    }
+    entry.lightRig = null;
+    entry.cobblemonAnim = null;
+    entry.baseMat = null;
+    entry.scene = null;
+    entry.root = null;
+    entry.ready = false;
+  }
+
+  triggerLunge(side, role = 'active', useSpecial = false) {
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (entry) {
+      entry.lungeStartMs = nowMs();
+      const playedClip = entry.cobblemonAnim
+        ? triggerCobblemonOverlay(entry.cobblemonAnim, useSpecial ? 'special' : 'attack')
+        : false;
+      entry.lungeProcedural = !playedClip;
+    }
+  }
+
+  triggerHit(side, role = 'active', delayMs = 0) {
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (entry) {
+      entry.hitStartMs = nowMs() + delayMs;
+      const playedClip = entry.cobblemonAnim
+        ? triggerCobblemonOverlay(entry.cobblemonAnim, 'recoil', entry.hitStartMs)
+        : false;
+      entry.hitProcedural = !playedClip;
+    }
+  }
+
+  triggerFaint(side, role = 'active') {
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (entry) {
+      const tMs = nowMs();
+      entry.faintStartMs = tMs;
+      const clip = entry.cobblemonAnim?.anims?.faint || null;
+      if (entry.cobblemonAnim) {
+        entry.cobblemonAnim.faintState = {
+          clip,
+          startMs: tMs,
+          durationMs: clamp(((clip?.len) || 1.1) * 1000, 500, 1800)
+        };
+      }
+      entry.faintProcedural = !clip;
+    }
+  }
+
+  _stopLoop() {
+    if (this.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = 0;
+  }
+
+  _scheduleFrame() {
+    if (this.rafId || this.destroyed || this.paused || !this.renderer) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    this.rafId = requestAnimationFrame((ts) => this._frame(ts));
+  }
+
+  _frame(ts) {
+    this.rafId = 0;
+    if (this.destroyed || this.paused || !this.renderer || !this.canvasEl) return;
+    if (!this.canvasEl.isConnected) return;
+
+    const tMs = typeof ts === 'number' ? ts : nowMs();
+    const dt = this.lastFrameMs ? clamp((tMs - this.lastFrameMs) / 1000, 0, 0.05) : 0.016;
+    this.lastFrameMs = tMs;
+
+    this.resize();
+    const cssW = this.cssW;
+    const cssH = this.cssH;
+    if (cssW < 2 || cssH < 2) {
+      this._scheduleFrame();
+      return;
+    }
+
+    const renderer = this.renderer;
+    renderer.setScissorTest(false);
+    renderer.setViewport(0, 0, cssW, cssH);
+    renderer.clear(true, true, true);
+    renderer.setScissorTest(true);
+
+    const canvasRect = this.canvasEl.getBoundingClientRect();
+    const tSec = tMs * 0.001;
+    const isCompactViewport = cssW < 960;
+
+    // Sort back-to-front so closer foreground models (Player Active/Bench) draw over distant slots.
+    const drawList = [];
+    for (const entry of this.slots.values()) {
+      if (!entry.ready || !entry.scene || !entry.root) continue;
+      const el = entry.socketEl;
+      if (!el || !el.isConnected) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width < 4 || rect.height < 4) continue;
+      drawList.push({ entry, el, rect });
+    }
+    drawList.sort((a, b) => a.rect.bottom - b.rect.bottom);
+
+    // Unified arena world meter scale so Active and Bench use true 1:1 Pokédex ratios.
+    let refCardH = 0;
+    for (const item of drawList) {
+      if (item.entry.role === 'active') refCardH = Math.max(refCardH, item.rect.height);
+    }
+    if (refCardH < 20) {
+      const activeEl = this.stageEl?.querySelector?.('.ptcgp-socket.is-active-slot');
+      const ar = activeEl ? activeEl.getBoundingClientRect() : null;
+      refCardH = (ar && ar.height > 20) ? ar.height : (isCompactViewport ? cssH * 0.145 : cssH * 0.165);
+    }
+
+    for (const { entry, el, rect } of drawList) {
+      const isAi = entry.side === 'ai';
+      const isActive = entry.role === 'active';
+      const depthScale = isActive
+        ? (isAi ? 0.94 : 1.00)
+        : (isAi ? 0.88 : 0.98);
+
+      const cardW = rect.width;
+      const cardH = rect.height;
+
+      // Update Cobblemon skeletal animation OR GLB AnimationMixer
+      if (entry.cobblemonAnim) {
+        updateCobblemonAnim(entry.cobblemonAnim, dt, tMs, this.reduced, entry.statuses);
+      } else if (entry.mixer && !this.reduced) {
+        entry.mixer.update(dt);
+      }
+
+      // Status 3D pixel VFX & subtle procedural posture
+      const statusPose = entry.statusVfx
+        ? entry.statusVfx.update(entry.statuses, tSec, this.reduced)
+        : { bodyRotX: 0, bodyRotY: 0, bodyRotZ: 0, bodyPosX: 0, bodyPosY: 0 };
+
+      // Dead-straight facing toward opponent: AI faces +Z (0), Player faces -Z (Math.PI)
+      const baseRotY = isAi ? 0 : Math.PI;
+      let posX = statusPose.bodyPosX;
+      let posY = statusPose.bodyPosY;
+      let posZ = 0;
+      let rotX = statusPose.bodyRotX;
+      let rotY = baseRotY + statusPose.bodyRotY;
+      let rotZ = statusPose.bodyRotZ;
+      let scaleY = 1;
+
+      const hasNativeIdle = Boolean(entry.cobblemonAnim && entry.cobblemonAnim.anims.idle.length > 0);
+      if (!this.reduced && !hasNativeIdle && !entry.faintStartMs) {
+        const wave = Math.sin(tSec * 2.4 + entry.phase);
+        scaleY = 1 + wave * 0.022;
+        posY += Math.max(0, wave) * 0.028;
+      }
+
+      // Attack Lunge (with wind-up -> strike procedural fallback if clip missing)
+      if (entry.lungeStartMs > 0) {
+        const dur = entry.lungeProcedural ? 440 : 380;
+        const elapsed = tMs - entry.lungeStartMs;
+        if (elapsed >= 0 && elapsed < dur) {
+          const p = elapsed / dur;
+          const dirZ = isAi ? 1 : -1;
+          if (entry.lungeProcedural) {
+            if (p < 0.28) {
+              const w = p / 0.28;
+              posZ -= dirZ * w * 0.22;
+              rotX -= dirZ * w * 0.16;
+            } else if (p < 0.62) {
+              const s = (p - 0.28) / 0.34;
+              const thrust = Math.sin(s * Math.PI * 0.5);
+              posZ += dirZ * lerp(-0.22, 0.78, thrust);
+              posY += Math.sin(s * Math.PI) * 0.28;
+              rotX += dirZ * lerp(-0.16, 0.28, thrust);
+            } else {
+              const r = (p - 0.62) / 0.38;
+              posZ += dirZ * lerp(0.78, 0, r);
+              rotX += dirZ * lerp(0.28, 0, r);
+            }
+          } else {
+            const thrust = p < 0.42 ? (p / 0.42) : (1 - (p - 0.42) / 0.58);
+            const smoothThrust = Math.sin(clamp(thrust, 0, 1) * Math.PI * 0.5);
+            posZ += dirZ * smoothThrust * 0.68;
+            posY += Math.sin(p * Math.PI) * 0.26;
+            rotX += dirZ * smoothThrust * 0.14;
+          }
+        } else if (elapsed >= dur) {
+          entry.lungeStartMs = 0;
+        }
+      }
+
+      // Hit Recoil + emissive flash
+      let hitFlashFrac = 0;
+      if (entry.hitStartMs > 0) {
+        const elapsed = tMs - entry.hitStartMs;
+        if (elapsed >= 0 && elapsed < 340) {
+          const p = elapsed / 340;
+          const decay = 1 - p;
+          const dirZ = isAi ? -1 : 1;
+          const amp = entry.hitProcedural ? 1.25 : 0.9;
+          posZ += dirZ * Math.sin(p * Math.PI) * 0.38 * amp;
+          posX += Math.sin(p * Math.PI * 7) * decay * 0.20 * amp;
+          posY += Math.sin(p * Math.PI) * 0.08;
+          rotX += dirZ * Math.sin(p * Math.PI) * 0.16 * amp;
+          if (elapsed < 220) {
+            hitFlashFrac = Math.sin((elapsed / 220) * Math.PI);
+          }
+        } else if (elapsed >= 340) {
+          entry.hitStartMs = 0;
+        }
+      }
+
+      // Procedural Faint collapse when no faint clip exists
+      if (entry.faintStartMs > 0 && entry.faintProcedural) {
+        const p = clamp((tMs - entry.faintStartMs) / 680, 0, 1);
+        const ease = 1 - Math.pow(1 - p, 3);
+        rotZ += ease * 1.15;
+        rotX += ease * 0.35;
+        posY -= ease * 0.14;
+      }
+
+      updateMaterialEmissive(entry.baseMat, entry.statuses, tSec, hitFlashFrac);
+
+      // Pitch the pose into the camera plane. Measure after animation, including
+      // skinning, rotated bones, tails and wings, excluding shadows and badges.
+      entry.root.rotation.set(rotX + 0.23, rotY, rotZ);
+      entry.root.scale.set(1, scaleY, 1);
+      entry.root.updateMatrixWorld(true);
+      const bounds = this.poseBounds.setFromObject(entry.root, true);
+      if (bounds.isEmpty()) continue;
+      const w = bounds.max.x - bounds.min.x;
+      const h = bounds.max.y - bounds.min.y;
+      const cx = (bounds.max.x + bounds.min.x) / 2;
+      const cy = (bounds.max.y + bounds.min.y) / 2;
+      const zoom = computeBattleWorldZoom({
+        heightM: entry.heightM,
+        rigRefSpan: entry.rigRefSpan || 1.48,
+        poseWidth: w,
+        poseHeight: h,
+        refCardH,
+        depthScale,
+        isCompactViewport,
+        cssW,
+        cssH
+      });
+      if (!Number.isFinite(zoom) || zoom <= 0) continue;
+      const modelPxW = w * zoom;
+      const modelPxH = h * zoom;
+
+      const cardLeft = rect.left - canvasRect.left;
+      const cardTop = rect.top - canvasRect.top;
+      const cardCenterX = cardLeft + cardW * 0.5;
+      const feetAnchorFrac = isAi
+        ? 0.78
+        : (isActive ? (isCompactViewport ? 0.69 : 0.68) : 0.80);
+      const targetFeetY = cardTop + cardH * feetAnchorFrac;
+
+      const modelCenterX = cardCenterX + clamp(posX * zoom, -cardW * 0.38, cardW * 0.38);
+      const modelCenterY = targetFeetY - modelPxH * 0.5 + (posZ * 0.38 - posY) * zoom;
+
+      const padX = Math.max(cardW * 0.46, modelPxW * 0.26, 36);
+      const padTop = Math.max(cardH * 0.34, modelPxH * 0.28, 40);
+      const padBottom = Math.max(cardH * 0.30, modelPxH * 0.24, 34);
+      const vpW = Math.ceil(Math.max(cardW, modelPxW) + padX * 2);
+      const vpH = Math.ceil(Math.max(cardH, modelPxH) + padTop + padBottom);
+      const vpLeft = modelCenterX - vpW * 0.5;
+      const vpTop = modelCenterY - modelPxH * 0.5 - padTop;
+      const vx = vpLeft;
+      const vy = cssH - (vpTop + vpH);
+
+      const sx = clamp(Math.floor(vx), 0, cssW);
+      const sy = clamp(Math.floor(vy), 0, cssH);
+      const sx2 = clamp(Math.ceil(vx + vpW), 0, cssW);
+      const sy2 = clamp(Math.ceil(vy + vpH), 0, cssH);
+      const sw = sx2 - sx;
+      const sh = sy2 - sy;
+      if (sw < 2 || sh < 2) continue;
+
+      const yFromVpTop = modelCenterY - vpTop;
+      const cam = this.camera;
+      cam.left = cx - (vpW * 0.5) / zoom;
+      cam.right = cx + (vpW * 0.5) / zoom;
+      cam.top = cy + yFromVpTop / zoom;
+      cam.bottom = cam.top - vpH / zoom;
+      cam.updateProjectionMatrix();
+
+      const shadow = entry.shadowHelper.mesh;
+      shadow.position.set(cx, -0.001, 0);
+      shadow.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+      const radius = shadow.geometry.parameters.radius;
+      const footprint = Math.min(w * 0.42, 0.95);
+      shadow.scale.set(footprint / radius, (footprint * 0.72) / radius, 1);
+      if (entry.shadowHelper.castMesh) {
+        entry.shadowHelper.castMesh.position.set(cx, -0.004, 0);
+        entry.shadowHelper.castMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+      }
+      entry.statusVfx.group.position.set(cx, bounds.min.y, 0);
+
+      renderer.setViewport(vx, vy, vpW, vpH);
+      renderer.setScissor(sx, sy, sw, sh);
+      renderer.render(entry.scene, this.camera);
+    }
+
+    this._scheduleFrame();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this._stopLoop();
+
+    if (this.resizeObserver) {
+      try { this.resizeObserver.disconnect(); } catch {}
+      this.resizeObserver = null;
+    }
+    if (this.onWinResize && hasBrowserDom()) {
+      window.removeEventListener('resize', this.onWinResize);
+      this.onWinResize = null;
+    }
+
+    for (const entry of this.slots.values()) {
+      this._disposeSlotEntry(entry);
+    }
+    this.slots.clear();
+
+    if (this.envBundle) {
+      try { this.envBundle.envRT.dispose(); } catch {}
+      this.envBundle = null;
+    }
+    if (this.renderer) {
+      try { this.renderer.dispose(); } catch {}
+      try { this.renderer.forceContextLoss(); } catch {}
+      this.renderer = null;
+    }
+    this.camera = null;
+    this._projOrigin = null;
+    this.canvasEl = null;
+    this.stageEl = null;
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 8. Showcase3DModel (Interactive 360° Orbit + Zoom + Action Preview Modal Stage)
+// ---------------------------------------------------------------------------
+
+export class Showcase3DModel {
+  constructor(canvasEl, stageEl, { cobblemonSpec = null, urls = [], autoRotate = true, heightM } = {}) {
+    this.canvasEl = canvasEl || null;
+    this.stageEl = stageEl || null;
+    this.cobblemonSpec = cobblemonSpec || null;
+    this.heightM = cobblemonSpec?.heightM ?? heightM;
+    this.urls = Array.isArray(urls) ? urls.filter(Boolean) : [];
+    this.autoRotate = autoRotate !== false;
+
+    this.bundle = null;
+    this.renderer = null;
+    this.envBundle = null;
+    this.scene = null;
+    this.camera = null;
+    this.modelRoot = null;
+    this.baseMat = null;
+    this.mixer = null;
+    this.cobblemonAnim = null;
+    this.statusVfx = null;
+    this.helpersToDispose = [];
+
+    this.previewAction = 'idle'; // 'idle' | 'attack' | 'recoil' | 'sleep'
+    this.previewStatuses = new Set();
+    this.nextActionPulseMs = 0;
+    this.lungeStartMs = 0;
+    this.lungeProcedural = false;
+    this.hitStartMs = 0;
+    this.hitProcedural = false;
+
+    this.yaw = stageEl?.dataset.view === 'back' ? Math.PI : 0.25;
+    this.pitch = 0.14;
+    this.distance = 3.7;
+    this.targetYaw = null;
+
+    this.dragging = false;
+    this.activePointerId = null;
+    this.lastPtrX = 0;
+    this.lastPtrY = 0;
+
+    this.destroyed = false;
+    this.reduced = isReducedMotion();
+    this.rafId = 0;
+    this.lastFrameMs = 0;
+    this.cssW = 0;
+    this.cssH = 0;
+    this.dpr = 1;
+    this.resizeObserver = null;
+    this._boundListeners = [];
+
+    if (hasBrowserDom() && this.canvasEl && (this.cobblemonSpec || this.urls.length)) {
+      this._initAsync();
+    }
+  }
+
+  async _initAsync() {
+    const bundle = await loadThree();
+    if (this.destroyed || !bundle || !this.canvasEl || !this.canvasEl.isConnected) return;
+    const { THREE } = bundle;
+
+    let cobData = null;
+    let gltfData = null;
+    if (this.cobblemonSpec) {
+      cobData = await fetchCobblemonBundle(THREE, this.cobblemonSpec);
+      if (this.destroyed || !this.canvasEl || !this.canvasEl.isConnected) return;
+    }
+    if (!cobData && this.urls.length) {
+      gltfData = await fetchGlbCached(this.urls);
+      if (this.destroyed || !this.canvasEl || !this.canvasEl.isConnected) return;
+    }
+    if (!cobData && (!gltfData || !gltfData.scene)) return;
+
+    try {
+      this.bundle = bundle;
+      this.renderer = configureRenderer(THREE, this.canvasEl);
+      this.envBundle = createStudioEnvMap(THREE, this.renderer);
+      this.scene = new THREE.Scene();
+      if (this.envBundle?.envMap) this.scene.environment = this.envBundle.envMap;
+      addStudioLights(THREE, this.scene, 'swiss');
+
+      // Sleek architectural Swiss pedestal ring at y = 0
+      const baseGeo = new THREE.CylinderGeometry(1.12, 1.24, 0.08, 48);
+      const baseMatPed = new THREE.MeshStandardMaterial({
+        color: 0xe8e9ed,
+        roughness: 0.45,
+        metalness: 0.25
+      });
+      const baseMesh = new THREE.Mesh(baseGeo, baseMatPed);
+      baseMesh.position.y = -0.04;
+      baseMesh.receiveShadow = true;
+      this.scene.add(baseMesh);
+      this.helpersToDispose.push(baseGeo, baseMatPed);
+
+      const ringGeo = new THREE.RingGeometry(1.06, 1.15, 48);
+      const ringMat = new THREE.MeshBasicMaterial({
+        color: 0xd62828,
+        transparent: true,
+        opacity: 0.82,
+        side: THREE.DoubleSide
+      });
+      const ringMesh = new THREE.Mesh(ringGeo, ringMat);
+      ringMesh.rotation.x = -Math.PI * 0.5;
+      ringMesh.position.y = 0.005;
+      this.scene.add(ringMesh);
+      this.helpersToDispose.push(ringGeo, ringMat);
+
+      const innerRingGeo = new THREE.RingGeometry(0.76, 0.79, 48);
+      const innerRingMat = new THREE.MeshBasicMaterial({
+        color: 0x53555c,
+        transparent: true,
+        opacity: 0.55,
+        side: THREE.DoubleSide
+      });
+      const innerRingMesh = new THREE.Mesh(innerRingGeo, innerRingMat);
+      innerRingMesh.rotation.x = -Math.PI * 0.5;
+      innerRingMesh.position.y = 0.006;
+      this.scene.add(innerRingMesh);
+      this.helpersToDispose.push(innerRingGeo, innerRingMat);
+
+      const heightFactor = computeShowcaseHeightScale(this.heightM);
+      let shadowRadius = 0.78;
+      let modelHeight = 1.95 * heightFactor;
+
+      if (cobData) {
+        const res = buildCobblemonRig(
+          THREE,
+          cobData.compiledData,
+          cobData.baseTex,
+          cobData.emiTex,
+          1.95,
+          heightFactor,
+          true
+        );
+        this.modelRoot = res.root;
+        this.baseMat = res.baseMat;
+        this.cobblemonAnim = res.animState;
+        this.helpersToDispose.push(...res.disposables);
+        shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
+        modelHeight = res.modelHeight;
+        this.scene.add(res.root);
+      } else {
+        const res = normalizeClonedGlbModel(bundle, gltfData, 1.95, heightFactor, true);
+        this.modelRoot = res.root;
+        this.mixer = res.mixer;
+        shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
+        modelHeight = res.modelHeight;
+        this.scene.add(res.root);
+      }
+
+      const shadow = createGroundShadowMesh(THREE, shadowRadius, 'swiss');
+      shadow.mesh.position.y = 0.012;
+      this.scene.add(shadow.mesh);
+      this.helpersToDispose.push(shadow.geo, shadow.mat);
+      if (shadow.castMesh) {
+        shadow.castMesh.position.y = 0.010;
+        this.scene.add(shadow.castMesh);
+        this.helpersToDispose.push(shadow.castGeo, shadow.castMat);
+      }
+      if (shadow.tex) this.helpersToDispose.push(shadow.tex);
+
+      this.statusVfx = createStatusVfxController(THREE, modelHeight);
+      this.scene.add(this.statusVfx.group);
+
+      this.camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.01, 60);
+      this.poseBounds = new THREE.Box3();
+      this._bindInteractions();
+      this._resize();
+
+      if (this.stageEl && this.stageEl.isConnected) {
+        this.stageEl.classList.add('has-glb-model');
+      }
+
+      if (this.previewAction !== 'idle') {
+        this.playAction(this.previewAction);
+      }
+
+      this._scheduleFrame();
+    } catch {
+      this.destroy();
+    }
+  }
+
+  playAction(action = 'idle') {
+    const act = String(action || 'idle').trim().toLowerCase();
+    this.previewAction = act;
+    this.previewStatuses.clear();
+    this.lungeStartMs = 0;
+    this.hitStartMs = 0;
+    if (this.cobblemonAnim) {
+      this.cobblemonAnim.overlay = null;
+      this.cobblemonAnim.faintState = null;
+    }
+
+    const tMs = nowMs();
+    if (act === 'sleep') {
+      this.previewStatuses.add('sleep');
+      this.nextActionPulseMs = 0;
+    } else if (act === 'attack' || act === 'special') {
+      this._firePreviewAttack(tMs, act === 'special');
+    } else if (act === 'recoil') {
+      this._firePreviewRecoil(tMs);
+    } else if (act === 'faint') {
+      const clip = this.cobblemonAnim?.anims?.faint || null;
+      if (this.cobblemonAnim) {
+        this.cobblemonAnim.faintState = {
+          clip,
+          startMs: tMs,
+          durationMs: clamp(((clip?.len) || 1.1) * 1000, 500, 1800)
+        };
+      }
+      this.nextActionPulseMs = 0;
+    } else {
+      this.previewAction = 'idle';
+      this.nextActionPulseMs = 0;
+    }
+  }
+
+  _firePreviewAttack(tMs, useSpecial = false) {
+    this.lungeStartMs = tMs;
+    const played = this.cobblemonAnim
+      ? triggerCobblemonOverlay(this.cobblemonAnim, useSpecial ? 'special' : 'attack')
+      : false;
+    this.lungeProcedural = !played;
+    this.nextActionPulseMs = tMs + 1650;
+  }
+
+  _firePreviewRecoil(tMs) {
+    this.hitStartMs = tMs;
+    const played = this.cobblemonAnim
+      ? triggerCobblemonOverlay(this.cobblemonAnim, 'recoil')
+      : false;
+    this.hitProcedural = !played;
+    this.nextActionPulseMs = tMs + 1350;
+  }
+
+  _addListener(target, type, fn, opts) {
+    if (!target || typeof target.addEventListener !== 'function') return;
+    target.addEventListener(type, fn, opts);
+    this._boundListeners.push({ target, type, fn, opts });
+  }
+
+  _bindInteractions() {
+    const cv = this.canvasEl;
+    if (!cv) return;
+
+    this._addListener(cv, 'pointerdown', (e) => {
+      if (this.destroyed) return;
+      this.dragging = true;
+      this.activePointerId = e.pointerId;
+      this.lastPtrX = e.clientX;
+      this.lastPtrY = e.clientY;
+      this.targetYaw = null;
+      try { cv.setPointerCapture(e.pointerId); } catch {}
+    });
+
+    this._addListener(cv, 'pointermove', (e) => {
+      if (!this.dragging || e.pointerId !== this.activePointerId) return;
+      const dx = e.clientX - this.lastPtrX;
+      const dy = e.clientY - this.lastPtrY;
+      this.lastPtrX = e.clientX;
+      this.lastPtrY = e.clientY;
+      this.yaw += dx * 0.011;
+      this.pitch = clamp(this.pitch + dy * 0.008, -0.35, 0.55);
+    });
+
+    const endDrag = (e) => {
+      if (!this.dragging || (this.activePointerId != null && e.pointerId !== this.activePointerId)) return;
+      this.dragging = false;
+      try { cv.releasePointerCapture(this.activePointerId); } catch {}
+      this.activePointerId = null;
+    };
+    this._addListener(cv, 'pointerup', endDrag);
+    this._addListener(cv, 'pointercancel', endDrag);
+
+    this._addListener(cv, 'wheel', (e) => {
+      if (this.destroyed) return;
+      e.preventDefault();
+      this.distance = clamp(this.distance + e.deltaY * 0.0028, 2.6, 5.2);
+    }, { passive: false });
+
+    this._addListener(window, 'resize', () => this._resize(), { passive: true });
+    if (typeof ResizeObserver === 'function') {
+      try {
+        this.resizeObserver = new ResizeObserver(() => this._resize());
+        this.resizeObserver.observe(this.stageEl || cv);
+      } catch {
+        this.resizeObserver = null;
+      }
+    }
+  }
+
+  _resize() {
+    if (this.destroyed || !this.renderer || !this.canvasEl || !hasBrowserDom()) return;
+    const rect = this.canvasEl.getBoundingClientRect();
+    const w = Math.max(1, Math.round(rect.width || this.canvasEl.width || 300));
+    const h = Math.max(1, Math.round(rect.height || this.canvasEl.height || 260));
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+
+    if (w !== this.cssW || h !== this.cssH || dpr !== this.dpr) {
+      this.cssW = w;
+      this.cssH = h;
+      this.dpr = dpr;
+      this.renderer.setPixelRatio(dpr);
+      this.renderer.setSize(w, h, false);
+    }
+  }
+
+  _updateCamera() {
+    if (!this.camera) return;
+    const cam = this.camera;
+    const targetY = 0.88;
+    const angle = this.pitch + 0.06;
+    const aspect = this.cssW / Math.max(this.cssH, 1);
+    // Frame the full plinth and leave space for the upper edge of tall poses.
+    const half = Math.max(1.43, 1.35 / aspect, 1.02 + Math.sin(angle) * 1.25);
+    cam.top = half * this.distance / 3.7;
+    cam.bottom = -cam.top;
+    cam.right = cam.top * aspect;
+    cam.left = -cam.right;
+    cam.position.set(0, targetY + Math.sin(angle) * 10, Math.cos(angle) * 10);
+    cam.lookAt(0, targetY, 0);
+    cam.updateProjectionMatrix();
+  }
+
+  setView(view) {
+    const v = String(view || 'front').toLowerCase();
+    if (this.stageEl) this.stageEl.dataset.view = v;
+    this.autoRotate = false;
+    this.targetYaw = v === 'back' ? Math.PI : 0;
+  }
+
+  toggleAutoRotate() {
+    this.autoRotate = !this.autoRotate;
+    if (this.autoRotate) this.targetYaw = null;
+    return this.autoRotate;
+  }
+
+  _stopLoop() {
+    if (this.rafId && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this.rafId);
+    }
+    this.rafId = 0;
+  }
+
+  _scheduleFrame() {
+    if (this.rafId || this.destroyed || !this.renderer) return;
+    if (typeof requestAnimationFrame !== 'function') return;
+    this.rafId = requestAnimationFrame((ts) => this._frame(ts));
+  }
+
+  _frame(ts) {
+    this.rafId = 0;
+    if (this.destroyed || !this.renderer || !this.canvasEl || !this.canvasEl.isConnected) return;
+
+    const tMs = typeof ts === 'number' ? ts : nowMs();
+    const dt = this.lastFrameMs ? clamp((tMs - this.lastFrameMs) / 1000, 0, 0.05) : 0.016;
+    this.lastFrameMs = tMs;
+    const tSec = tMs * 0.001;
+
+    this._resize();
+
+    // Repeat preview attack/recoil smoothly while user stays in that preview mode
+    if (this.nextActionPulseMs > 0 && tMs >= this.nextActionPulseMs && !this.reduced) {
+      if (this.previewAction === 'attack' || this.previewAction === 'special') {
+        this._firePreviewAttack(tMs, this.previewAction === 'special');
+      } else if (this.previewAction === 'recoil') {
+        this._firePreviewRecoil(tMs);
+      }
+    }
+
+    if (this.cobblemonAnim) {
+      updateCobblemonAnim(this.cobblemonAnim, dt, tMs, this.reduced, this.previewStatuses);
+    } else if (this.mixer && !this.reduced) {
+      this.mixer.update(dt);
+    }
+
+    const statusPose = this.statusVfx
+      ? this.statusVfx.update(this.previewStatuses, tSec, this.reduced)
+      : { bodyRotX: 0, bodyRotY: 0, bodyRotZ: 0, bodyPosX: 0, bodyPosY: 0 };
+
+    if (this.targetYaw !== null && !this.dragging) {
+      const delta = normalizeAngleDelta(this.yaw, this.targetYaw);
+      if (Math.abs(delta) < 0.008) {
+        this.yaw = this.targetYaw;
+        this.targetYaw = null;
+      } else {
+        this.yaw += delta * Math.min(1, dt * 10);
+      }
+    } else if (this.autoRotate && !this.dragging && !this.reduced) {
+      this.yaw += dt * 0.58;
+    }
+
+    let posX = statusPose.bodyPosX;
+    let posY = statusPose.bodyPosY;
+    let posZ = 0;
+    let rotX = statusPose.bodyRotX;
+    let rotZ = statusPose.bodyRotZ;
+    let hitFlashFrac = 0;
+
+    if (this.lungeStartMs > 0) {
+      const elapsed = tMs - this.lungeStartMs;
+      const dur = 420;
+      if (elapsed >= 0 && elapsed < dur) {
+        const p = elapsed / dur;
+        const thrust = Math.sin(p * Math.PI);
+        posY += thrust * 0.16;
+        posZ += thrust * (this.lungeProcedural ? 0.34 : 0.16);
+        rotX += thrust * (this.lungeProcedural ? 0.18 : 0.08);
+      } else if (elapsed >= dur) {
+        this.lungeStartMs = 0;
+      }
+    }
+
+    if (this.hitStartMs > 0) {
+      const elapsed = tMs - this.hitStartMs;
+      const dur = 340;
+      if (elapsed >= 0 && elapsed < dur) {
+        const p = elapsed / dur;
+        posX += Math.sin(p * Math.PI * 7) * (1 - p) * 0.14;
+        posZ -= Math.sin(p * Math.PI) * 0.22;
+        if (elapsed < 220) hitFlashFrac = Math.sin((elapsed / 220) * Math.PI);
+      } else if (elapsed >= dur) {
+        this.hitStartMs = 0;
+      }
+    }
+
+    updateMaterialEmissive(this.baseMat, this.previewStatuses, tSec, hitFlashFrac);
+
+    if (this.modelRoot) {
+      this.modelRoot.position.set(0, 0, 0);
+      this.modelRoot.scale.setScalar(1);
+      this.modelRoot.rotation.set(rotX, this.yaw + statusPose.bodyRotY, rotZ);
+      this.modelRoot.updateMatrixWorld(true);
+      const box = this.poseBounds.setFromObject(this.modelRoot, true);
+      if (!box.isEmpty()) {
+        const { min, max } = box;
+        const scale = Math.min(1, 2.42 / (max.x - min.x), 2.02 / (max.y - min.y), 2.42 / (max.z - min.z));
+        this.modelRoot.scale.setScalar(scale);
+        this.modelRoot.position.set(
+          posX - (min.x + max.x) * 0.5 * scale,
+          posY - min.y * scale,
+          posZ - (min.z + max.z) * 0.5 * scale
+        );
+      }
+    }
+
+    this._updateCamera();
+    this.renderer.clear(true, true, true);
+    this.renderer.render(this.scene, this.camera);
+
+    this._scheduleFrame();
+  }
+
+  destroy() {
+    this.destroyed = true;
+    this._stopLoop();
+
+    for (const { target, type, fn, opts } of this._boundListeners) {
+      try { target.removeEventListener(type, fn, opts); } catch {}
+    }
+    this._boundListeners.length = 0;
+
+    if (this.resizeObserver) {
+      try { this.resizeObserver.disconnect(); } catch {}
+      this.resizeObserver = null;
+    }
+
+    if (this.stageEl && this.stageEl.isConnected) {
+      this.stageEl.classList.remove('has-glb-model');
+    }
+
+    if (this.mixer) {
+      try { this.mixer.stopAllAction(); } catch {}
+      this.mixer = null;
+    }
+
+    if (this.statusVfx) {
+      try { this.statusVfx.dispose(); } catch {}
+      this.statusVfx = null;
+    }
+
+    for (const item of this.helpersToDispose) {
+      try { if (item && typeof item.dispose === 'function') item.dispose(); } catch {}
+    }
+    this.helpersToDispose.length = 0;
+
+    if (this.envBundle) {
+      try { this.envBundle.envRT.dispose(); } catch {}
+      this.envBundle = null;
+    }
+    if (this.renderer) {
+      try { this.renderer.dispose(); } catch {}
+      try { this.renderer.forceContextLoss(); } catch {}
+      this.renderer = null;
+    }
+
+    this.cobblemonAnim = null;
+    this.baseMat = null;
+    this.scene = null;
+    this.camera = null;
+    this.modelRoot = null;
+    this.canvasEl = null;
+    this.stageEl = null;
+  }
+}

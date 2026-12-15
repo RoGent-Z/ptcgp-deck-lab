@@ -10,7 +10,7 @@ test('package.json, capacitor.config.json, and manifest.webmanifest stay aligned
   const cap = JSON.parse(fs.readFileSync(path.join(ROOT, 'capacitor.config.json'), 'utf8'));
   const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'public/manifest.webmanifest'), 'utf8'));
 
-  assert.match(pkg.version, /^\d+\.\d+\.\d+$/);
+  assert.match(pkg.version, /^\d+\.\d+\.(?:[a-z]+\.)?\d+$/);
   assert.equal(cap.appId, 'io.github.rogentz.pocketlab');
   assert.equal(cap.appName, 'Pocket Lab');
   assert.equal(cap.webDir, 'public');

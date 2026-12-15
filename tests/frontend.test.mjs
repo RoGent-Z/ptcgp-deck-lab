@@ -2,21 +2,35 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import test from 'node:test';
 import {
+  COBBLEMON_ASSET_BASE,
   expandDeckCards,
   getCardImageUrls,
+  getCobblemonModelSpec,
   getDeckPokemonCandidates,
+  getPokemon3DGlbUrls,
+  getPokemon3DModelUrls,
   getPokemonSpriteSlug,
   isFoilCard,
   normalizeSpeciesSlug,
+  POKEMON_3D_CDN_BASE,
+  POKEMON_3D_RAW_BASE,
   renderCardFace,
   renderCardImgTag,
   renderDeckShowcase,
   renderEnergyToken,
+  renderPokemon3DFigure,
   renderPokemonSprites,
   resolveFeaturedPokemon,
-  sortDeckEntriesPtcgpDefault
+  sortDeckEntriesPtcgpDefault,
+  toShowdownSpriteId
 } from '../public/app/cardface.mjs';
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
+import {
+  computeBattleWorldZoom,
+  computeOfficialHeightScale,
+  computeRealWorldHeightMeters,
+  fitBattlePose
+} from '../public/app/pokemon3d.mjs';
 import {
   ATTACK_DAMAGE_SPECIAL_OPTIONS,
   classifyPokemonAttackDamage,
@@ -62,6 +76,212 @@ test('cardface renders pokemon, dual-type foil, and official energy icon without
   const lazyImg = renderCardImgTag(FIXTURE_CARDS[0], 'cf-img', false);
   assert.match(lazyImg, /class="cf-img"/);
   assert.match(lazyImg, /loading="lazy"/);
+});
+
+test('cardface 3D animated sprite IDs, front/back URLs, and standee figure markup', () => {
+  assert.equal(toShowdownSpriteId('pikachu'), 'pikachu');
+  assert.equal(toShowdownSpriteId('ho-oh'), 'hooh');
+  assert.equal(toShowdownSpriteId('mr-mime'), 'mrmime');
+  assert.equal(toShowdownSpriteId('mr-mime-galar'), 'mrmime-galar');
+  assert.equal(toShowdownSpriteId('tapu-koko'), 'tapukoko');
+  assert.equal(toShowdownSpriteId('chien-pao'), 'chienpao');
+  assert.equal(toShowdownSpriteId('flutter-mane'), 'fluttermane');
+  assert.equal(toShowdownSpriteId('iron-hands'), 'ironhands');
+  assert.equal(toShowdownSpriteId('roaring-moon'), 'roaringmoon');
+  assert.equal(toShowdownSpriteId('charizard-mega-y'), 'charizard-megay');
+  assert.equal(toShowdownSpriteId('charizard-mega-x'), 'charizard-megax');
+  assert.equal(toShowdownSpriteId('necrozma-dawn-wings'), 'necrozma-dawnwings');
+  assert.equal(toShowdownSpriteId('necrozma-dusk-mane'), 'necrozma-duskmane');
+  assert.equal(toShowdownSpriteId('oricorio-pom-pom'), 'oricorio-pompom');
+  assert.equal(toShowdownSpriteId('oricorio-pa-u'), 'oricorio-pau');
+  assert.equal(toShowdownSpriteId('nidoran-f'), 'nidoran-f');
+  assert.equal(toShowdownSpriteId('sandy-shocks'), 'sandyshocks');
+  assert.equal(toShowdownSpriteId('wormadam-sandy'), 'wormadam-sandy');
+
+  const frontUrls = getPokemon3DModelUrls({ type: 'pokemon', nameEn: 'Mega Charizard Y ex' }, null, 'front');
+  assert.deepEqual(frontUrls, [
+    'https://play.pokemonshowdown.com/sprites/ani/charizard-megay.gif',
+    'https://play.pokemonshowdown.com/sprites/gen5ani/charizard-megay.gif',
+    'assets/pokemon/charizard-mega-y.png'
+  ]);
+
+  const backUrls = getPokemon3DModelUrls({ type: 'pokemon', nameEn: 'Ho-Oh ex' }, null, 'back');
+  assert.deepEqual(backUrls, [
+    'https://play.pokemonshowdown.com/sprites/ani-back/hooh.gif',
+    'https://play.pokemonshowdown.com/sprites/ani/hooh.gif',
+    'https://play.pokemonshowdown.com/sprites/gen5ani-back/hooh.gif',
+    'assets/pokemon/ho-oh.png'
+  ]);
+
+  assert.deepEqual(getPokemon3DModelUrls({ type: 'trainer', nameEn: "Professor's Research" }), []);
+
+  const figHtml = renderPokemon3DFigure({ type: 'pokemon', nameEn: 'Pikachu ex' }, null, { view: 'back', cls: 'ptcgp-3d-img', alt: '皮卡丘' });
+  assert.match(figHtml, /class="ptcgp-3d-img"/);
+  assert.match(figHtml, /src="https:\/\/play\.pokemonshowdown\.com\/sprites\/ani-back\/pikachu\.gif"/);
+  assert.match(figHtml, /data-fallbacks="[^"]*assets\/pokemon\/pikachu\.png"/);
+  assert.match(figHtml, /referrerpolicy="no-referrer"/);
+  assert.doesNotMatch(figHtml, /loading="lazy"/);
+  assert.equal(renderPokemon3DFigure({ type: 'trainer', nameEn: 'Poké Ball' }), '');
+
+  const modelMap = JSON.parse(readFileSync(new URL('../public/data/pokemon-3d-models.json', import.meta.url), 'utf8'));
+  const mappedCount = Object.keys(modelMap).length;
+  assert.ok(mappedCount > 950, `pokemon-3d-models.json must map >950 slugs (got ${mappedCount})`);
+  assert.equal(modelMap['charizard'], 'regular/6.glb');
+  assert.equal(modelMap['charizard-mega-y'], 'y/6.glb');
+  assert.equal(modelMap['gyarados-mega'], 'mega/130.glb');
+  assert.equal(modelMap['suicune'], 'regular/245.glb');
+  assert.equal(modelMap['entei'], 'regular/244.glb');
+  assert.equal(modelMap['giratina-origin'], 'origin/487.glb');
+  assert.equal(modelMap['pikachu'], 'regular/25.glb');
+  assert.equal(modelMap['mewtwo'], 'regular/150.glb');
+
+  const glbUrls = getPokemon3DGlbUrls({ type: 'pokemon', nameEn: 'Mega Charizard Y ex' }, modelMap);
+  assert.deepEqual(glbUrls, [
+    `${POKEMON_3D_CDN_BASE}y/6.glb`,
+    `${POKEMON_3D_RAW_BASE}y/6.glb`
+  ]);
+  assert.deepEqual(getPokemon3DGlbUrls('giratina-origin', modelMap), [
+    `${POKEMON_3D_CDN_BASE}origin/487.glb`,
+    `${POKEMON_3D_RAW_BASE}origin/487.glb`
+  ]);
+  assert.deepEqual(getPokemon3DGlbUrls({ type: 'trainer', nameEn: "Professor's Research" }, modelMap), []);
+  assert.deepEqual(getPokemon3DGlbUrls('nonexistent-species', modelMap), []);
+
+  const cobblemonMap = JSON.parse(readFileSync(new URL('../public/data/cobblemon-models.json', import.meta.url), 'utf8'));
+  const cobbleCount = Object.keys(cobblemonMap).length;
+  assert.ok(cobbleCount > 950, `cobblemon-models.json must map >950 slugs (got ${cobbleCount})`);
+  const expectedHeights = {
+    pikachu: 0.4,
+    charmander: 0.6,
+    charizard: 1.7,
+    'charizard-mega-y': 1.7,
+    suicune: 2.0,
+    entei: 2.1,
+    giratina: 4.5,
+    'gyarados-mega': 6.5,
+    wailord: 14.5
+  };
+  for (const [slug, expH] of Object.entries(expectedHeights)) {
+    const entry = cobblemonMap[slug];
+    assert.ok(Array.isArray(entry) && entry.length === 2, `cobblemon-models.json must store [flag, heightM] tuple for ${slug}`);
+    const [flag, heightM] = entry;
+    assert.ok(flag === 1 || flag === 2, `cobblemon-models.json must have valid flag for ${slug}`);
+    assert.equal(heightM, expH, `official heightM mismatch for ${slug}`);
+    const jsonPath = new URL(`../public/assets/cobblemon/${slug}.json`, import.meta.url);
+    const pngPath = new URL(`../public/assets/cobblemon/${slug}.png`, import.meta.url);
+    assert.ok(existsSync(jsonPath), `Missing Cobblemon model JSON for ${slug}`);
+    assert.ok(existsSync(pngPath), `Missing Cobblemon texture PNG for ${slug}`);
+    if (flag === 2) {
+      assert.ok(existsSync(new URL(`../public/assets/cobblemon/${slug}_emi.png`, import.meta.url)), `Missing Cobblemon emissive PNG for ${slug}`);
+    }
+    const parsed = JSON.parse(readFileSync(jsonPath, 'utf8'));
+    assert.ok(Array.isArray(parsed?.geo?.bones) && parsed.geo.bones.length > 0, `${slug}.json must have valid geo.bones`);
+    assert.ok(Array.isArray(parsed?.anims?.idle) && parsed.anims.idle.length > 0, `${slug}.json must have idle animation clips`);
+  }
+  for (const sleepSlug of ['pikachu', 'charmander', 'charizard', 'suicune', 'entei', 'gyarados-mega', 'wailord']) {
+    const parsed = JSON.parse(readFileSync(new URL(`../public/assets/cobblemon/${sleepSlug}.json`, import.meta.url), 'utf8'));
+    assert.ok(parsed?.anims?.sleep?.bones && Object.keys(parsed.anims.sleep.bones).length > 0, `${sleepSlug}.json must include sleep animation`);
+  }
+
+  assert.deepEqual(getCobblemonModelSpec({ type: 'pokemon', nameEn: 'Mega Charizard Y ex' }, cobblemonMap), {
+    slug: 'charizard-mega-y',
+    jsonUrl: `${COBBLEMON_ASSET_BASE}charizard-mega-y.json`,
+    texUrl: `${COBBLEMON_ASSET_BASE}charizard-mega-y.png`,
+    emiUrl: cobblemonMap['charizard-mega-y'][0] === 2 ? `${COBBLEMON_ASSET_BASE}charizard-mega-y_emi.png` : null,
+    heightM: 1.7
+  });
+  assert.deepEqual(getCobblemonModelSpec('suicune', cobblemonMap), {
+    slug: 'suicune',
+    jsonUrl: `${COBBLEMON_ASSET_BASE}suicune.json`,
+    texUrl: `${COBBLEMON_ASSET_BASE}suicune.png`,
+    emiUrl: cobblemonMap['suicune'][0] === 2 ? `${COBBLEMON_ASSET_BASE}suicune_emi.png` : null,
+    heightM: 2.0
+  });
+  assert.deepEqual(getCobblemonModelSpec('pikachu', { pikachu: 2 }), {
+    slug: 'pikachu',
+    jsonUrl: `${COBBLEMON_ASSET_BASE}pikachu.json`,
+    texUrl: `${COBBLEMON_ASSET_BASE}pikachu.png`,
+    emiUrl: `${COBBLEMON_ASSET_BASE}pikachu_emi.png`,
+    heightM: 1.2
+  });
+  assert.equal(getCobblemonModelSpec({ type: 'trainer', nameEn: "Professor's Research" }, cobblemonMap), null);
+  assert.equal(getCobblemonModelSpec('nonexistent-species', cobblemonMap), null);
+});
+
+test('every battle species has a positive measurement and a valid local asset or explicit fallback', () => {
+  const data = name => JSON.parse(readFileSync(new URL(`../public/data/${name}.json`, import.meta.url), 'utf8'));
+  const voxels = data('cobblemon-models');
+  const glb = data('pokemon-3d-models');
+  const sprites = data('sprites');
+  for (const [slug, [flag, meters]] of Object.entries(voxels)) {
+    assert.ok(Number.isFinite(meters) && meters > 0, slug);
+    assert.ok([0, 1, 2].includes(flag), slug);
+    const spec = getCobblemonModelSpec(slug, voxels);
+    if (!flag) {
+      assert.equal(spec, null, slug);
+      assert.ok(glb[slug] || existsSync(new URL(`../public/assets/pokemon/${slug}.png`, import.meta.url)), slug);
+      continue;
+    }
+    assert.equal(spec?.slug, slug);
+    for (const path of [spec.jsonUrl, spec.texUrl, spec.emiUrl].filter(Boolean)) {
+      assert.ok(existsSync(new URL('../public/' + path, import.meta.url)), path);
+    }
+  }
+  for (const card of data('cards').filter(c => c.type === 'pokemon')) {
+    const slug = getPokemonSpriteSlug(card, sprites.byNameEn);
+    assert.ok(voxels[slug]?.[1] > 0, card.id + ' ' + slug);
+  }
+  assert.equal(voxels.ursaluna[1], 2.4);
+  assert.equal(voxels['ursaluna-bloodmoon'][1], 2.7);
+  assert.equal(voxels.celesteela[1], 9.2);
+  assert.equal(voxels['iron-boulder'][1], 1.5);
+});
+
+test('battle camera keeps posed bodies inside the card between HP and bottom labels', () => {
+  const sizes = [0.1, 0.4, 0.7, 1.7, 2, 3, 14.5, 100].map(computeOfficialHeightScale);
+  assert.ok(sizes[0] >= 0.4 && sizes[0] < 0.55 && sizes.at(-1) <= 1);
+  assert.ok(sizes[1] < sizes[2] && sizes[2] < sizes[3] && sizes[3] < sizes[4]);
+  assert.ok(computeOfficialHeightScale(1.7) / computeOfficialHeightScale(0.6) >= 1.3);
+  assert.deepEqual(sizes, sizes.slice().sort((a, b) => a - b));
+  assert.equal(computeOfficialHeightScale(NaN), computeOfficialHeightScale(1.2));
+  for (const [width, height, hp, bottom] of [[52, 68, 14, 15], [102, 140, 16, 32]]) {
+    for (const [w, h] of [[1, 1], [0.2, 9], [7, 0.1], [1.3, 2.1]]) {
+      for (const heightM of [0.1, 0.4, 2, 14.5, 100]) {
+        const fit = fitBattlePose(width, height, hp, bottom, w, h, heightM);
+        assert.ok(w * fit.scale < width);
+        assert.ok(fit.center - h * fit.scale / 2 > hp);
+        assert.ok(fit.center + h * fit.scale / 2 < height - bottom);
+        assert.ok(Math.abs(fit.center - height / 2) <= Math.abs(hp - bottom) / 2 + 1e-6);
+        const oppBench = fitBattlePose(width, height, hp, bottom, w, h, heightM, 0.76);
+        assert.ok(oppBench.scale < fit.scale);
+        assert.ok(w * oppBench.scale < width);
+        assert.ok(oppBench.center - h * oppBench.scale / 2 > hp);
+        assert.ok(oppBench.center + h * oppBench.scale / 2 < height - bottom);
+      }
+    }
+  }
+});
+
+test('battle 3D world scale preserves strict 1:1 Pokedex height ratios across active and bench', () => {
+  const zPika = computeBattleWorldZoom({ heightM: 0.4, rigRefSpan: 1.48, poseWidth: 1.05, poseHeight: 1.71, refCardH: 148, depthScale: 1 });
+  const zChar = computeBattleWorldZoom({ heightM: 0.6, rigRefSpan: 1.48, poseWidth: 1.61, poseHeight: 1.47, refCardH: 148, depthScale: 1 });
+  const zZard = computeBattleWorldZoom({ heightM: 1.7, rigRefSpan: 1.48, poseWidth: 1.98, poseHeight: 1.53, refCardH: 148, depthScale: 1 });
+  const zSui = computeBattleWorldZoom({ heightM: 2.0, rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.45, refCardH: 148, depthScale: 1 });
+  const zEntei = computeBattleWorldZoom({ heightM: 2.1, rigRefSpan: 1.48, poseWidth: 1.23, poseHeight: 1.45, refCardH: 148, depthScale: 1 });
+  const zGira = computeBattleWorldZoom({ heightM: 4.5, rigRefSpan: 1.45, poseWidth: 1.97, poseHeight: 1.35, refCardH: 148, depthScale: 1 });
+  const zGyara = computeBattleWorldZoom({ heightM: 6.5, rigRefSpan: 1.48, poseWidth: 1.28, poseHeight: 1.49, refCardH: 148, depthScale: 1 });
+  const zWail = computeBattleWorldZoom({ heightM: 14.5, rigRefSpan: 1.48, poseWidth: 1.92, poseHeight: 2.07, refCardH: 148, depthScale: 1 });
+
+  assert.ok(zPika < zChar && zChar < zZard && zZard < zSui && zSui < zEntei && zEntei < zGira && zGira < zGyara && zGyara < zWail);
+  assert.ok(Math.abs(zChar / zPika - 0.6 / 0.4) < 0.01);
+  assert.ok(Math.abs(zZard / zChar - 1.7 / 0.6) < 0.01);
+  assert.ok(Math.abs((zGira * 1.45) / (zChar * 1.48) - 4.5 / 0.6) < 0.01);
+  assert.ok(Math.abs(zGyara / zChar - 6.5 / 0.6) < 0.01);
+  assert.ok(computeRealWorldHeightMeters(6.5) === 6.5);
+  assert.ok(computeRealWorldHeightMeters(14.5) > 8);
+
+  const zBenchGira = computeBattleWorldZoom({ heightM: 4.5, rigRefSpan: 1.45, poseWidth: 1.97, poseHeight: 1.35, refCardH: 148, depthScale: 0.98 });
+  assert.ok(zBenchGira > zSui * 2.1, 'Bench Giratina (4.5m) must stay over 2x taller than Active Suicune (2.0m)');
 });
 
 test('pokemon 2D sprite resolution, featured trio limit, and Swiss matte assets verify clean', () => {
@@ -397,7 +617,17 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState
   } = await import('../public/app/views.mjs');
   const { buildFullGameFlowModal, computeDeckFingerprint, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
-  const { createPlaySession, autoSetupPlayer, confirmPlayerSetup, getLegalActions } = await import('../public/app/play-engine.mjs');
+  const {
+    createPlaySession,
+    autoSetupPlayer,
+    confirmPlayerSetup,
+    getLegalActions,
+    ST_SLEEP,
+    ST_PARALYZE,
+    ST_BURN,
+    ST_POISON,
+    ST_CONFUSE
+  } = await import('../public/app/play-engine.mjs');
   const { instantiateFastSim } = await import('../public/battle/fastsim-runtime.mjs');
 
   const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
@@ -426,6 +656,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlaySelectedSlot = uiState.battle.playSelectedSlot;
   const prevPlayInspectCardId = uiState.battle.playInspectCardId;
   const prevPlayCoinDismissedId = uiState.battle.playCoinDismissedId;
+  const prevPlay3DMode = uiState.battle.play3DMode;
+  const prevPlay3DTheme = uiState.battle.play3DTheme;
+  const prevPlayModal3DView = uiState.battle.playModal3DView;
   const prevPlayMenuOpen = uiState.battle.playMenuOpen;
   const prevPlayShowDrawer = uiState.battle.playShowDrawer;
   const prevPlayShowHint = uiState.battle.playShowHint;
@@ -441,13 +674,34 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     state.fastSimFn = await instantiateFastSim(readFileSync(new URL('../public/battle/fastsim.wasm', import.meta.url)));
     state.engineReady = true;
 
-    // 1. Card detail modal renders 0能 badge for 0-cost attack (Magby A4-032) & typed tokens for Dragonite (A1-185)
+    // 1. Card detail modal renders 0能 badge for 0-cost attack (Magby A4-032), typed tokens for Dragonite (A1-185), and 3D showcase for Pokémon only
+    uiState.battle.playModal3DView = 'front';
     const magbyHtml = buildCardDetailModal(state.cardsById.get('A4-032'));
     assert.match(magbyHtml, /cost-zero-badge">0能<\/span>/, '0-cost attack must display 0能 badge');
+    assert.match(magbyHtml, /modal-3d-stage/);
+    assert.match(magbyHtml, /modal-3d-viewport/);
+    assert.match(magbyHtml, /class="modal-3d-glb-canvas" data-glb-slug="magby"/);
+    assert.match(magbyHtml, /modal-3d-pedestal/);
+    assert.match(magbyHtml, /modal-3d-img modal-3d-figure/);
+    assert.match(magbyHtml, /modal-3d-controls/);
+    assert.match(magbyHtml, /data-action="toggle-modal-3d-view" data-id="A4-032" data-view="front"/);
+    assert.match(magbyHtml, /data-action="toggle-modal-3d-view" data-id="A4-032" data-view="back"/);
+    assert.match(magbyHtml, /data-action="modal-3d-spin" aria-pressed="true">自動旋轉<\/button>/);
+    assert.match(magbyHtml, /data-action="modal-3d-anim" data-anim="idle">待機<\/button>/);
+    assert.match(magbyHtml, /sprites\/ani\/magby\.gif/);
+    assert.match(magbyHtml, /class="is-active" type="button" data-action="toggle-modal-3d-view" data-id="A4-032" data-view="front"[^>]*>正面<\/button>/);
+
+    uiState.battle.playModal3DView = 'back';
     const dragonDetailHtml = buildCardDetailModal(state.cardsById.get('A1-185'));
     assert.match(dragonDetailHtml, /assets\/energy\/water\.png/);
     assert.match(dragonDetailHtml, /assets\/energy\/lightning\.png/);
     assert.match(dragonDetailHtml, /assets\/energy\/colorless\.png/);
+    assert.match(dragonDetailHtml, /sprites\/ani-back\/dragonite\.gif/);
+    assert.match(dragonDetailHtml, /class="is-active" type="button" data-action="toggle-modal-3d-view" data-id="A1-185" data-view="back"[^>]*>背面<\/button>/);
+    uiState.battle.playModal3DView = 'front';
+
+    const trainerDetailHtml = buildCardDetailModal(state.cardsById.get('P-A-005'));
+    assert.doesNotMatch(trainerDetailHtml, /modal-3d-stage/, 'Trainer card detail modal must not render 3D Pokémon showcase');
 
     // 2. Deck with missing energy renders warning banner without crashing (both #decks and #battle)
     const mismatchDeck = {
@@ -933,6 +1187,60 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playSession = liveSession;
 
+    // 3D Battlefield markup, standing front/back 3D figures, default swiss theme, status binding & 2D classic fallback
+    assert.equal(prevPlay3DTheme, 'swiss', 'Default 3D arena theme must be swiss');
+    uiState.battle.play3DMode = true;
+    uiState.battle.play3DTheme = 'invalid-fallback-test';
+    const playArena3DHtml = renderBattle();
+    assert.match(playArena3DHtml, /class="play-arena ptcgp-stage is-arena-3d"/);
+    assert.match(playArena3DHtml, /data-arena-theme="swiss"/);
+    assert.match(playArena3DHtml, /id="ptcgp-3d-env-canvas"/);
+    assert.match(playArena3DHtml, /id="ptcgp-3d-models-canvas" class="ptcgp-3d-models-canvas"/);
+    assert.match(playArena3DHtml, /id="ptcgp-3d-vfx-canvas"/);
+    assert.match(playArena3DHtml, /data-glb-slug="[^"]+" data-glb-side="player" data-glb-role="active" data-glb-status=""/);
+    assert.match(playArena3DHtml, /data-glb-slug="[^"]+" data-glb-side="ai" data-glb-role="active" data-glb-status=""/);
+    assert.match(playArena3DHtml, /id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam is-stage-beam"/);
+    assert.equal((playArena3DHtml.match(/id="ptcgp-drag-beam-svg"/g) || []).length, 1, '3D arena must keep exactly one drag beam SVG');
+    assert.match(playArena3DHtml, /ptcgp-3d-topbar/);
+    assert.match(playArena3DHtml, /data-action="play-toggle-3d"/);
+    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="swiss"[^>]*>瑞士球場/);
+    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="park"[^>]*>精靈公園/);
+    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="rock"[^>]*>搖滾舞台/);
+    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="lab"[^>]*>天文基地/);
+    assert.match(playArena3DHtml, /ptcgp-3d-standee is-active is-back/);
+    assert.match(playArena3DHtml, /ptcgp-3d-standee is-active is-front/);
+    assert.match(playArena3DHtml, /ptcgp-3d-shadow/);
+    assert.match(playArena3DHtml, /class="ptcgp-3d-img"/);
+
+    // Status bitmask -> data-glb-status binding for 3D skeletal status animations
+    const prevP0Status = liveSession.board[0][0].status;
+    const prevAiStatus = liveSession.board[1][0].status;
+    liveSession.board[0][0].status = ST_SLEEP | ST_BURN;
+    liveSession.board[1][0].status = ST_PARALYZE | ST_POISON | ST_CONFUSE;
+    const playArenaStatusHtml = renderBattle();
+    assert.match(playArenaStatusHtml, /data-glb-side="player" data-glb-role="active" data-glb-status="sleep,burn"/);
+    assert.match(playArenaStatusHtml, /data-glb-side="ai" data-glb-role="active" data-glb-status="paralyze,poison,confuse"/);
+    liveSession.board[0][0].status = prevP0Status;
+    liveSession.board[1][0].status = prevAiStatus;
+
+    uiState.battle.play3DTheme = 'rock';
+    const playArenaRockHtml = renderBattle();
+    assert.match(playArenaRockHtml, /data-arena-theme="rock"/);
+    assert.match(playArenaRockHtml, /ptcgp-3d-btn ptcgp-3d-theme-btn is-active" type="button" data-action="play-set-3d-theme" data-theme="rock"/);
+
+    uiState.battle.play3DMode = false;
+    const playArena2DHtml = renderBattle();
+    assert.doesNotMatch(playArena2DHtml, /is-arena-3d/);
+    assert.doesNotMatch(playArena2DHtml, /id="ptcgp-3d-env-canvas"/);
+    assert.doesNotMatch(playArena2DHtml, /id="ptcgp-3d-models-canvas"/);
+    assert.doesNotMatch(playArena2DHtml, /id="ptcgp-3d-vfx-canvas"/);
+    assert.doesNotMatch(playArena2DHtml, /data-glb-slug=/);
+    assert.match(playArena2DHtml, /id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam"/);
+    assert.equal((playArena2DHtml.match(/id="ptcgp-drag-beam-svg"/g) || []).length, 1, '2D arena must keep exactly one drag beam SVG');
+    assert.match(playArena2DHtml, /data-action="play-toggle-3d">3D 戰場<\/button>/);
+    uiState.battle.play3DMode = true;
+    uiState.battle.play3DTheme = 'swiss';
+
     assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);
     assert.doesNotMatch(buildPlayDiscardModal(0, liveSession), /\[object Object\]/);
 
@@ -959,6 +1267,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       ['#battle(play-coin-banner)', coinBannerHtml],
       ['#battle(play-slot-pick)', slotPickHtml],
       ['#battle(play-stadium)', stadiumTurnHtml],
+      ['#battle(play-3d)', playArena3DHtml],
+      ['#battle(play-2d)', playArena2DHtml],
+      ['cardDetailModal(pokemon)', magbyHtml],
       ['customDuelReport', sampleCustomDuelReport],
       ['#sources', renderSources()],
       ['collectionToolsModal', buildCollectionToolsModal()],
@@ -1018,6 +1329,9 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSelectedSlot = prevPlaySelectedSlot;
     uiState.battle.playInspectCardId = prevPlayInspectCardId;
     uiState.battle.playCoinDismissedId = prevPlayCoinDismissedId;
+    uiState.battle.play3DMode = prevPlay3DMode;
+    uiState.battle.play3DTheme = prevPlay3DTheme;
+    uiState.battle.playModal3DView = prevPlayModal3DView;
     uiState.battle.playMenuOpen = prevPlayMenuOpen;
     uiState.battle.playShowDrawer = prevPlayShowDrawer;
     uiState.battle.playShowHint = prevPlayShowHint;

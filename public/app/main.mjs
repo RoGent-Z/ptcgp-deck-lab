@@ -17,6 +17,9 @@ import {
   bindCardImageFallback,
   bindFoilEffects,
   esc,
+  getCobblemonModelSpec,
+  getPokemon3DGlbUrls,
+  getPokemonSpriteSlug,
   renderEnergyToken,
   resolveFeaturedPokemon,
   sortDeckEntriesPtcgpDefault
@@ -95,6 +98,8 @@ import {
   resolvePromoteChoice,
   stepAiTurn
 } from './play-engine.mjs';
+import { ARENA_3D_THEMES, attackImpactDelay, syncArena3D } from './arena3d.mjs';
+import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
 import {
   buildAccountModal,
   buildCardDetailModal,
@@ -485,11 +490,78 @@ function showNotice(msg) {
   noticeTimer = setTimeout(() => { noticeEl.textContent = ''; }, 3200);
 }
 
+let activeModalCardId = null;
+let battlefield3dModels = null;
+let battlefield3dCanvas = null;
+let lastBattlefield3dSession = null;
+let lastBattlefield3dFxId = 0;
+let showcase3dModel = null;
+
+function destroyBattlefield3DModels() {
+  if (battlefield3dModels) {
+    try { battlefield3dModels.destroy?.(); } catch {}
+    battlefield3dModels = null;
+  }
+  battlefield3dCanvas = null;
+}
+
+function destroyShowcase3DModel() {
+  if (showcase3dModel) {
+    try { showcase3dModel.destroy?.(); } catch {}
+    showcase3dModel = null;
+  }
+}
+
+function mountShowcase3DModel(card) {
+  destroyShowcase3DModel();
+  if (!card || card.type !== 'pokemon') return;
+  const stageEl = dialogBodyEl.querySelector('.modal-3d-stage');
+  const canvasEl = stageEl?.querySelector('.modal-3d-glb-canvas');
+  if (!stageEl || !canvasEl) return;
+  const cobblemonSpec = getCobblemonModelSpec(card, state.cobblemonMap, state.spriteMap);
+  const urls = getPokemon3DGlbUrls(card, state.model3dMap, state.spriteMap);
+  if (!cobblemonSpec && !urls.length) return;
+  const heightM = state.cobblemonMap?.[getPokemonSpriteSlug(card, state.spriteMap)]?.[1];
+  showcase3dModel = new Showcase3DModel(canvasEl, stageEl, { cobblemonSpec, urls, heightM, autoRotate: true });
+}
+
+async function loadCobblemonModelMap() {
+  try {
+    const res = await fetch('data/cobblemon-models.json');
+    state.cobblemonMap = res.ok ? await res.json() : {};
+  } catch {
+    state.cobblemonMap = {};
+  }
+  if (battlefield3dModels) {
+    battlefield3dModels.setCobblemonMap?.(state.cobblemonMap || {});
+    const shell = document.getElementById('play-arena-shell');
+    if (shell) battlefield3dModels.syncSlots(shell);
+  }
+  return state.cobblemonMap;
+}
+
+async function loadPokemon3DModelMap() {
+  try {
+    const res = await fetch('data/pokemon-3d-models.json');
+    state.model3dMap = res.ok ? await res.json() : {};
+  } catch {
+    state.model3dMap = {};
+  }
+  if (battlefield3dModels) {
+    battlefield3dModels.setModelMap(state.model3dMap || {});
+    const shell = document.getElementById('play-arena-shell');
+    if (shell) battlefield3dModels.syncSlots(shell);
+  }
+  return state.model3dMap;
+}
+
 function openModal(title, html, opts = {}) {
+  destroyShowcase3DModel();
   dialogEl.classList.toggle('is-wide', Boolean(opts.wide));
   dialogTitleEl.textContent = title;
   dialogBodyEl.innerHTML = html;
   bindFoilEffects(dialogBodyEl);
+  bindCardImageFallback(dialogBodyEl);
   if (!dialogEl.open) dialogEl.showModal();
 }
 
@@ -551,6 +623,91 @@ function refreshDraftPanels() {
   if (drawerFabCountEl) drawerFabCountEl.textContent = `${totalDraft}/20`;
 }
 
+function loadArena3DPrefs() {
+  try {
+    const savedMode = localStorage.getItem('pocketlab.play3d.mode');
+    if (savedMode === '0') uiState.battle.play3DMode = false;
+    else if (savedMode === '1') uiState.battle.play3DMode = true;
+    else if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
+    const savedTheme = localStorage.getItem('pocketlab.play3d.theme');
+    if (savedTheme && ARENA_3D_THEMES.some((t) => t.id === savedTheme)) {
+      uiState.battle.play3DTheme = savedTheme;
+    } else {
+      uiState.battle.play3DTheme = 'swiss';
+    }
+  } catch {
+    if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
+    if (!uiState.battle.play3DTheme || !ARENA_3D_THEMES.some((t) => t.id === uiState.battle.play3DTheme)) {
+      uiState.battle.play3DTheme = 'swiss';
+    }
+  }
+}
+
+function syncPlayArena3D() {
+  const shell = document.getElementById('play-arena-shell');
+  const isBattle3D = currentRoute() === 'battle'
+    && uiState.battle.tab === 'play'
+    && Boolean(uiState.battle.playSession)
+    && uiState.battle.play3DMode !== false
+    && Boolean(shell);
+  syncArena3D(shell, {
+    enabled: isBattle3D,
+    theme: uiState.battle.play3DTheme || 'swiss',
+    fxEvents: uiState.battle.playSession?.fxQueue || []
+  });
+  if (!isBattle3D) {
+    destroyBattlefield3DModels();
+    return;
+  }
+  const modelsCanvas = shell.querySelector('#ptcgp-3d-models-canvas');
+  if (!modelsCanvas) {
+    destroyBattlefield3DModels();
+    return;
+  }
+  const activeTheme = uiState.battle.play3DTheme || 'swiss';
+  if (!battlefield3dModels || battlefield3dCanvas !== modelsCanvas) {
+    destroyBattlefield3DModels();
+    battlefield3dCanvas = modelsCanvas;
+    battlefield3dModels = new Battlefield3DModels(modelsCanvas, shell, {
+      cobblemonMap: state.cobblemonMap || {},
+      getCobblemonSpec: (slug, map) => getCobblemonModelSpec(slug, map || state.cobblemonMap, state.spriteMap),
+      modelMap: state.model3dMap || {},
+      getGlbUrls: (slug, map) => getPokemon3DGlbUrls(slug, map || state.model3dMap, state.spriteMap),
+      theme: activeTheme
+    });
+  } else {
+    battlefield3dModels.setCobblemonMap?.(state.cobblemonMap || {});
+    battlefield3dModels.setModelMap(state.model3dMap || {});
+    battlefield3dModels.setTheme?.(activeTheme);
+  }
+  battlefield3dModels.syncSlots(shell);
+
+  const session = uiState.battle.playSession;
+  if (session !== lastBattlefield3dSession) {
+    lastBattlefield3dSession = session;
+    const q = session?.fxQueue || [];
+    lastBattlefield3dFxId = q.length ? q[q.length - 1].id : 0;
+  } else if (Array.isArray(session?.fxQueue)) {
+    for (const ev of session.fxQueue) {
+      if (!ev || ev.id <= lastBattlefield3dFxId) continue;
+      lastBattlefield3dFxId = ev.id;
+      if (ev.kind === 'attack') {
+        const atkSide = ev.attackerSide === 0 ? 'player' : 'ai';
+        const defSide = ev.targetSide === 0 ? 'player' : 'ai';
+        const atkRole = ev.attackerSlot > 0 ? `bench-${ev.attackerSlot - 1}` : 'active';
+        const defRole = ev.targetSlot > 0 ? `bench-${ev.targetSlot - 1}` : 'active';
+        const useSpecial = ['psychic', 'fire', 'water', 'lightning', 'dragon', 'darkness'].includes(ev.energyType);
+        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial);
+        battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType));
+      } else if (ev.kind === 'ko') {
+        const koSide = ev.side === 0 ? 'player' : 'ai';
+        const koRole = ev.slot > 0 ? `bench-${ev.slot - 1}` : 'active';
+        battlefield3dModels?.triggerFaint?.(koSide, koRole);
+      }
+    }
+  }
+}
+
 function syncPtCgpFullscreenClass() {
   const active = currentRoute() === 'battle'
     && uiState.battle.tab === 'play'
@@ -558,6 +715,7 @@ function syncPtCgpFullscreenClass() {
   const isMobilePlay = active && (isAndroidOrMobileEnv() || window.innerWidth <= 959);
   document.body.classList.toggle('is-ptcgp-fullscreen', active);
   document.body.classList.toggle('is-ptcgp-mobile-play', isMobilePlay);
+  document.body.classList.toggle('is-ptcgp-3d', Boolean(active && uiState.battle.play3DMode !== false));
 }
 
 function renderRoute(moveFocus = false) {
@@ -581,6 +739,8 @@ function renderRoute(moveFocus = false) {
 
   mainEl.innerHTML = `<div class="route-stage">${html}</div>`;
   bindFoilEffects(mainEl);
+  bindCardImageFallback(mainEl);
+  syncPlayArena3D();
   if (moveFocus) mainEl.focus({ preventScroll: true });
 }
 
@@ -713,16 +873,30 @@ const ENERGY_BEAM_PALETTE = {
 
 function renderEnergyDragBeam(drag, clientX, clientY) {
   if (!drag || drag.spec.kind !== 'energy') return;
-  const mat = document.querySelector('#play-arena-shell .ptcgp-mat');
-  const svg = mat?.querySelector('#ptcgp-drag-beam-svg') || document.getElementById('ptcgp-drag-beam-svg');
-  if (!mat || !svg) return;
-  const mr = mat.getBoundingClientRect();
-  if (!mr.width || !mr.height) return;
+  const svg = document.getElementById('ptcgp-drag-beam-svg');
+  if (!svg) return;
+  const isStageBeam = svg.classList.contains('is-stage-beam');
   const orbRect = drag.srcEl.getBoundingClientRect();
-  const ox = Math.round(orbRect.left + orbRect.width / 2 - mr.left);
-  const oy = Math.round(orbRect.top + orbRect.height / 2 - mr.top);
-  const tx = Math.round(clientX - mr.left);
-  const ty = Math.round(clientY - mr.top);
+  let ox; let oy; let tx; let ty; let vbW; let vbH;
+  if (isStageBeam) {
+    vbW = Math.max(1, Math.round(window.innerWidth));
+    vbH = Math.max(1, Math.round(window.innerHeight));
+    ox = Math.round(orbRect.left + orbRect.width / 2);
+    oy = Math.round(orbRect.top + orbRect.height / 2);
+    tx = Math.round(clientX);
+    ty = Math.round(clientY);
+  } else {
+    const mat = document.querySelector('#play-arena-shell .ptcgp-mat');
+    if (!mat) return;
+    const mr = mat.getBoundingClientRect();
+    if (!mr.width || !mr.height) return;
+    vbW = Math.round(mr.width);
+    vbH = Math.round(mr.height);
+    ox = Math.round(orbRect.left + orbRect.width / 2 - mr.left);
+    oy = Math.round(orbRect.top + orbRect.height / 2 - mr.top);
+    tx = Math.round(clientX - mr.left);
+    ty = Math.round(clientY - mr.top);
+  }
   const dx = tx - ox;
   const dy = ty - oy;
   const len = Math.hypot(dx, dy);
@@ -734,7 +908,7 @@ function renderEnergyDragBeam(drag, clientX, clientY) {
   const pal = ENERGY_BEAM_PALETTE[eKey] || ENERGY_BEAM_PALETTE.water;
   svg.dataset.energyType = eKey;
   svg.setAttribute('shape-rendering', 'crispEdges');
-  svg.setAttribute('viewBox', `0 0 ${Math.round(mr.width)} ${Math.round(mr.height)}`);
+  svg.setAttribute('viewBox', `0 0 ${vbW} ${vbH}`);
   svg.innerHTML = `
     <path d="${d}" fill="none" stroke="#141414" stroke-width="7" stroke-linecap="square" opacity="1" shape-rendering="crispEdges" />
     <path d="${d}" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="square" opacity="1" shape-rendering="crispEdges" />
@@ -759,11 +933,26 @@ function stopPlayAiLoop() {
 function refreshPlayView() {
   cancelPlayDrag();
   syncPtCgpFullscreenClass();
-  if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
+  if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
+    destroyBattlefield3DModels();
+    return;
+  }
   const shell = document.getElementById('play-arena-shell');
   if (shell) {
+    const prevModelsCanvas = battlefield3dModels && battlefield3dCanvas && shell.contains(battlefield3dCanvas)
+      ? battlefield3dCanvas
+      : null;
     shell.outerHTML = renderPlayArenaSection();
+    const nextShell = document.getElementById('play-arena-shell');
+    if (prevModelsCanvas && nextShell) {
+      const placeholder = nextShell.querySelector('#ptcgp-3d-models-canvas');
+      if (placeholder && placeholder !== prevModelsCanvas) {
+        placeholder.replaceWith(prevModelsCanvas);
+      }
+    }
     bindFoilEffects(mainEl);
+    bindCardImageFallback(mainEl);
+    syncPlayArena3D();
   } else {
     renderRoute();
   }
@@ -881,7 +1070,59 @@ async function handleAction(el) {
   if (action === 'inspect-card') {
     const card = state.cardsById.get(id);
     if (!card) { showNotice('卡庫尚未收錄 ' + id); return; }
+    activeModalCardId = card.id;
+    uiState.battle.playModal3DView = 'front';
     openModal(`${card.name} · ${card.id}`, buildCardDetailModal(card));
+    mountShowcase3DModel(card);
+    return;
+  }
+
+  if (action === 'toggle-modal-3d-view' || action === 'modal-3d-view') {
+    const targetId = el.dataset.id || activeModalCardId;
+    const card = targetId ? state.cardsById.get(targetId) : null;
+    if (!card) return;
+    const nextView = el.dataset.view === 'back' || el.dataset.view === 'front'
+      ? el.dataset.view
+      : (uiState.battle.playModal3DView === 'back' ? 'front' : 'back');
+    uiState.battle.playModal3DView = nextView;
+    const stageEl = dialogBodyEl.querySelector('.modal-3d-stage');
+    if (showcase3dModel && stageEl?.classList.contains('has-glb-model')) {
+      showcase3dModel.setView?.(nextView);
+      stageEl.querySelectorAll('[data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"]').forEach((btn) => {
+        const isSel = btn.dataset.view === nextView;
+        btn.classList.toggle('is-active', isSel);
+        btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+      });
+      const spinBtn = stageEl.querySelector('[data-action="modal-3d-spin"]');
+      if (spinBtn) {
+        spinBtn.classList.remove('is-active');
+        spinBtn.setAttribute('aria-pressed', 'false');
+      }
+      return;
+    }
+    openModal(`${card.name} · ${card.id}`, buildCardDetailModal(card));
+    mountShowcase3DModel(card);
+    return;
+  }
+
+  if (action === 'modal-3d-spin') {
+    const spinning = showcase3dModel?.toggleAutoRotate?.();
+    if (typeof spinning === 'boolean') {
+      el.setAttribute('aria-pressed', spinning ? 'true' : 'false');
+      el.classList.toggle('is-active', spinning);
+    }
+    return;
+  }
+
+  if (action === 'modal-3d-anim') {
+    const order = ['idle', 'attack', 'recoil', 'sleep'];
+    const labels = { idle: '待機', attack: '攻擊', recoil: '受擊', sleep: '睡眠' };
+    const curAnim = String(el.dataset.anim || 'idle');
+    const nextAnim = order[(order.indexOf(curAnim) + 1) % order.length];
+    el.dataset.anim = nextAnim;
+    el.textContent = labels[nextAnim];
+    el.classList.toggle('is-active', nextAnim !== 'idle');
+    showcase3dModel?.playAction?.(nextAnim);
     return;
   }
 
@@ -2222,6 +2463,26 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-toggle-3d') {
+    const nextMode = !(uiState.battle.play3DMode !== false);
+    uiState.battle.play3DMode = nextMode;
+    uiState.battle.playMenuOpen = false;
+    try { localStorage.setItem('pocketlab.play3d.mode', nextMode ? '1' : '0'); } catch {}
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-set-3d-theme') {
+    const theme = String(el.dataset.theme || '').trim();
+    if (ARENA_3D_THEMES.some((t) => t.id === theme)) {
+      uiState.battle.play3DTheme = theme;
+      uiState.battle.playMenuOpen = false;
+      try { localStorage.setItem('pocketlab.play3d.theme', theme); } catch {}
+      refreshPlayView();
+    }
+    return;
+  }
+
   if (action === 'play-toggle-menu') {
     uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
     refreshPlayView();
@@ -2641,7 +2902,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-toggle-3d"], [data-action="play-set-3d-theme"], [data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"], [data-action="modal-3d-spin"], [data-action="modal-3d-anim"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;
@@ -3125,10 +3386,12 @@ dialogBodyEl?.addEventListener('drop', async (e) => {
 document.getElementById('dialog-close')?.addEventListener('click', () => dialogEl.close());
 dialogEl?.addEventListener('click', (e) => { if (e.target === dialogEl) dialogEl.close(); });
 dialogEl?.addEventListener('close', () => {
+  destroyShowcase3DModel();
   stopQrCamera();
   uiState.qrImport.open = false;
   uiState.battle.deepAbortCtrl?.abort();
   uiState.battle.optAbortCtrl?.abort();
+  activeModalCardId = null;
   dialogEl.classList.remove('is-wide');
   dialogBodyEl.innerHTML = '';
 });
@@ -3187,6 +3450,7 @@ async function exportJsonFile(filename, jsonText, noticeMessage) {
 }
 
 async function boot() {
+  loadArena3DPrefs();
   bindCardImageFallback(document);
   populateBottomNav();
   setCloudSyncListener(() => updateChrome(currentRoute()));
@@ -3194,7 +3458,7 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await loadInitialData(false);
+  await Promise.all([loadInitialData(false), loadPokemon3DModelMap(), loadCobblemonModelMap()]);
   renderRoute();
   initCloudSessionAndSync()
     .then((sess) => {

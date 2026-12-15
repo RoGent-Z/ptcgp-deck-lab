@@ -401,7 +401,7 @@ function resolveZoneAttachment(session, side, slot, etype) {
       pushLog(session, side, `「${sl.card.name}」特性造成對手戰鬥寶可夢 ${av} 點傷害！`, 'ability');
       handleActiveKo(session, foe, side, false, 0);
     } else if (av >= 100 && av < 200 && !healingBlocked(board)) {
-      sl.hp = Math.min(sl.maxHp, sl.hp + (av - 100));
+      healSlotWithFx(session, side, slot, av - 100);
     } else if (av === 200 && slot === 0) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
     else if (av === 201) {
       const matches = libs[side].filter((evc) => evc.isPokemon === 1 && evc.stage === sl.card.stage + 1 && evoGroupMatches(evc, sl.card));
@@ -1546,6 +1546,25 @@ function pushLog(session, actor, text, kind = 'info') {
   });
 }
 
+function pushBattleFx(session, ev) {
+  if (!session || !ev) return;
+  if (!Array.isArray(session.fxQueue)) session.fxQueue = [];
+  session.fxQueue.push({ id: ++session.fxSeq, ...ev });
+  if (session.fxQueue.length > 24) {
+    session.fxQueue = session.fxQueue.slice(-24);
+  }
+}
+
+function healSlotWithFx(session, side, slotIdx, amount) {
+  const sl = session?.board?.[side]?.[slotIdx];
+  if (!sl?.occ || amount <= 0) return 0;
+  const before = sl.hp;
+  sl.hp = Math.min(sl.maxHp, sl.hp + amount);
+  const healed = sl.hp - before;
+  if (healed > 0) pushBattleFx(session, { kind: 'heal', side, slot: slotIdx, amount: healed });
+  return healed;
+}
+
 const HAND_LIMIT = 10;
 
 function drawOne(session, p, silent = false) {
@@ -1739,6 +1758,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   }
 
   pushLog(session, winner, `${victim === 0 ? '我方' : 'AI '}戰鬥場「${vCard.name}」昏厥！${winner === 0 ? '玩家' : 'AI'} 獲得 ${gained} 分（總分 ${points[winner]}/3）`, 'ko');
+  pushBattleFx(session, { kind: 'ko', side: victim, slot: 0 });
 
   if (hadRescueScarf && hands[victim].length < 12) hands[victim].push(vCard);
   else recordDiscardCard(session, vCard, victim);
@@ -1797,6 +1817,7 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
     if (vCard.type2Code < 10) session.koLastTurnTypeMask[victim] |= (1 << vCard.type2Code);
   }
   pushLog(session, winner, `${victim === 0 ? '我方' : 'AI '}備戰區「${vCard.name}」昏厥！${winner === 0 ? '玩家' : 'AI'} 獲得 ${gained} 分`, 'ko');
+  pushBattleFx(session, { kind: 'ko', side: victim, slot: slotS });
 
   if (byAttack && hasTool(vSlot, 27) && hands[victim].length < 12) hands[victim].push(vCard);
   else recordDiscardCard(session, vCard, victim);
@@ -2080,7 +2101,9 @@ export function createPlaySession({
     hadCantA2: false,
     aiStepsTaken: 0,
     logs: [],
-    logSeq: 0
+    logSeq: 0,
+    fxQueue: [],
+    fxSeq: 0
   };
 
   pushLog(session, -1, `對戰準備開始（${session.firstPlayer === 0 ? '玩家先攻' : 'AI 先攻'}）`, 'setup');
@@ -3121,6 +3144,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.turnPlaced = session.turn;
   sl.abilityUsedTurn = null;
   pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${prevName}」進化成「${evoCard.name}」！`, 'evolve');
+  pushBattleFx(session, { kind: 'evolve', side, slot: slotIdx });
 
   syncDynamicHpAuras(session, side);
   sl.hp = sl.maxHp - dmgTaken;
@@ -3252,14 +3276,14 @@ function resolveEvolutionAbility(session, side, slotIdx, evoCard) {
           onEachPick: (sess, pickedSlot) => {
             const tgt = sess.board[0][pickedSlot];
             if (tgt?.occ) {
-              tgt.hp = Math.min(tgt.maxHp, tgt.hp + 60);
+              healSlotWithFx(sess, 0, pickedSlot, 60);
               pushLog(sess, 0, `「${evoCard.name}」為「${tgt.card.name}」回復 60 HP`, 'heal');
             }
           }
         };
       } else {
         const ts = cand[0];
-        session.board[side][ts].hp = Math.min(session.board[side][ts].maxHp, session.board[side][ts].hp + 60);
+        healSlotWithFx(session, side, ts, 60);
         pushLog(session, side, `「${evoCard.name}」為「${session.board[side][ts].card.name}」回復 60 HP`, 'heal');
       }
     }
@@ -3427,8 +3451,7 @@ export function applyPlayAction(session, side, action) {
         } else if (c.abVal === 3 && !healBlocked && board[side][0].occ && hasType(board[side][0].card, 0)
             && board[side][0].hp < board[side][0].maxHp) {
           offerOptionalAbility(session, side, c, sess => {
-            const target = sess.board[side][0];
-            target.hp = Math.min(target.maxHp, target.hp + 20);
+            healSlotWithFx(sess, side, 0, 20);
           });
         } else if (c.abVal === 4 && side === 0 && hands[foe].length) {
           offerOptionalAbility(session, side, c, sess => {
@@ -3534,29 +3557,29 @@ export function applyPlayAction(session, side, action) {
       } else if (op === 14) {
         const amt = val & 0xff, mode = (val >>> 8) & 0xff;
         if (mode === 0 && !healBlocked && board[side][0].occ) {
-          board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + amt);
+          healSlotWithFx(session, side, 0, amt);
         } else if (mode === 1 && !healBlocked) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
-          if (ts != null && board[side][ts]?.occ) board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + amt);
+          if (ts != null && board[side][ts]?.occ) healSlotWithFx(session, side, ts, amt);
         } else if (mode === 2 && !healBlocked) {
           const tf = (val >>> 16) & 0xff;
-          for (let s = 0; s < 4; s++) if (board[side][s].occ && (tf === 255 || hasType(board[side][s].card, tf))) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + amt);
+          for (let s = 0; s < 4; s++) if (board[side][s].occ && (tf === 255 || hasType(board[side][s].card, tf))) healSlotWithFx(session, side, s, amt);
         } else if (mode === 3 && !healBlocked) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => board[side][k].occ && isEx(board[side][k].card) && board[side][k].energy > 0 && board[side][k].hp < board[side][k].maxHp);
           if (ts != null && board[side][ts]?.occ && board[side][ts].energy > 0) {
-            board[side][ts].hp = Math.min(board[side][ts].maxHp, board[side][ts].hp + 60);
+            healSlotWithFx(session, side, ts, 60);
             discardRandomEnergy(session, [side], 1, board[side][ts]);
             syncDynamicHpAuras(session, side);
           }
         } else if (mode === 4 && board[side][0].occ && action.boardSlot > 0) {
           const mv = Math.max(0, Math.min(board[side][0].maxHp - board[side][0].hp, 30));
-          board[side][0].hp += mv; sl.hp -= mv;
+          healSlotWithFx(session, side, 0, mv); sl.hp -= mv;
           if (sl.hp <= 0) handleBenchKo(session, side, foe, action.boardSlot, false);
         } else if (mode === 5) {
           const ts = action.targetSlot != null ? action.targetSlot : [0, 1, 2, 3].find((k) => k !== action.boardSlot && board[side][k].occ && board[side][k].hp < board[side][k].maxHp);
           if (ts != null && ts !== action.boardSlot && board[side][ts]?.occ) {
             const mv = Math.max(0, board[side][ts].maxHp - board[side][ts].hp);
-            board[side][ts].hp += mv; sl.hp -= mv;
+            healSlotWithFx(session, side, ts, mv); sl.hp -= mv;
             if (sl.hp <= 0) {
               if (action.boardSlot === 0) handleActiveKo(session, side, foe, false, 0);
               else handleBenchKo(session, side, foe, action.boardSlot, false);
@@ -3973,12 +3996,12 @@ export function applyPlayAction(session, side, action) {
         }
       } else if (c.trnKind === 2) {
         if (sub === 3 && !healBlocked) {
-          for (let s = 0; s < 4; s++) if (board[side][s].occ && slotEnergyCount(board[side][s], 2) > 0) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 40);
+          for (let s = 0; s < 4; s++) if (board[side][s].occ && slotEnergyCount(board[side][s], 2) > 0) healSlotWithFx(session, side, s, 40);
         } else if (sub === 6 && board[side][0].occ) board[side][0].status &= ~ST_SPECIAL_MASK;
-        else if (sub === 7 && board[side][0].occ) { if (!healBlocked) board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 10); cureOneRandomStatus(board[side][0], session.rng); }
+        else if (sub === 7 && board[side][0].occ) { if (!healBlocked) healSlotWithFx(session, side, 0, 10); cureOneRandomStatus(board[side][0], session.rng); }
         else if (sub === 8) {
           if (!healBlocked && board[side][0].occ) {
-            board[side][0].hp = Math.min(board[side][0].maxHp, board[side][0].hp + 20);
+            healSlotWithFx(session, side, 0, 20);
           }
           resolveCoinBatchWithReroll(session, { actor: side, sourceName: c.name, count: 1, rerollKind: gholdengoKind }, (flips) => {
             if (flips[0] && hands[side].length < 12) {
@@ -3994,7 +4017,7 @@ export function applyPlayAction(session, side, action) {
             resolveCoinBatchWithReroll(session, { actor: side, sourceName: c.name, untilTails: true, maxFlips: 8, rerollKind: gholdengoKind }, (flips) => {
               const h = flips.filter(Boolean).length * 20;
               if (h > 0 && board[side][tgt]?.occ) {
-                board[side][tgt].hp = Math.min(board[side][tgt].maxHp, board[side][tgt].hp + h);
+                healSlotWithFx(session, side, tgt, h);
                 pushLog(session, side, `「${c.name}」為「${board[side][tgt].card.name}」回復了 ${h} HP`, 'heal');
               }
             });
@@ -4014,7 +4037,7 @@ export function applyPlayAction(session, side, action) {
                   if (!healingBlocked(sess.board)) {
                     for (let s = 0; s < 4; s++) {
                       if (sess.board[0][s].occ && isEeveeEvo(sess.board[0][s].card)) {
-                        sess.board[0][s].hp = Math.min(sess.board[0][s].maxHp, sess.board[0][s].hp + 20);
+                        healSlotWithFx(sess, 0, s, 20);
                       }
                     }
                     pushLog(sess, 0, `「${c.name}」回復了所有伊布進化形 20 HP`, 'heal');
@@ -4030,7 +4053,7 @@ export function applyPlayAction(session, side, action) {
           } else {
             const anyDmg = board[side].some((x) => x.occ && isEeveeEvo(x.card) && x.hp < x.maxHp);
             if (anyDmg && !healBlocked) {
-              for (let s = 0; s < 4; s++) if (board[side][s].occ && isEeveeEvo(board[side][s].card)) board[side][s].hp = Math.min(board[side][s].maxHp, board[side][s].hp + 20);
+              for (let s = 0; s < 4; s++) if (board[side][s].occ && isEeveeEvo(board[side][s].card)) healSlotWithFx(session, side, s, 20);
             } else session.eeveeBoost += 10;
           }
         } else if (sub === 16) {
@@ -4039,7 +4062,7 @@ export function applyPlayAction(session, side, action) {
             : [0, 1, 2, 3].find((s) => board[side][s].occ && board[side][s].hp < board[side][s].maxHp && matchesTrnHashes(board[side][s].card, c.trnH1, c.trnH2));
           if (tgt != null && board[side][tgt]?.occ && board[side][tgt].hp < board[side][tgt].maxHp) {
             const mv = Math.min(40, board[side][tgt].maxHp - board[side][tgt].hp);
-            board[side][tgt].hp += mv;
+            healSlotWithFx(session, side, tgt, mv);
             if (board[foe][0].occ) { board[foe][0].hp -= mv; handleActiveKo(session, foe, side, false, 0); }
             pushLog(session, side, `「${c.name}」將「${board[side][tgt].card.name}」的 ${mv} 點傷害轉移至對手戰鬥寶可夢！`, 'effect');
           }
@@ -4060,7 +4083,7 @@ export function applyPlayAction(session, side, action) {
           if (tgt != null && board[side][tgt]?.occ) {
             if (!healBlocked) {
               const h = Math.min(c.trnVal || 20, board[side][tgt].maxHp);
-              board[side][tgt].hp = Math.min(board[side][tgt].maxHp, board[side][tgt].hp + h);
+              healSlotWithFx(session, side, tgt, h);
               if (sub === 10) discardRandomEnergy(session, [side], 1, board[side][tgt]);
               else if (sub === 11) discardSlotTypedE(session, side, board[side][tgt], 4, 2);
               else if (sub === 12) discardSlotAllE(session, side, board[side][tgt]);
@@ -4648,6 +4671,7 @@ export function applyPlayAction(session, side, action) {
       slotAddE(sl, action.etype, 1);
       syncDynamicHpAuras(session, side);
       cureImmuneStatuses(session, side);
+      pushBattleFx(session, { kind: 'energy', side, slot: action.boardSlot, energyType: ENERGY_KEYS[action.etype] || 'colorless' });
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}為「${sl.card.name}」附著了 1 顆[${ENERGY_ZH[action.etype]}]能量`, 'energy');
       if (action.boardSlot === 0 && (sl.status & ST_ATTACH_SLEEP)) applyStatus(board, side, 0, ST_SLEEP, session.stadium, session.turn, false);
       resolveZoneAttachment(session, side, action.boardSlot, action.etype);
@@ -5032,6 +5056,10 @@ function executeAttackAction(session, cur, foe, action) {
     const ignEff = (af & AF_IGNORE_EFFECTS) !== 0;
     const b0 = av1 & 0xff, b1 = (av1 >>> 8) & 0xff, b2 = (av1 >>> 16) & 0xff;
     const benchBonus = calcBenchDmgBonus(session, cur);
+    const atkEnergyKey = ENERGY_KEYS[atkC.typeCode] || 'colorless';
+    const curBenchSlots = [1, 2, 3].filter((s) => board[cur][s]?.occ);
+    let emittedBenchAttackFx = false;
+    let activeHitDmgTotal = 0;
     const hitOpponentBench = (index, amount) => {
       const sl = board[foe][index];
       if (!sl?.occ || index === 0 || amount <= 0) return 0;
@@ -5053,6 +5081,20 @@ function executeAttackAction(session, cur, foe, action) {
         }
       }
       sl.hp -= dealt;
+      if (dealt > 0) {
+        emittedBenchAttackFx = true;
+        pushBattleFx(session, {
+          kind: 'attack',
+          attackerSide: cur,
+          attackerSlot: 0,
+          targetSide: foe,
+          targetSlot: index,
+          energyType: atkEnergyKey,
+          damage: dealt,
+          benchSlots: curBenchSlots,
+          moveName: action.name || ''
+        });
+      }
       return dealt;
     };
 
@@ -5093,6 +5135,7 @@ function executeAttackAction(session, cur, foe, action) {
         board[foe][0].hp -= dFinal;
         board[foe][0].status |= ST_DAMAGED_LAST;
         activeTookDmg = true;
+        activeHitDmgTotal += dFinal;
       }
       return dFinal;
     };
@@ -5262,6 +5305,7 @@ function executeAttackAction(session, cur, foe, action) {
               const sd = effEnergy(sess.board, 1, ts, stadium, turn) * b1;
               if (ts === 0) {
                 const dealt = applyProtectedActiveHit(sd);
+                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
                 pushLog(sess, 0, `對對手「${sess.board[1][0].card.name}」造成 ${dealt} 點傷害！`, 'attack');
                 handleActiveKo(sess, 1, 0, true, extraPt);
               } else {
@@ -5322,6 +5366,7 @@ function executeAttackAction(session, cur, foe, action) {
               if (!sess.board[1][ts]?.occ) return;
               if (ts === 0) {
                 const dealt = applyProtectedActiveHit(b1);
+                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
                 pushLog(sess, 0, `對對手「${sess.board[1][0].card.name}」造成 ${dealt} 點傷害！`, 'attack');
                 handleActiveKo(sess, 1, 0, true, extraPt);
               } else {
@@ -5367,6 +5412,7 @@ function executeAttackAction(session, cur, foe, action) {
             if (!sess.board[1][ts]?.occ) return;
             swapActiveWithBench(sess.board, 1, ts);
             const dealt = applyProtectedActiveHit(b1, { usePassiveMods: true, addNextMod: curNextMod });
+            pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
             pushLog(sess, 0, `將對手「${sess.board[1][0].card.name}」拉上場並造成 ${dealt} 點傷害！`, 'attack');
             handleActiveKo(sess, 1, 0, true, extraPt);
           }
@@ -5423,6 +5469,7 @@ function executeAttackAction(session, cur, foe, action) {
       } else if (session.pendingPromoteSide === foe && session.points[cur] < 3 && atkSlot.hp > 0) {
         session.afterPromotionHit = () => {
           const hit = applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
+          pushBattleFx(session, { kind: 'attack', attackerSide: cur, attackerSlot: 0, targetSide: foe, targetSlot: 0, energyType: atkEnergyKey, damage: hit, benchSlots: curBenchSlots, moveName: action.name || '' });
           pushLog(session, cur, '「' + action.name + '」第 2 擊造成 ' + hit + ' 點傷害！', 'attack');
           reactToActiveHit();
           settleAttackKnockouts();
@@ -5431,6 +5478,19 @@ function executeAttackAction(session, cur, foe, action) {
     }
 
     pushLog(session, cur, `${cur === 0 ? '你' : 'AI '}的「${atkC.name}」使用「${action.name}」${totalDmg > 0 ? `，造成 ${totalDmg} 點傷害！` : ''}`, 'attack');
+    if (directActive || activeHitDmgTotal > 0 || !emittedBenchAttackFx) {
+      pushBattleFx(session, {
+        kind: 'attack',
+        attackerSide: cur,
+        attackerSlot: 0,
+        targetSide: foe,
+        targetSlot: 0,
+        energyType: atkEnergyKey,
+        damage: emittedBenchAttackFx ? activeHitDmgTotal : totalDmg,
+        benchSlots: curBenchSlots,
+        moveName: action.name || ''
+      });
+    }
 
     reactToActiveHit();
 
@@ -5738,9 +5798,9 @@ function executeAttackAction(session, cur, foe, action) {
         const h = amtRaw === 999 ? totalDmg : amtRaw;
         if (h > 0) {
           if (mode === 0 || (mode === 6 && board[foe][0].occ && (board[foe][0].status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)))) {
-            atkSlot.hp = Math.min(atkSlot.maxHp, atkSlot.hp + h);
+            healSlotWithFx(session, cur, 0, h);
           } else if (mode === 5) {
-            resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[cur][0].occ) board[cur][0].hp = Math.min(board[cur][0].maxHp, board[cur][0].hp + h); });
+            resolvePostCoins({ count: 1 }, (fl) => { if (fl[0] && board[cur][0].occ) healSlotWithFx(session, cur, 0, h); });
           } else if (mode === 1 || mode === 2) {
             const scanSlots = mode === 1 ? [0, 1, 2, 3] : [1, 2, 3];
             const cand = scanSlots.filter((k) => board[cur][k].occ && board[cur][k].hp < board[cur][k].maxHp);
@@ -5758,24 +5818,24 @@ function executeAttackAction(session, cur, foe, action) {
                 selectedSlots: [],
                 onEachPick: (sess, ts) => {
                   if (sess.board[0][ts]?.occ) {
-                    sess.board[0][ts].hp = Math.min(sess.board[0][ts].maxHp, sess.board[0][ts].hp + h);
+                    healSlotWithFx(sess, 0, ts, h);
                     pushLog(sess, 0, `為「${sess.board[0][ts].card.name}」回復 ${h} HP`, 'heal');
                   }
                 }
               };
             } else if (cand.length > 0) {
-              board[cur][cand[0]].hp = Math.min(board[cur][cand[0]].maxHp, board[cur][cand[0]].hp + h);
+              healSlotWithFx(session, cur, cand[0], h);
             }
           } else if (mode === 3) {
             for (let s = 0; s < 4; s++) {
               if (board[cur][s].occ && (p2Heal !== 1 || aet >= 8 || hasType(board[cur][s].card, aet))) {
-                board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h);
+                healSlotWithFx(session, cur, s, h);
               }
             }
           } else if (mode === 4) {
             for (let s = 1; s < 4; s++) {
               if (board[cur][s].occ && (p2Heal !== 2 || board[cur][s].card.stage === 0)) {
-                board[cur][s].hp = Math.min(board[cur][s].maxHp, board[cur][s].hp + h);
+                healSlotWithFx(session, cur, s, h);
               }
             }
           }
@@ -6638,10 +6698,12 @@ export function applyPlayerEnergyPick(session, slotIdx) {
     if (srcSlot?.occ && srcSlot.energy > 0) {
       const moved = item.random ? moveRandomEnergy(session, srcSlot, sl, item.count)
         : slotMoveTypedE(srcSlot, sl, item.moveEtype ?? item.etype, item.count);
+      if (moved > 0) pushBattleFx(session, { kind: 'energy', side: 0, slot: slotIdx, energyType: ENERGY_KEYS[item.etype] || 'colorless' });
       pushLog(session, 0, `你透過「${srcName}」將 ${moved} 顆能量改附給「${sl.card.name}」`, 'energy');
     }
   } else {
     slotAddE(sl, item.etype, item.count);
+    pushBattleFx(session, { kind: 'energy', side: 0, slot: slotIdx, energyType: ENERGY_KEYS[item.etype] || 'colorless' });
     pushLog(session, 0, `你透過「${srcName}」為「${sl.card.name}」附著了 ${item.count} 顆[${ENERGY_ZH[item.etype] || '無'}]能量`, 'energy');
   }
   syncDynamicHpAuras(session, 0);

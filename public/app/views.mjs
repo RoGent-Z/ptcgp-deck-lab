@@ -1,3 +1,4 @@
+import { computeOfficialHeightScale } from './pokemon3d.mjs';
 import {
   ATTACK_DAMAGE_SPECIAL_GROUPS,
   deckFingerprint,
@@ -35,6 +36,7 @@ import {
   renderDeckMiniSlot,
   renderDeckShowcase,
   renderEnergyToken,
+  renderPokemon3DFigure,
   renderPokemonSprites,
   resolveFeaturedPokemon,
   resolveType,
@@ -193,6 +195,9 @@ export const uiState = {
     playSelectedSlot: null,
     playInspectCardId: null,
     playCoinDismissedId: null,
+    play3DMode: true,
+    play3DTheme: 'swiss',
+    playModal3DView: 'front',
     playAbortCtrl: null,
     playAiBusy: false
   },
@@ -1504,10 +1509,33 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
     }
   }
 
+  const glbSlug = getPokemonSpriteSlug(rawCard, state.spriteMap);
+  const heightM = state.cobblemonMap?.[glbSlug]?.[1];
+  const glbStatusList = [];
+  if (slot.status & (ST_SLEEP | ST_DEEP_SLEEP)) glbStatusList.push('sleep');
+  if (slot.status & ST_PARALYZE) glbStatusList.push('paralyze');
+  if (slot.status & ST_BURN) glbStatusList.push('burn');
+  if (slot.status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) glbStatusList.push('poison');
+  if (slot.status & ST_CONFUSE) glbStatusList.push('confuse');
+  const glbStatuses = glbStatusList.join(',');
+  const glbAttrs = (uiState.battle.play3DMode !== false && glbSlug)
+    ? `data-glb-slug="${esc(glbSlug)}" data-glb-side="${side === 0 ? 'player' : 'ai'}" data-glb-role="${isActive ? 'active' : `bench-${slotIdx - 1}`}" data-glb-status="${esc(glbStatuses)}"`
+    : '';
+
+  const figHtml = renderPokemon3DFigure(rawCard, state.spriteMap, {
+    view: side === 0 ? 'back' : 'front',
+    cls: 'ptcgp-3d-img',
+    alt: slot.card.name || rawCard?.name || roleLabel
+  });
+  const standeeHtml = figHtml
+    ? `<div class="ptcgp-3d-standee ${isActive ? 'is-active' : 'is-bench'} ${side === 0 ? 'is-back' : 'is-front'}" style="--figure-size:${computeOfficialHeightScale(heightM)}" aria-hidden="true"><span class="ptcgp-3d-shadow"></span>${figHtml}</div>`
+    : '';
+
   return `
     <div
       class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${hasUsableAbility ? 'has-ability' : ''} ${dragAttrs ? 'is-draggable' : ''}"
       data-card-id="${esc(slot.card.cardId)}"
+      ${glbAttrs}
       ${dropZoneAttrs}
       ${actionAttr}
       ${dragAttrs}
@@ -1516,6 +1544,10 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
       aria-label="${esc(slot.card.name || rawCard?.name || roleLabel)}"
     >
       ${renderCardImgTag(rawCard, 'ptcgp-slot-art', { eager: true })}
+      ${standeeHtml}
+      ${glbAttrs && !energyHtml && !toolHtml && !statusHtml && !abilityPillHtml
+        ? `<span class="ptcgp-model-name" aria-hidden="true">${esc(slot.card.name || rawCard?.name || '')}</span>`
+        : ''}
       <div class="ptcgp-hp-badge">
         <strong class="ptcgp-hp-num">${Math.max(0, slot.hp)}</strong>
         <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
@@ -2089,8 +2121,26 @@ export function renderPlayArenaSection() {
                     : (s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合'))))));
   const horizonRibbonTone = s.phase === 'setup' ? 'is-setup' : (s.cur === 0 ? 'is-me' : 'is-ai');
 
+  const is3D = uiState.battle.play3DMode !== false;
+  const arena3DThemes = [
+    { id: 'swiss', label: '瑞士球場' },
+    { id: 'park', label: '精靈公園' },
+    { id: 'rock', label: '搖滾舞台' },
+    { id: 'lab', label: '天文基地' }
+  ];
+  const arenaTheme = arena3DThemes.some((t) => t.id === uiState.battle.play3DTheme) ? uiState.battle.play3DTheme : 'swiss';
+  const topbar3dHtml = is3D
+    ? `
+      <div class="ptcgp-3d-topbar" role="toolbar" aria-label="3D 戰場控制">
+        ${arena3DThemes.map((t) => `<button class="ptcgp-3d-btn ptcgp-3d-theme-btn ${arenaTheme === t.id ? 'is-active' : ''}" type="button" data-action="play-set-3d-theme" data-theme="${esc(t.id)}" aria-pressed="${arenaTheme === t.id ? 'true' : 'false'}">${esc(t.label)}</button>`).join('')}
+      </div>
+    `
+    : '';
+
   return `
-    <div class="play-arena ptcgp-stage" id="play-arena-shell">
+    <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-arena-theme="${esc(arenaTheme)}">
+      ${is3D ? '<canvas id="ptcgp-3d-env-canvas" class="ptcgp-3d-env-canvas" aria-hidden="true"></canvas>' : ''}
+      ${topbar3dHtml}
       <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
         <aside class="panel play-left-rail">
           <div class="play-inspector" id="play-inspector-body">${renderPlayInspectorBody()}</div>
@@ -2098,7 +2148,7 @@ export function renderPlayArenaSection() {
         </aside>
 
         <section class="ptcgp-mat play-board" data-drop-zone="field">
-          <svg id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam" aria-hidden="true"></svg>
+          ${is3D ? '' : '<svg id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam" aria-hidden="true"></svg>'}
 
           <!-- AI 頂端邊角：左上能量盤 / 頂中扇形手牌背面 / 右上 HUD 記分標籤 -->
           <div class="ptcgp-opp-ez" data-energy-type="${esc(aiCurEnergyKey || aiNextEnergyKey || 'colorless')}" title="AI 能量區" aria-label="AI 能量區">
@@ -2212,6 +2262,8 @@ export function renderPlayArenaSection() {
               ${uiState.battle.playMenuOpen ? `
                 <div class="ptcgp-menu-pop" role="menu">
                   <button class="ptcgp-menu-item ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer" role="menuitem">戰報 (${s.logs.length})</button>
+                  <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '切換 2D 經典' : '切換 3D 戰場'}</button>
+                  ${is3D ? arena3DThemes.map((t) => `<button class="ptcgp-menu-item ${arenaTheme === t.id ? 'is-on' : ''}" type="button" data-action="play-set-3d-theme" data-theme="${esc(t.id)}" role="menuitem">場景：${esc(t.label)}</button>`).join('') : ''}
                   <button class="ptcgp-menu-item ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint" role="menuitem">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
                   ${uiState.battle.playShowHint && recommended ? `
                     <button class="ptcgp-menu-item is-accent" type="button" data-action="play-run-recommended" role="menuitem">執行建議：${esc(recommended.label)}</button>
@@ -2267,6 +2319,7 @@ export function renderPlayArenaSection() {
               <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
             </div>
             <div class="play-rail-actions" role="group" aria-label="對戰操作">
+              <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '2D 經典' : '3D 戰場'}</button>
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">重開</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
@@ -2282,6 +2335,7 @@ export function renderPlayArenaSection() {
           <ol class="play-log-list">${logsHtml}</ol>
         </aside>
       </div>
+      ${is3D ? '<canvas id="ptcgp-3d-models-canvas" class="ptcgp-3d-models-canvas" aria-hidden="true"></canvas><canvas id="ptcgp-3d-vfx-canvas" class="ptcgp-3d-vfx-canvas" aria-hidden="true"></canvas><svg id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam is-stage-beam" aria-hidden="true"></svg>' : ''}
     </div>
   `;
 }
@@ -2841,9 +2895,33 @@ export function buildCardDetailModal(card) {
     </div>
   `).join('');
 
+  const modal3DView = uiState.battle.playModal3DView === 'back' ? 'back' : 'front';
+  const modal3DSlug = card.type === 'pokemon' ? getPokemonSpriteSlug(card, state.spriteMap) : '';
+  const modal3DFig = card.type === 'pokemon'
+    ? renderPokemon3DFigure(card, state.spriteMap, { view: modal3DView, cls: 'modal-3d-img modal-3d-figure', alt: card.name })
+    : '';
+  const modal3DStageHtml = modal3DFig
+    ? `
+      <div class="modal-3d-stage" data-view="${esc(modal3DView)}">
+        <div class="modal-3d-viewport">
+          ${modal3DSlug ? `<canvas class="modal-3d-glb-canvas" data-glb-slug="${esc(modal3DSlug)}" width="340" height="270" aria-label="${esc(card.name)} 3D 模型"></canvas>` : ''}
+          ${modal3DFig}
+          <div class="modal-3d-pedestal" aria-hidden="true"></div>
+        </div>
+        <div class="modal-3d-controls" role="group" aria-label="視角切換">
+          <button class="${modal3DView === 'front' ? 'is-active' : ''}" type="button" data-action="toggle-modal-3d-view" data-id="${esc(card.id)}" data-view="front" aria-pressed="${modal3DView === 'front' ? 'true' : 'false'}">正面</button>
+          <button class="${modal3DView === 'back' ? 'is-active' : ''}" type="button" data-action="toggle-modal-3d-view" data-id="${esc(card.id)}" data-view="back" aria-pressed="${modal3DView === 'back' ? 'true' : 'false'}">背面</button>
+          <button class="is-active" type="button" data-action="modal-3d-spin" aria-pressed="true">自動旋轉</button>
+          <button class="btn-mini modal-3d-btn" type="button" data-action="modal-3d-anim" data-anim="idle">待機</button>
+        </div>
+      </div>
+    `
+    : '';
+
   return `
-    <div class="modal-card-layout">
+    <div class="modal-card-layout ${modal3DStageHtml ? 'has-3d-stage' : ''}">
       <div class="modal-card-preview">${renderCardFace(card, { showDeckAction: false, hiRes: true })}</div>
+      ${modal3DStageHtml}
       <div class="modal-card-info">
         <p class="desc">系列：<b>${esc(card.set)} ${esc(card.setName || '')}</b> · 卡包：${esc(card.pack || '—')} · 稀有度：${esc(card.rarity || '—')}</p>
         ${pokeTagsHtml}
