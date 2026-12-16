@@ -1864,7 +1864,7 @@ function resolveDiscardCenter(shellEl, canvasRect, side) {
     : { x: canvasRect.width * 0.22, y: canvasRect.height * 0.26 };
 }
 
-// --- Authentic Sprite & Animated Flipbook VFX Loader (Showdown + Cobblemon) ---
+// --- Authentic Bundled Battle VFX Sprite Loader ---
 
 const VFX_SPRITE_FILES = {
   fireball: 'fireball.png',

@@ -18,14 +18,6 @@ import {
   resolveFeaturedPokemon,
   sortDeckEntriesPtcgpDefault
 } from '../public/app/cardface.mjs';
-import {
-  getPokemon3DGlbUrls,
-  getPokemon3DModelUrls,
-  POKEMON_3D_CDN_BASE,
-  POKEMON_3D_RAW_BASE,
-  renderPokemon3DFigure,
-  toShowdownSpriteId
-} from '../public/app/legacy3d.mjs';
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
 import {
   computeBattleWorldZoom,
@@ -80,75 +72,7 @@ test('cardface renders pokemon, dual-type foil, and official energy icon without
   assert.match(lazyImg, /loading="lazy"/);
 });
 
-test('cardface 3D animated sprite IDs, front/back URLs, and standee figure markup', () => {
-  assert.equal(toShowdownSpriteId('pikachu'), 'pikachu');
-  assert.equal(toShowdownSpriteId('ho-oh'), 'hooh');
-  assert.equal(toShowdownSpriteId('mr-mime'), 'mrmime');
-  assert.equal(toShowdownSpriteId('mr-mime-galar'), 'mrmime-galar');
-  assert.equal(toShowdownSpriteId('tapu-koko'), 'tapukoko');
-  assert.equal(toShowdownSpriteId('chien-pao'), 'chienpao');
-  assert.equal(toShowdownSpriteId('flutter-mane'), 'fluttermane');
-  assert.equal(toShowdownSpriteId('iron-hands'), 'ironhands');
-  assert.equal(toShowdownSpriteId('roaring-moon'), 'roaringmoon');
-  assert.equal(toShowdownSpriteId('charizard-mega-y'), 'charizard-megay');
-  assert.equal(toShowdownSpriteId('charizard-mega-x'), 'charizard-megax');
-  assert.equal(toShowdownSpriteId('necrozma-dawn-wings'), 'necrozma-dawnwings');
-  assert.equal(toShowdownSpriteId('necrozma-dusk-mane'), 'necrozma-duskmane');
-  assert.equal(toShowdownSpriteId('oricorio-pom-pom'), 'oricorio-pompom');
-  assert.equal(toShowdownSpriteId('oricorio-pa-u'), 'oricorio-pau');
-  assert.equal(toShowdownSpriteId('nidoran-f'), 'nidoran-f');
-  assert.equal(toShowdownSpriteId('sandy-shocks'), 'sandyshocks');
-  assert.equal(toShowdownSpriteId('wormadam-sandy'), 'wormadam-sandy');
-
-  const frontUrls = getPokemon3DModelUrls({ type: 'pokemon', nameEn: 'Mega Charizard Y ex' }, null, 'front');
-  assert.deepEqual(frontUrls, [
-    'https://play.pokemonshowdown.com/sprites/ani/charizard-megay.gif',
-    'https://play.pokemonshowdown.com/sprites/gen5ani/charizard-megay.gif',
-    'assets/pokemon/charizard-mega-y.png'
-  ]);
-
-  const backUrls = getPokemon3DModelUrls({ type: 'pokemon', nameEn: 'Ho-Oh ex' }, null, 'back');
-  assert.deepEqual(backUrls, [
-    'https://play.pokemonshowdown.com/sprites/ani-back/hooh.gif',
-    'https://play.pokemonshowdown.com/sprites/ani/hooh.gif',
-    'https://play.pokemonshowdown.com/sprites/gen5ani-back/hooh.gif',
-    'assets/pokemon/ho-oh.png'
-  ]);
-
-  assert.deepEqual(getPokemon3DModelUrls({ type: 'trainer', nameEn: "Professor's Research" }), []);
-
-  const figHtml = renderPokemon3DFigure({ type: 'pokemon', nameEn: 'Pikachu ex' }, null, { view: 'back', cls: 'ptcgp-3d-img', alt: '皮卡丘' });
-  assert.match(figHtml, /class="ptcgp-3d-img"/);
-  assert.match(figHtml, /src="https:\/\/play\.pokemonshowdown\.com\/sprites\/ani-back\/pikachu\.gif"/);
-  assert.match(figHtml, /data-fallbacks="[^"]*assets\/pokemon\/pikachu\.png"/);
-  assert.match(figHtml, /referrerpolicy="no-referrer"/);
-  assert.doesNotMatch(figHtml, /loading="lazy"/);
-  assert.equal(renderPokemon3DFigure({ type: 'trainer', nameEn: 'Poké Ball' }), '');
-
-  const modelMap = JSON.parse(readFileSync(new URL('../public/data/pokemon-3d-models.json', import.meta.url), 'utf8'));
-  const mappedCount = Object.keys(modelMap).length;
-  assert.ok(mappedCount > 950, `pokemon-3d-models.json must map >950 slugs (got ${mappedCount})`);
-  assert.equal(modelMap['charizard'], 'regular/6.glb');
-  assert.equal(modelMap['charizard-mega-y'], 'y/6.glb');
-  assert.equal(modelMap['gyarados-mega'], 'mega/130.glb');
-  assert.equal(modelMap['suicune'], 'regular/245.glb');
-  assert.equal(modelMap['entei'], 'regular/244.glb');
-  assert.equal(modelMap['giratina-origin'], 'origin/487.glb');
-  assert.equal(modelMap['pikachu'], 'regular/25.glb');
-  assert.equal(modelMap['mewtwo'], 'regular/150.glb');
-
-  const glbUrls = getPokemon3DGlbUrls({ type: 'pokemon', nameEn: 'Mega Charizard Y ex' }, modelMap);
-  assert.deepEqual(glbUrls, [
-    `${POKEMON_3D_CDN_BASE}y/6.glb`,
-    `${POKEMON_3D_RAW_BASE}y/6.glb`
-  ]);
-  assert.deepEqual(getPokemon3DGlbUrls('giratina-origin', modelMap), [
-    `${POKEMON_3D_CDN_BASE}origin/487.glb`,
-    `${POKEMON_3D_RAW_BASE}origin/487.glb`
-  ]);
-  assert.deepEqual(getPokemon3DGlbUrls({ type: 'trainer', nameEn: "Professor's Research" }, modelMap), []);
-  assert.deepEqual(getPokemon3DGlbUrls('nonexistent-species', modelMap), []);
-
+test('cobblemon voxel model specs, heights, textures, and sleep clips resolve cleanly', () => {
   const cobblemonMap = JSON.parse(readFileSync(new URL('../public/data/cobblemon-models.json', import.meta.url), 'utf8'));
   const cobbleCount = Object.keys(cobblemonMap).length;
   assert.ok(cobbleCount > 950, `cobblemon-models.json must map >950 slugs (got ${cobbleCount})`);
@@ -213,7 +137,6 @@ test('cardface 3D animated sprite IDs, front/back URLs, and standee figure marku
 test('every battle species has a positive measurement and a valid local asset or explicit fallback', () => {
   const data = name => JSON.parse(readFileSync(new URL(`../public/data/${name}.json`, import.meta.url), 'utf8'));
   const voxels = data('cobblemon-models');
-  const glb = data('pokemon-3d-models');
   const sprites = data('sprites');
   for (const [slug, [flag, meters]] of Object.entries(voxels)) {
     assert.ok(Number.isFinite(meters) && meters > 0, slug);
@@ -221,7 +144,7 @@ test('every battle species has a positive measurement and a valid local asset or
     const spec = getCobblemonModelSpec(slug, voxels);
     if (!flag) {
       assert.equal(spec, null, slug);
-      assert.ok(glb[slug] || existsSync(new URL(`../public/assets/pokemon/${slug}.png`, import.meta.url)), slug);
+      assert.ok(existsSync(new URL(`../public/assets/pokemon/${slug}.png`, import.meta.url)), slug);
       continue;
     }
     assert.equal(spec?.slug, slug);
@@ -1338,10 +1261,24 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   }
 });
 
-test('live 3D runtime is strictly isolated from legacy3d and external GIF/GLB fallbacks', () => {
-  for (const rel of ['../public/app/cardface.mjs', '../public/app/pokemon3d.mjs', '../public/app/views.mjs', '../public/app/main.mjs']) {
+test('legacy 3D files and external GIF/GLB URLs are completely purged from public runtime', () => {
+  const removed = [
+    '../public/app/legacy3d.mjs',
+    '../public/data/pokemon-3d-models.json',
+    '../public/assets/three-0.170.0/loaders/GLTFLoader.js',
+    '../public/assets/three-0.170.0/loaders/DRACOLoader.js'
+  ];
+  for (const rel of removed) {
+    assert.equal(existsSync(new URL(rel, import.meta.url)), false, `${rel} must be deleted`);
+  }
+  const appDirFiles = [
+    'arena3d.mjs', 'battle.mjs', 'cardface.mjs', 'cloud-config.mjs', 'cloud.mjs',
+    'core.mjs', 'data.mjs', 'deck-qr.mjs', 'fixture.mjs', 'icons.mjs',
+    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'views.mjs'
+  ].map((f) => `../public/app/${f}`).concat(['../public/index.html']);
+  const forbidden = /play\.pokemonshowdown\.com|Pokemon-3D-api|pokemon-3d-models|ptcgp-3d-standee|renderPokemon3DFigure|DRACOLoader|GLTFLoader|legacy3d/i;
+  for (const rel of appDirFiles) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
-    const codeOnly = rel.endsWith('pokemon3d.mjs') ? src.replace(/^\/\/[^\n]*\n/gm, '') : src;
-    assert.doesNotMatch(codeOnly, /legacy3d\.mjs|pokemon-3d-models\.json|Pokemon-3D-api|play\.pokemonshowdown\.com|ptcgp-3d-standee/, `${rel} must not depend on legacy 3D code or fallback assets`);
+    assert.doesNotMatch(src, forbidden, `${rel} must not contain any legacy 3D URL or reference`);
   }
 });

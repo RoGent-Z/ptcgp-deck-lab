@@ -11,12 +11,26 @@
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="app/site.css?v=0.3.a.1">
+  <link rel="stylesheet" href="app/site.css?v=0.3.a.2">
   <script type="importmap">
   {
     "imports": {
-      "three": "./assets/three-0.170.0/three.module.min.js",
-      "three/addons/": "./assets/three-0.170.0/"
+      "three": "./assets/three-0.170.0/three.module.min.js?v=0.3.a.2",
+      "./app/arena3d.mjs": "./app/arena3d.mjs?v=0.3.a.2",
+      "./app/battle.mjs": "./app/battle.mjs?v=0.3.a.2",
+      "./app/cardface.mjs": "./app/cardface.mjs?v=0.3.a.2",
+      "./app/cloud-config.mjs": "./app/cloud-config.mjs?v=0.3.a.2",
+      "./app/cloud.mjs": "./app/cloud.mjs?v=0.3.a.2",
+      "./app/core.mjs": "./app/core.mjs?v=0.3.a.2",
+      "./app/data.mjs": "./app/data.mjs?v=0.3.a.2",
+      "./app/deck-qr.mjs": "./app/deck-qr.mjs?v=0.3.a.2",
+      "./app/fixture.mjs": "./app/fixture.mjs?v=0.3.a.2",
+      "./app/icons.mjs": "./app/icons.mjs?v=0.3.a.2",
+      "./app/play-engine.mjs": "./app/play-engine.mjs?v=0.3.a.2",
+      "./app/pokemon3d.mjs": "./app/pokemon3d.mjs?v=0.3.a.2",
+      "./app/qr-vendor.mjs": "./app/qr-vendor.mjs?v=0.3.a.2",
+      "./app/storage.mjs": "./app/storage.mjs?v=0.3.a.2",
+      "./app/views.mjs": "./app/views.mjs?v=0.3.a.2"
     }
   }
   </script>
@@ -103,6 +117,6 @@
   <input type="file" accept="application/json,.json" id="import-file" hidden>
   <input type="file" accept="image/*" id="qr-image-file" hidden>
   <div id="notice" role="status" aria-live="polite"></div>
-  <script type="module" src="app/main.mjs?v=0.3.a.1"></script>
+  <script type="module" src="app/main.mjs?v=0.3.a.2"></script>
 </body>
 </html>

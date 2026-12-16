@@ -1,6 +1,5 @@
 // Pocket Lab Real-Time 3D Pokémon Engine
-// Uses bundled Minecraft Cobblemon Bedrock models (.geo.json + crisp pixel .png + optional emissive + live Molang/Keyframe skeletal animations).
-// Legacy Showdown GIF standees and Pokemon-3D-api GLB loaders are isolated in ./legacy3d.mjs.
+// Bundled Cobblemon voxel rigs only — no external GIF or GLB model fallbacks.
 // Uses lazy dynamic import() of 'three' via importmap so Node tests and offline mode never break.
 
 const DEG = Math.PI / 180;

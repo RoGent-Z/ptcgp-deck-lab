@@ -6764,8 +6764,7 @@ dialog:has(.modal-3d-stage) {
 .modal-3d-stage:not(.has-glb-model) :is([data-action="modal-3d-spin"], [data-action="modal-3d-anim"]) {
   display: none;
 }
-.modal-3d-viewport,
-.modal-3d-figure-wrap {
+.modal-3d-viewport {
   flex: 1 1 auto;
   width: 100%;
   min-height: 236px;

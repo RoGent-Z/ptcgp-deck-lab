@@ -29,15 +29,15 @@ const forms = {
 };
 
 export async function loadDexHeights(dexPath, namesPath) {
-  const [dex, csv, glb, sprites] = await Promise.all([
-    source(dexPath, dexUrl), source(namesPath, namesUrl), load('pokemon-3d-models'), load('sprites')
+  const [dex, csv, sprites] = await Promise.all([
+    source(dexPath, dexUrl), source(namesPath, namesUrl), load('sprites')
   ]);
   const heights = new Map(JSON.parse(dex).results.map(r => [Number(r.no) + '/' + r.sub, Number(r.takasa)]));
   const species = new Map(csv.trim().split(/\r?\n/).slice(1).map(line => {
     const [number, name] = line.split(',');
     return [name, Number(number)];
   }));
-  const slugs = new Set([...Object.keys(glb), ...sprites.slugs, ...Object.values(sprites.byNameEn)]);
+  const slugs = new Set([...sprites.slugs, ...Object.values(sprites.byNameEn)]);
   return function withMeasurements(manifest) {
     const output = {};
     for (const slug of [...new Set([...slugs, ...Object.keys(manifest)])].sort()) {
