@@ -1,24 +1,147 @@
 // Pocket Lab Real-Time 3D Pokémon Engine
-// Primary: Minecraft Cobblemon Bedrock (.geo.json + crisp pixel .png + optional emissive + live Molang/Keyframe skeletal animations)
-// Automatic Fallback: Pokemon-3D-api .glb (Draco) -> Showdown GIF -> local pixel sprite
+// Uses bundled Minecraft Cobblemon Bedrock models (.geo.json + crisp pixel .png + optional emissive + live Molang/Keyframe skeletal animations).
+// Legacy Showdown GIF standees and Pokemon-3D-api GLB loaders are isolated in ./legacy3d.mjs.
 // Uses lazy dynamic import() of 'three' via importmap so Node tests and offline mode never break.
 
 const DEG = Math.PI / 180;
-const DRACO_PRIMARY_PATH = 'https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/libs/draco/gltf/';
-const DRACO_FALLBACK_PATH = 'https://www.gstatic.com/draco/versioned/decoders/1.5.7/';
-const FALLBACK_CDN_BASE = 'https://cdn.jsdelivr.net/gh/Pokemon-3D-api/assets@main/models/opt/';
-const FALLBACK_RAW_BASE = 'https://raw.githubusercontent.com/Pokemon-3D-api/assets/main/models/opt/';
-const FALLBACK_COBBLEMON_BASE = 'assets/cobblemon/';
+const COBBLEMON_ASSET_BASE = 'assets/cobblemon/';
 
 let threeBundlePromise = null;
-let primaryLoaderBundle = null;
-let fallbackLoaderBundle = null;
 
-// Module-level caches (shared across re-renders & modal opens; never dispose cached textures/gltf scenes in destroy())
-const gltfCache = new Map();           // url -> Promise<{ scene, animations } | null>
+// Module-level caches (shared across re-renders & modal opens; never dispose cached textures in destroy())
 const cobblemonJsonCache = new Map();  // jsonUrl -> Promise<compiledData | null>
 const cobblemonTexCache = new Map();   // texUrl -> Promise<THREE.Texture | null>
+const cobblemonReliefCache = typeof WeakMap === 'function' ? new WeakMap() : null;
 let cachedSleepZTex = null;
+
+function createPixelMicroReliefMaps(THREE, baseTex) {
+  if (!hasBrowserDom() || !THREE || !baseTex || !baseTex.image) return null;
+  if (cobblemonReliefCache && cobblemonReliefCache.has(baseTex)) {
+    return cobblemonReliefCache.get(baseTex);
+  }
+  try {
+    const img = baseTex.image;
+    const iw = Number(img.naturalWidth || img.width || 0);
+    const ih = Number(img.naturalHeight || img.height || 0);
+    if (iw < 4 || ih < 4 || typeof document.createElement !== 'function') return null;
+
+    const srcCv = document.createElement('canvas');
+    srcCv.width = iw;
+    srcCv.height = ih;
+    const sctx = srcCv.getContext('2d', { willReadFrequently: true });
+    if (!sctx) return null;
+    sctx.drawImage(img, 0, 0, iw, ih);
+    const srcData = sctx.getImageData(0, 0, iw, ih).data;
+
+    const scale = (iw <= 96 && ih <= 96) ? 3 : 2;
+    const rw = iw * scale;
+    const rh = ih * scale;
+    const bumpCv = document.createElement('canvas');
+    bumpCv.width = rw;
+    bumpCv.height = rh;
+    const roughCv = document.createElement('canvas');
+    roughCv.width = rw;
+    roughCv.height = rh;
+    const bctx = bumpCv.getContext('2d');
+    const rctx = roughCv.getContext('2d');
+    if (!bctx || !rctx) return null;
+
+    const bumpImg = bctx.createImageData(rw, rh);
+    const roughImg = rctx.createImageData(rw, rh);
+    const bOut = bumpImg.data;
+    const rOut = roughImg.data;
+
+    const lumAt = (x, y) => {
+      const cx = x < 0 ? 0 : (x >= iw ? iw - 1 : x);
+      const cy = y < 0 ? 0 : (y >= ih ? ih - 1 : y);
+      const idx = (cy * iw + cx) * 4;
+      if (srcData[idx + 3] < 20) return -1;
+      return srcData[idx] * 0.299 + srcData[idx + 1] * 0.587 + srcData[idx + 2] * 0.114;
+    };
+
+    const colorDiffAt = (x1, y1, x2, y2) => {
+      const cx2 = x2 < 0 ? 0 : (x2 >= iw ? iw - 1 : x2);
+      const cy2 = y2 < 0 ? 0 : (y2 >= ih ? ih - 1 : y2);
+      const i1 = (y1 * iw + x1) * 4;
+      const i2 = (cy2 * iw + cx2) * 4;
+      if (srcData[i2 + 3] < 20) return 90;
+      return (
+        Math.abs(srcData[i1] - srcData[i2]) +
+        Math.abs(srcData[i1 + 1] - srcData[i2 + 1]) +
+        Math.abs(srcData[i1 + 2] - srcData[i2 + 2])
+      ) * 0.333;
+    };
+
+    for (let y = 0; y < ih; y++) {
+      for (let x = 0; x < iw; x++) {
+        const lum = lumAt(x, y);
+        const dl = colorDiffAt(x, y, x - 1, y);
+        const dr = colorDiffAt(x, y, x + 1, y);
+        const dt = colorDiffAt(x, y, x, y - 1);
+        const db = colorDiffAt(x, y, x, y + 1);
+        const baseL = lum < 0 ? 128 : lum;
+
+        for (let sy = 0; sy < scale; sy++) {
+          for (let sx = 0; sx < scale; sx++) {
+            const oy = y * scale + sy;
+            const ox = x * scale + sx;
+            const outIdx = (oy * rw + ox) * 4;
+
+            let groove = 0;
+            if (sx === 0 && dl > 16) groove += clamp(dl * 0.62, 0, 92);
+            if (sx === scale - 1 && dr > 16) groove += clamp(dr * 0.62, 0, 92);
+            if (sy === 0 && dt > 16) groove += clamp(dt * 0.62, 0, 92);
+            if (sy === scale - 1 && db > 16) groove += clamp(db * 0.62, 0, 92);
+
+            // Deterministic micro-grain for tactile woven/scaled material feel
+            const seed = ((ox * 73856093) ^ (oy * 19349663)) >>> 0;
+            const grain = (seed % 25) - 12;
+
+            const bumpVal = clamp(Math.round(148 + (baseL - 128) * 0.30 - groove + grain), 8, 254);
+            const roughVal = clamp(Math.round(154 + groove * 0.72 + (255 - baseL) * 0.15 - grain * 0.7), 104, 244);
+
+            bOut[outIdx] = bumpVal;
+            bOut[outIdx + 1] = bumpVal;
+            bOut[outIdx + 2] = bumpVal;
+            bOut[outIdx + 3] = 255;
+
+            rOut[outIdx] = roughVal;
+            rOut[outIdx + 1] = roughVal;
+            rOut[outIdx + 2] = roughVal;
+            rOut[outIdx + 3] = 255;
+          }
+        }
+      }
+    }
+
+    bctx.putImageData(bumpImg, 0, 0);
+    rctx.putImageData(roughImg, 0, 0);
+
+    const bumpTex = new THREE.CanvasTexture(bumpCv);
+    bumpTex.flipY = baseTex.flipY;
+    bumpTex.wrapS = baseTex.wrapS;
+    bumpTex.wrapT = baseTex.wrapT;
+    bumpTex.magFilter = THREE.LinearFilter;
+    bumpTex.minFilter = THREE.LinearFilter;
+    bumpTex.generateMipmaps = false;
+    bumpTex.needsUpdate = true;
+
+    const roughTex = new THREE.CanvasTexture(roughCv);
+    roughTex.flipY = baseTex.flipY;
+    roughTex.wrapS = baseTex.wrapS;
+    roughTex.wrapT = baseTex.wrapT;
+    roughTex.magFilter = THREE.LinearFilter;
+    roughTex.minFilter = THREE.LinearFilter;
+    roughTex.generateMipmaps = false;
+    roughTex.needsUpdate = true;
+
+    const pair = { bumpTex, roughTex };
+    if (cobblemonReliefCache) cobblemonReliefCache.set(baseTex, pair);
+    return pair;
+  } catch {
+    return null;
+  }
+}
 
 function hasBrowserDom() {
   return typeof window !== 'undefined' && typeof document !== 'undefined';
@@ -94,18 +217,69 @@ export function fitBattlePose(width, height, top, bottom, poseWidth, poseHeight,
   return { scale, center, safeTop, safeBottom };
 }
 
-// True 1:1 official Pokédex height in meters across [0.28m .. 6.5m], with a relaxed
-// soft ceiling only for extreme >6.5m kaiju (e.g. Rayquaza 7m, Onix 8.8m, Wailord 14.5m).
-export function computeRealWorldHeightMeters(heightM = 1.2) {
-  const h = Number.isFinite(heightM) && heightM > 0 ? heightM : 1.2;
-  if (h <= 6.5) return Math.max(0.28, h);
-  return Math.min(9.5, 6.5 + Math.log1p((h - 6.5) * 0.45) * 1.65);
+// Curated standing / visual battle heights (meters) for serpentine, aquatic,
+// flat, and wingspan-measured species whose official Pokédex `heightM` measures
+// head-to-tail length rather than vertical battle posture.
+export const VISUAL_STANDING_HEIGHT_M = Object.freeze({
+  // Serpentine, coiled & elongated bodies
+  milotic: 2.25, gyarados: 2.8, 'gyarados-mega': 2.9, giratina: 2.95, 'giratina-origin': 3.05,
+  onix: 3.25, steelix: 3.35, 'steelix-mega': 3.5, rayquaza: 3.35, 'rayquaza-mega': 3.55,
+  dragonair: 2.0, dratini: 0.85, arbok: 1.55, ekans: 0.72, serperior: 1.85,
+  seviper: 1.25, sandaconda: 1.45, silicobra: 0.75, centiskorch: 1.55, sizzlipede: 0.38,
+  dudunsparce: 1.25, dunsparce: 0.65, orthworm: 0.95, falinks: 0.85, furret: 0.85,
+  scolipede: 1.9, eelektross: 1.5, eelektrik: 0.9, huntail: 1.0, gorebyss: 1.0,
+  wiglett: 0.65, wugtrio: 1.05, hydrapple: 1.8, yanmega: 1.3, yanma: 0.75,
+  clodsire: 1.15, slowpoke: 0.75, gastly: 1.0, drapion: 1.3, kingler: 1.2, clawitzer: 1.15,
+  // Whales, marine giants & flat swimmers
+  wailord: 3.7, dondozo: 3.35, 'wishiwashi-school': 3.2, kyogre: 2.55, 'kyogre-primal': 3.2,
+  cetitan: 2.6, basculegion: 1.8, veluza: 1.35, barraskewda: 0.9, mantine: 1.5,
+  dewgong: 1.2, wailmer: 1.6, sharpedo: 1.45, 'sharpedo-mega': 1.7, lapras: 2.2, avalugg: 1.6,
+  // Giant winged, legendary, mega, paradox & kaiju titans
+  eternatus: 3.8, 'eternatus-eternamax': 3.9, 'exeggutor-alola': 3.6,
+  lugia: 3.1, 'ho-oh': 2.65, yveltal: 3.0, lunala: 2.75,
+  dialga: 3.1, 'dialga-origin': 3.3, palkia: 2.95, 'palkia-origin': 3.2,
+  guzzlord: 3.3, stakataka: 3.1, celesteela: 3.45,
+  'necrozma-ultra': 3.45, 'necrozma-dawn-wings': 2.8, 'necrozma-dusk-mane': 2.7,
+  'raging-bolt': 3.05, zygarde: 3.0, groudon: 3.0, 'groudon-primal': 3.3,
+  miraidon: 2.15, koraidon: 2.15, 'gouging-fire': 2.4, 'walking-wake': 2.4,
+  regigigas: 2.85, xurkitree: 2.6, dhelmise: 2.45, naganadel: 2.45, solgaleo: 2.55,
+  arceus: 2.65, reshiram: 2.65, zekrom: 2.55, 'slither-wing': 2.1, farigiraf: 2.5,
+  drampa: 2.2, xerneas: 2.65, copperajah: 2.35, araquanid: 1.4, aerodactyl: 1.5,
+  'enamorus-therian': 1.35, moltres: 1.85, articuno: 1.75, zapdos: 1.65,
+  corviknight: 1.95, 'pidgeot-mega': 1.75, pidgeot: 1.35, 'roaring-moon': 1.95,
+  'great-tusk': 1.9, 'ting-lu': 2.3, 'chien-pao': 1.4, salamence: 1.65, 'salamence-mega': 1.85,
+  'latios-mega': 2.0, 'metagross-mega': 2.1, 'camerupt-mega': 2.0, 'venusaur-mega': 2.2,
+  'tyranitar-mega': 2.3, cresselia: 1.45, 'ursaluna-bloodmoon': 2.4, ursaluna: 2.15,
+  golurk: 2.6, coalossal: 2.5, aurorus: 2.5, beartic: 2.45, melmetal: 2.4,
+  stonjourner: 2.4, mamoswine: 2.35, mudsdale: 2.2, tyrantrum: 2.4, rhyperior: 2.35,
+  necrozma: 2.25, buzzwole: 2.3
+});
+
+function lookupVisualStandingHeight(slug) {
+  const s = String(slug || '').trim().toLowerCase();
+  if (!s) return null;
+  if (Object.prototype.hasOwnProperty.call(VISUAL_STANDING_HEIGHT_M, s)) return VISUAL_STANDING_HEIGHT_M[s];
+  return null;
 }
 
-// Compute unified battlefield pixels-per-world-unit zoom directly from official Pokédex heightM.
+// Standing visual Pokédex height in meters: 1:1 linear across [0.36m .. 2.6m],
+// smoothly tapered above 2.6m with a practical 3.95m arena ceiling, using curated
+// standing heights for serpentine / aquatic / wingspan-measured Pokémon.
+export function computeRealWorldHeightMeters(heightM = 1.2, slug = '') {
+  const override = lookupVisualStandingHeight(slug);
+  const raw = override != null
+    ? override
+    : (Number.isFinite(heightM) && heightM > 0 ? heightM : 1.2);
+  const clampedLow = Math.max(0.36, raw);
+  if (clampedLow <= 2.6) return clampedLow;
+  return Math.min(3.95, 2.6 + Math.log1p((clampedLow - 2.6) * 0.65) * 1.10);
+}
+
+// Compute unified battlefield pixels-per-world-unit zoom directly from standing heightM.
 // Active & Bench share the SAME world meter scale (`refCardH`), independent of card buttons/badges.
 export function computeBattleWorldZoom({
   heightM = 1.2,
+  slug = '',
   rigRefSpan = 1.48,
   poseWidth = 1.48,
   poseHeight = 1.48,
@@ -115,17 +289,17 @@ export function computeBattleWorldZoom({
   cssW = 1440,
   cssH = 900
 } = {}) {
-  const meters = computeRealWorldHeightMeters(heightM);
-  const pxPerMeter = Math.max(16, refCardH * (isCompactViewport ? 0.245 : 0.27));
-  const minHeightPx = isCompactViewport ? 12 : 14;
-  const maxHeightPx = cssH * (isCompactViewport ? 0.36 : 0.44);
-  const maxWidthPx = cssW * (isCompactViewport ? 0.68 : 0.36);
+  const meters = computeRealWorldHeightMeters(heightM, slug);
+  const pxPerMeter = Math.max(22, refCardH * (isCompactViewport ? 0.36 : 0.46));
+  const minHeightPx = isCompactViewport ? 16 : 18;
+  const maxHeightPx = cssH * (isCompactViewport ? 0.24 : 0.265);
+  const maxWidthPx = cssW * (isCompactViewport ? 0.44 : 0.195);
 
   const desiredHeightPx = clamp(meters * pxPerMeter * depthScale, minHeightPx, maxHeightPx);
   const span = Math.max(0.36, Number.isFinite(rigRefSpan) ? rigRefSpan : 1.48);
   let zoom = desiredHeightPx / span;
 
-  // Extreme screen-safety clamp only (does not affect 0.4m..6.5m 1:1 proportions)
+  // Screen-safety clamp prevents giant tails/wings from spilling into neighboring cards
   if (poseHeight > 0.001 && poseHeight * zoom > maxHeightPx) {
     zoom = maxHeightPx / poseHeight;
   }
@@ -151,13 +325,6 @@ function parseStatusSet(raw) {
   return out;
 }
 
-function defaultGetGlbUrls(slug, modelMap) {
-  const key = String(slug || '').trim().toLowerCase();
-  const rel = key && modelMap ? modelMap[key] : '';
-  if (!rel) return [];
-  return [FALLBACK_CDN_BASE + rel, FALLBACK_RAW_BASE + rel];
-}
-
 function defaultGetCobblemonSpec(slug, cobblemonMap) {
   const key = String(slug || '').trim().toLowerCase();
   const entry = key && cobblemonMap ? cobblemonMap[key] : null;
@@ -167,9 +334,9 @@ function defaultGetCobblemonSpec(slug, cobblemonMap) {
   const heightM = Array.isArray(entry) && Number.isFinite(Number(entry[1])) ? Number(entry[1]) : 1.2;
   return {
     slug: key,
-    jsonUrl: `${FALLBACK_COBBLEMON_BASE}${key}.json`,
-    texUrl: `${FALLBACK_COBBLEMON_BASE}${key}.png`,
-    emiUrl: flag === 2 ? `${FALLBACK_COBBLEMON_BASE}${key}_emi.png` : null,
+    jsonUrl: `${COBBLEMON_ASSET_BASE}${key}.json`,
+    texUrl: `${COBBLEMON_ASSET_BASE}${key}.png`,
+    emiUrl: flag === 2 ? `${COBBLEMON_ASSET_BASE}${key}_emi.png` : null,
     heightM
   };
 }
@@ -825,12 +992,17 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
 
   const disposables = [];
 
+  const relief = createPixelMicroReliefMaps(THREE, baseTex);
   const baseMat = new THREE.MeshStandardMaterial({
     map: baseTex,
+    color: 0xffffff,
     alphaTest: 0.1,
-    roughness: 0.56,
-    metalness: 0.10,
-    envMapIntensity: 0.78,
+    roughness: relief ? 0.76 : 0.58,
+    roughnessMap: relief ? relief.roughTex : null,
+    bumpMap: relief ? relief.bumpTex : null,
+    bumpScale: relief ? 0.068 : 0,
+    metalness: 0.08,
+    envMapIntensity: 0.76,
     side: THREE.DoubleSide
   });
   disposables.push(baseMat);
@@ -1019,7 +1191,11 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
       offsetY = -box.min.y * scale;
       offsetZ = -center.z * scale;
       modelHeight = clamp(size.y * scale, 0.36, desiredH * 1.35);
-      rigRefSpan = Math.max(size.y * scale, maxDim * scale * 0.62, 0.36);
+      rigRefSpan = Math.max(
+        (size.y * 0.97 + size.z * 0.23) * scale,
+        Math.max(size.x, size.z) * scale * 0.52,
+        0.36
+      );
     }
   }
 
@@ -1433,7 +1609,7 @@ function updateMaterialEmissive(baseMat, statuses, tSec, hitFlashFrac) {
 }
 
 // ---------------------------------------------------------------------------
-// 5. Lazy Three.js + Cached Asset Loaders (Cobblemon JSON/PNG & GLB Fallback)
+// 5. Lazy Three.js + Cached Cobblemon Asset Loaders
 // ---------------------------------------------------------------------------
 
 async function loadThree() {
@@ -1506,113 +1682,38 @@ async function fetchCobblemonBundle(THREE, spec) {
   return { compiledData, baseTex, emiTex };
 }
 
-function getLoaderBundle(bundle, useFallbackDraco = false) {
-  const { GLTFLoader, DRACOLoader } = bundle;
-  if (!useFallbackDraco) {
-    if (!primaryLoaderBundle) {
-      const draco = new DRACOLoader();
-      draco.setDecoderPath(DRACO_PRIMARY_PATH);
-      const gltf = new GLTFLoader();
-      gltf.setCrossOrigin('anonymous');
-      gltf.setDRACOLoader(draco);
-      primaryLoaderBundle = { gltf, draco };
-    }
-    return primaryLoaderBundle;
-  }
-  if (!fallbackLoaderBundle) {
-    const draco = new DRACOLoader();
-    draco.setDecoderPath(DRACO_FALLBACK_PATH);
-    const gltf = new GLTFLoader();
-    gltf.setCrossOrigin('anonymous');
-    gltf.setDRACOLoader(draco);
-    fallbackLoaderBundle = { gltf, draco };
-  }
-  return fallbackLoaderBundle;
-}
-
-function loadUrlWithLoader(loader, url) {
-  return new Promise((resolve, reject) => {
-    loader.load(url, (gltf) => resolve(gltf), undefined, (err) => reject(err || new Error(`Failed to load ${url}`)));
-  });
-}
-
-async function fetchGlbCached(urls) {
-  const list = Array.isArray(urls) ? urls.filter(Boolean) : [];
-  if (!list.length) return null;
-  const cacheKey = list[0];
-  if (gltfCache.has(cacheKey)) return gltfCache.get(cacheKey);
-
-  const task = (async () => {
-    const bundle = await loadThree();
-    if (!bundle) return null;
-    // The bundled voxel rigs have no dependency on GLTF or Draco.
-    if (!bundle.GLTFLoader) {
-      try {
-        const [{ GLTFLoader }, { DRACOLoader }, SkeletonUtils] = await Promise.all([
-          import('three/addons/loaders/GLTFLoader.js'),
-          import('three/addons/loaders/DRACOLoader.js'),
-          import('three/addons/utils/SkeletonUtils.js')
-        ]);
-        Object.assign(bundle, { GLTFLoader, DRACOLoader, SkeletonUtils });
-      } catch {
-        return null;
-      }
-    }
-    const primary = getLoaderBundle(bundle, false);
-    for (const url of list) {
-      try {
-        const gltf = await loadUrlWithLoader(primary.gltf, url);
-        if (gltf && gltf.scene) return { scene: gltf.scene, animations: Array.isArray(gltf.animations) ? gltf.animations : [] };
-      } catch {}
-    }
-    const fallback = getLoaderBundle(bundle, true);
-    for (const url of list) {
-      try {
-        const gltf = await loadUrlWithLoader(fallback.gltf, url);
-        if (gltf && gltf.scene) return { scene: gltf.scene, animations: Array.isArray(gltf.animations) ? gltf.animations : [] };
-      } catch {}
-    }
-    return null;
-  })();
-
-  gltfCache.set(cacheKey, task);
-  const result = await task;
-  if (!result) gltfCache.delete(cacheKey);
-  return result;
-}
-
 // ---------------------------------------------------------------------------
-// 6. Shared Studio Lighting, Ground Contact Shadow Disc & GLB Normalization
+// 6. Shared Studio Lighting & Ground Contact Shadow Disc
 // ---------------------------------------------------------------------------
 
 const THEME_LIGHT_PALETTES = {
   swiss: {
-    hemiSky: 0xdbeafe, hemiGround: 0x334155, hemiInt: 0.58,
-    keyColor: 0xffeccf, keyInt: 2.85, keyPos: [4.2, 5.2, 2.2],
-    rimColor: 0x60a5fa, rimInt: 1.85, rimPos: [-4.0, 3.0, -3.5],
-    bounceColor: 0xffcbb8, bounceInt: 0.50, bouncePos: [0.4, -2.6, 2.5],
-    shadowColor: 0x0f172a, shadowOpacity: 0.38
+    hemiSky: 0xf5f9ff, hemiGround: 0x566a87, hemiInt: 0.72,
+    keyColor: 0xfff8eb, keyInt: 2.38, keyPos: [4.0, 5.4, 2.8],
+    rimColor: 0x7dd3fc, rimInt: 1.48, rimPos: [-4.0, 3.2, -3.4],
+    bounceColor: 0xffe2d6, bounceInt: 0.46, bouncePos: [0.4, -2.6, 2.5],
+    shadowColor: 0x0f172a, shadowOpacity: 0.36
   },
   park: {
-    hemiSky: 0xd0ebff, hemiGround: 0x1e4d2b, hemiInt: 0.64,
-    keyColor: 0xffdf9e, keyInt: 2.95, keyPos: [4.4, 5.0, 2.0],
-    rimColor: 0x7dd3fc, rimInt: 1.65, rimPos: [-4.0, 3.2, -3.4],
-    bounceColor: 0x86efac, bounceInt: 0.48, bouncePos: [0, -2.8, 2.2],
-    shadowColor: 0x071d10, shadowOpacity: 0.40
+    hemiSky: 0xedf8ff, hemiGround: 0x3b7a4c, hemiInt: 0.76,
+    keyColor: 0xfff0c4, keyInt: 2.48, keyPos: [4.2, 5.2, 2.6],
+    rimColor: 0x93c5fd, rimInt: 1.38, rimPos: [-4.0, 3.2, -3.4],
+    bounceColor: 0xbbf7d0, bounceInt: 0.45, bouncePos: [0, -2.8, 2.2],
+    shadowColor: 0x082012, shadowOpacity: 0.38
   },
   rock: {
-    hemiSky: 0xa78bfa, hemiGround: 0x1e1033, hemiInt: 0.48,
-    keyColor: 0xffe8cc, keyInt: 2.65, keyPos: [3.6, 5.4, 2.6],
-    rimColor: 0x00e5ff, rimInt: 2.25, rimPos: [-3.8, 3.0, -3.2],
-    bounceColor: 0xff2e63, bounceInt: 1.30, bouncePos: [2.4, -2.2, 2.0],
-    shadowColor: 0x040610, shadowOpacity: 0.46
+    hemiSky: 0xc4b5fd, hemiGround: 0x2e1b4d, hemiInt: 0.58,
+    keyColor: 0xfff2dc, keyInt: 2.30, keyPos: [3.6, 5.4, 2.6],
+    rimColor: 0x00e5ff, rimInt: 1.95, rimPos: [-3.8, 3.0, -3.2],
+    bounceColor: 0xff2e63, bounceInt: 1.05, bouncePos: [2.4, -2.2, 2.0],
+    shadowColor: 0x040610, shadowOpacity: 0.44
   },
   lab: {
-    hemiSky: 0x93c5fd, hemiGround: 0x0f1d33, hemiInt: 0.52,
-    keyColor: 0xe2f0ff, keyInt: 2.75, keyPos: [3.8, 5.6, 2.4],
-    rimColor: 0xfbbf24, rimInt: 1.85, rimPos: [-4.0, 3.2, -3.4],
-    bounceColor: 0x38bdf8, bounceInt: 1.05, bouncePos: [0, -2.6, 2.4],
-    shadowColor: 0x030914, shadowOpacity: 0.42
+    hemiSky: 0xbae6fd, hemiGround: 0x1e3554, hemiInt: 0.62,
+    keyColor: 0xeef6ff, keyInt: 2.35, keyPos: [3.8, 5.6, 2.4],
+    rimColor: 0xfbbf24, rimInt: 1.50, rimPos: [-4.0, 3.2, -3.4],
+    bounceColor: 0x38bdf8, bounceInt: 0.85, bouncePos: [0, -2.6, 2.4],
+    shadowColor: 0x030914, shadowOpacity: 0.40
   }
 };
 
@@ -1623,7 +1724,7 @@ function createStudioEnvMap(THREE, renderer) {
   try {
     pmrem = new THREE.PMREMGenerator(renderer);
     const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0x1b2232);
+    envScene.background = new THREE.Color(0x243046);
 
     const addLightCard = (w, h, pos, target, r, g, b, mult) => {
       const geo = new THREE.PlaneGeometry(w, h);
@@ -1636,12 +1737,12 @@ function createStudioEnvMap(THREE, renderer) {
       tempDisposables.push(geo, mat);
     };
 
-    // Softbox studio enclosure for crisp PBR reflections & diffuse indirect bounce
-    addLightCard(10, 10, [0, 6.2, 0], [0, 0, 0], 0.96, 0.98, 1.0, 1.95);
-    addLightCard(7, 7, [5.2, 4.4, 4.0], [0, 0, 0], 1.0, 0.92, 0.82, 3.15);
-    addLightCard(6, 7, [-5.2, 3.2, -3.8], [0, 0, 0], 0.56, 0.82, 1.0, 2.45);
-    addLightCard(7, 4, [4.8, -1.6, -2.2], [0, 0, 0], 1.0, 0.88, 0.82, 0.95);
-    addLightCard(12, 12, [0, -4.6, 0], [0, 0, 0], 0.68, 0.72, 0.80, 0.68);
+    // Softbox studio enclosure for crisp PBR reflections & vibrant Wyndon daylight
+    addLightCard(10, 10, [0, 6.2, 0], [0, 0, 0], 0.96, 0.98, 1.0, 1.55);
+    addLightCard(7, 7, [5.2, 4.4, 4.0], [0, 0, 0], 1.0, 0.94, 0.86, 2.65);
+    addLightCard(6, 7, [-5.2, 3.2, -3.8], [0, 0, 0], 0.62, 0.85, 1.0, 2.05);
+    addLightCard(7, 4, [4.8, -1.6, -2.2], [0, 0, 0], 1.0, 0.90, 0.84, 0.78);
+    addLightCard(12, 12, [0, -4.6, 0], [0, 0, 0], 0.72, 0.76, 0.84, 0.52);
 
     const envRT = pmrem.fromScene(envScene, 0.035);
     for (const d of tempDisposables) {
@@ -1773,89 +1874,6 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
   return { mesh, geo, mat, tex, castMesh, castGeo, castMat };
 }
 
-function normalizeClonedGlbModel(bundle, gltfData, baseTarget, heightFactor, isShowcase = false) {
-  const { THREE, SkeletonUtils } = bundle;
-  const clone = SkeletonUtils.clone(gltfData.scene);
-
-  clone.traverse((obj) => {
-    if (obj.isSkinnedMesh) obj.frustumCulled = false;
-    if (obj.isMesh) {
-      obj.castShadow = true;
-      obj.receiveShadow = true;
-    }
-    if (obj.isMesh && obj.material) {
-      const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
-      for (const m of mats) {
-        if (!m) continue;
-        if ((m.transparent || m.alphaTest > 0) && m.side !== THREE.DoubleSide) m.side = THREE.DoubleSide;
-        if ('envMapIntensity' in m) m.envMapIntensity = 0.95;
-        if (typeof m.metalness === 'number' && m.metalness > 0.6) {
-          m.metalness = 0.48;
-          if (typeof m.roughness === 'number' && m.roughness < 0.3) m.roughness = 0.32;
-        }
-      }
-    }
-  });
-
-  clone.updateMatrixWorld(true);
-  const box = new THREE.Box3().setFromObject(clone);
-  const size = new THREE.Vector3();
-  const center = new THREE.Vector3();
-
-  let scale = 1;
-  let offsetX = 0;
-  let offsetY = 0;
-  let offsetZ = 0;
-  let shadowRadius = 0.38;
-  let modelHeight = baseTarget * heightFactor;
-  let rigRefSpan = baseTarget * heightFactor;
-
-  if (!box.isEmpty()) {
-    box.getSize(size);
-    box.getCenter(center);
-    const maxDim = Math.max(size.x, size.y, size.z);
-    if (Number.isFinite(maxDim) && maxDim > 1e-4) {
-      const desiredH = baseTarget * heightFactor;
-      if (isShowcase) {
-        scale = Math.min(desiredH / Math.max(size.y, maxDim * 0.58), (baseTarget * 1.24) / maxDim);
-        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.42, 0.24, 0.58);
-      } else {
-        const bodyH = Math.max(size.y, maxDim * 0.42, 0.001);
-        scale = Math.min(desiredH / bodyH, (desiredH * 2.35) / Math.max(maxDim, 0.001));
-        shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.36, 0.22, 0.68);
-      }
-      offsetX = -center.x * scale;
-      offsetY = -box.min.y * scale;
-      offsetZ = -center.z * scale;
-      modelHeight = clamp(size.y * scale, 0.36, desiredH * 1.35);
-      rigRefSpan = Math.max(size.y * scale, maxDim * scale * 0.62, 0.36);
-    }
-  }
-
-  const root = new THREE.Group();
-  // Animated GLB root tracks must never overwrite the normalization transform.
-  const pivot = new THREE.Group();
-  pivot.scale.setScalar(scale);
-  pivot.position.set(offsetX, offsetY, offsetZ);
-  pivot.add(clone);
-  root.add(pivot);
-
-  let mixer = null;
-  if (gltfData.animations && gltfData.animations.length > 0) {
-    try {
-      mixer = new THREE.AnimationMixer(clone);
-      const idle = gltfData.animations.find(clip => /idle|wait|standing/i.test(clip.name));
-      const action = mixer.clipAction(idle || gltfData.animations[0]);
-      action.play();
-      mixer.update(0);
-    } catch {
-      mixer = null;
-    }
-  }
-
-  return { root, clone, mixer, shadowRadius, modelHeight, rigRefSpan };
-}
-
 function configureRenderer(THREE, canvasEl) {
   const renderer = new THREE.WebGLRenderer({
     canvas: canvasEl,
@@ -1867,7 +1885,7 @@ function configureRenderer(THREE, canvasEl) {
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.18;
+  renderer.toneMappingExposure = 1.08;
   renderer.setClearColor(0x000000, 0);
   renderer.autoClear = false;
   return renderer;
@@ -1878,13 +1896,11 @@ function configureRenderer(THREE, canvasEl) {
 // ---------------------------------------------------------------------------
 
 export class Battlefield3DModels {
-  constructor(canvasEl, stageEl, { cobblemonMap = {}, getCobblemonSpec = null, modelMap = {}, getGlbUrls = null, theme = 'swiss' } = {}) {
+  constructor(canvasEl, stageEl, { cobblemonMap = {}, getCobblemonSpec = null, theme = 'swiss' } = {}) {
     this.canvasEl = canvasEl || null;
     this.stageEl = stageEl || null;
     this.cobblemonMap = cobblemonMap || {};
     this.getCobblemonSpec = typeof getCobblemonSpec === 'function' ? getCobblemonSpec : defaultGetCobblemonSpec;
-    this.modelMap = modelMap || {};
-    this.getGlbUrls = typeof getGlbUrls === 'function' ? getGlbUrls : defaultGetGlbUrls;
     this.theme = THEME_LIGHT_PALETTES[theme] ? theme : 'swiss';
 
     this.bundle = null;
@@ -1948,7 +1964,25 @@ export class Battlefield3DModels {
   }
 
   setCobblemonMap(map) { this.cobblemonMap = map || {}; }
-  setModelMap(map) { this.modelMap = map || {}; }
+
+  /**
+   * Warm the Cobblemon JSON/texture cache for upcoming deck or bench species.
+   */
+  prefetchSlugs(slugs) {
+    if (this.destroyed || !hasBrowserDom()) return;
+    const list = Array.isArray(slugs) ? slugs : [];
+    if (!list.length) return;
+    loadThree().then((bundle) => {
+      if (this.destroyed || !bundle?.THREE) return;
+      const { THREE } = bundle;
+      for (const raw of list) {
+        const slug = String(raw || '').trim().toLowerCase();
+        if (!slug) continue;
+        const spec = this.getCobblemonSpec(slug, this.cobblemonMap);
+        if (spec) fetchCobblemonBundle(THREE, spec).catch(() => {});
+      }
+    }).catch(() => {});
+  }
   setTheme(theme) {
     const next = THEME_LIGHT_PALETTES[theme] ? theme : 'swiss';
     if (next === this.theme) return;
@@ -2005,11 +2039,9 @@ export class Battlefield3DModels {
       foundKeys.add(key);
 
       const cobSpec = this.getCobblemonSpec(slug, this.cobblemonMap);
-      const glbUrls = this.getGlbUrls(slug, this.modelMap);
-      const desiredSource = cobSpec ? 'cobblemon' : (glbUrls && glbUrls.length ? 'glb' : null);
 
       const existing = this.slots.get(key);
-      if (existing && existing.slug === slug && existing.requestedSource === desiredSource) {
+      if (existing && existing.slug === slug) {
         existing.socketEl = socketEl;
         existing.statuses = statuses;
         if (existing.ready) socketEl.classList.add('has-glb-model');
@@ -2021,7 +2053,7 @@ export class Battlefield3DModels {
         this.slots.delete(key);
       }
 
-      if (!desiredSource) {
+      if (!cobSpec) {
         socketEl.classList.remove('has-glb-model');
         continue;
       }
@@ -2032,8 +2064,7 @@ export class Battlefield3DModels {
         slug,
         side,
         role,
-        source: desiredSource,
-        requestedSource: desiredSource,
+        source: 'cobblemon',
         statuses,
         socketEl,
         gen,
@@ -2041,7 +2072,6 @@ export class Battlefield3DModels {
         scene: null,
         root: null,
         baseMat: null,
-        mixer: null,
         cobblemonAnim: null,
         statusVfx: null,
         disposables: [],
@@ -2055,7 +2085,7 @@ export class Battlefield3DModels {
         faintProcedural: false
       };
       this.slots.set(key, entry);
-      this._loadSlotModel(entry, cobSpec, glbUrls);
+      this._loadSlotModel(entry, cobSpec);
     }
 
     for (const [key, entry] of this.slots.entries()) {
@@ -2068,7 +2098,7 @@ export class Battlefield3DModels {
     if (!this.paused) this._scheduleFrame();
   }
 
-  async _loadSlotModel(entry, cobSpec, glbUrls) {
+  async _loadSlotModel(entry, cobSpec) {
     if (this.destroyed || !this.bundle) return;
     const { THREE } = this.bundle;
     const baseTarget = 1.48;
@@ -2076,7 +2106,6 @@ export class Battlefield3DModels {
     // Normalize rig units once. The per-card camera applies the species scale.
     const heightFactor = 1;
 
-    // Primary: Cobblemon Bedrock voxel model
     if (cobSpec) {
       const cobData = await fetchCobblemonBundle(THREE, cobSpec);
       if (this.destroyed || !this.bundle) return;
@@ -2124,50 +2153,6 @@ export class Battlefield3DModels {
       }
     }
 
-    // Fallback: Pokemon-3D-api .glb model
-    if (glbUrls && glbUrls.length) {
-      const gltfData = await fetchGlbCached(glbUrls);
-      if (this.destroyed || !this.bundle) return;
-      const current = this.slots.get(entry.key);
-      if (!current || current.gen !== entry.gen) return;
-
-      if (gltfData && gltfData.scene) {
-        const scene = new THREE.Scene();
-        if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
-        const lightRig = addStudioLights(THREE, scene, this.theme);
-
-        const { root, mixer, shadowRadius, modelHeight, rigRefSpan } = normalizeClonedGlbModel(
-          this.bundle,
-          gltfData,
-          baseTarget,
-          heightFactor,
-          false
-        );
-        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme);
-        const statusVfx = createStatusVfxController(THREE, modelHeight);
-        if (shadowHelper.castMesh) scene.add(shadowHelper.castMesh);
-        scene.add(shadowHelper.mesh);
-        scene.add(root);
-        scene.add(statusVfx.group);
-
-        current.source = 'glb';
-        current.scene = scene;
-        current.lightRig = lightRig;
-        current.root = root;
-        current.rigRefSpan = rigRefSpan;
-        current.mixer = mixer;
-        current.statusVfx = statusVfx;
-        current.shadowHelper = shadowHelper;
-        current.ready = true;
-
-        if (current.socketEl && current.socketEl.isConnected) {
-          current.socketEl.classList.add('has-glb-model');
-        }
-        if (!this.paused) this._scheduleFrame();
-        return;
-      }
-    }
-
     const current = this.slots.get(entry.key);
     if (current && current.gen === entry.gen) {
       if (current.socketEl && current.socketEl.isConnected) {
@@ -2181,10 +2166,6 @@ export class Battlefield3DModels {
     if (!entry) return;
     if (entry.socketEl && entry.socketEl.isConnected) {
       entry.socketEl.classList.remove('has-glb-model');
-    }
-    if (entry.mixer) {
-      try { entry.mixer.stopAllAction(); } catch {}
-      entry.mixer = null;
     }
     if (entry.statusVfx) {
       try { entry.statusVfx.dispose(); } catch {}
@@ -2306,7 +2287,7 @@ export class Battlefield3DModels {
       if (rect.width < 4 || rect.height < 4) continue;
       drawList.push({ entry, el, rect });
     }
-    drawList.sort((a, b) => a.rect.bottom - b.rect.bottom);
+    drawList.sort((a, b) => (Math.round(a.rect.bottom / 12) - Math.round(b.rect.bottom / 12)) || (a.rect.left - b.rect.left));
 
     // Unified arena world meter scale so Active and Bench use true 1:1 Pokédex ratios.
     let refCardH = 0;
@@ -2329,11 +2310,9 @@ export class Battlefield3DModels {
       const cardW = rect.width;
       const cardH = rect.height;
 
-      // Update Cobblemon skeletal animation OR GLB AnimationMixer
+      // Update Cobblemon skeletal animation
       if (entry.cobblemonAnim) {
         updateCobblemonAnim(entry.cobblemonAnim, dt, tMs, this.reduced, entry.statuses);
-      } else if (entry.mixer && !this.reduced) {
-        entry.mixer.update(dt);
       }
 
       // Status 3D pixel VFX & subtle procedural posture
@@ -2438,6 +2417,7 @@ export class Battlefield3DModels {
       const cy = (bounds.max.y + bounds.min.y) / 2;
       const zoom = computeBattleWorldZoom({
         heightM: entry.heightM,
+        slug: entry.slug,
         rigRefSpan: entry.rigRefSpan || 1.48,
         poseWidth: w,
         poseHeight: h,
@@ -2502,6 +2482,7 @@ export class Battlefield3DModels {
 
       renderer.setViewport(vx, vy, vpW, vpH);
       renderer.setScissor(sx, sy, sw, sh);
+      renderer.clearDepth();
       renderer.render(entry.scene, this.camera);
     }
 
@@ -2547,12 +2528,11 @@ export class Battlefield3DModels {
 // ---------------------------------------------------------------------------
 
 export class Showcase3DModel {
-  constructor(canvasEl, stageEl, { cobblemonSpec = null, urls = [], autoRotate = true, heightM } = {}) {
+  constructor(canvasEl, stageEl, { cobblemonSpec = null, autoRotate = true, heightM } = {}) {
     this.canvasEl = canvasEl || null;
     this.stageEl = stageEl || null;
     this.cobblemonSpec = cobblemonSpec || null;
     this.heightM = cobblemonSpec?.heightM ?? heightM;
-    this.urls = Array.isArray(urls) ? urls.filter(Boolean) : [];
     this.autoRotate = autoRotate !== false;
 
     this.bundle = null;
@@ -2562,7 +2542,6 @@ export class Showcase3DModel {
     this.camera = null;
     this.modelRoot = null;
     this.baseMat = null;
-    this.mixer = null;
     this.cobblemonAnim = null;
     this.statusVfx = null;
     this.helpersToDispose = [];
@@ -2595,7 +2574,7 @@ export class Showcase3DModel {
     this.resizeObserver = null;
     this._boundListeners = [];
 
-    if (hasBrowserDom() && this.canvasEl && (this.cobblemonSpec || this.urls.length)) {
+    if (hasBrowserDom() && this.canvasEl && this.cobblemonSpec) {
       this._initAsync();
     }
   }
@@ -2605,17 +2584,8 @@ export class Showcase3DModel {
     if (this.destroyed || !bundle || !this.canvasEl || !this.canvasEl.isConnected) return;
     const { THREE } = bundle;
 
-    let cobData = null;
-    let gltfData = null;
-    if (this.cobblemonSpec) {
-      cobData = await fetchCobblemonBundle(THREE, this.cobblemonSpec);
-      if (this.destroyed || !this.canvasEl || !this.canvasEl.isConnected) return;
-    }
-    if (!cobData && this.urls.length) {
-      gltfData = await fetchGlbCached(this.urls);
-      if (this.destroyed || !this.canvasEl || !this.canvasEl.isConnected) return;
-    }
-    if (!cobData && (!gltfData || !gltfData.scene)) return;
+    const cobData = await fetchCobblemonBundle(THREE, this.cobblemonSpec);
+    if (this.destroyed || !this.canvasEl || !this.canvasEl.isConnected || !cobData) return;
 
     try {
       this.bundle = bundle;
@@ -2665,34 +2635,22 @@ export class Showcase3DModel {
       this.helpersToDispose.push(innerRingGeo, innerRingMat);
 
       const heightFactor = computeShowcaseHeightScale(this.heightM);
-      let shadowRadius = 0.78;
-      let modelHeight = 1.95 * heightFactor;
-
-      if (cobData) {
-        const res = buildCobblemonRig(
-          THREE,
-          cobData.compiledData,
-          cobData.baseTex,
-          cobData.emiTex,
-          1.95,
-          heightFactor,
-          true
-        );
-        this.modelRoot = res.root;
-        this.baseMat = res.baseMat;
-        this.cobblemonAnim = res.animState;
-        this.helpersToDispose.push(...res.disposables);
-        shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
-        modelHeight = res.modelHeight;
-        this.scene.add(res.root);
-      } else {
-        const res = normalizeClonedGlbModel(bundle, gltfData, 1.95, heightFactor, true);
-        this.modelRoot = res.root;
-        this.mixer = res.mixer;
-        shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
-        modelHeight = res.modelHeight;
-        this.scene.add(res.root);
-      }
+      const res = buildCobblemonRig(
+        THREE,
+        cobData.compiledData,
+        cobData.baseTex,
+        cobData.emiTex,
+        1.95,
+        heightFactor,
+        true
+      );
+      this.modelRoot = res.root;
+      this.baseMat = res.baseMat;
+      this.cobblemonAnim = res.animState;
+      this.helpersToDispose.push(...res.disposables);
+      const shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
+      const modelHeight = res.modelHeight;
+      this.scene.add(res.root);
 
       const shadow = createGroundShadowMesh(THREE, shadowRadius, 'swiss');
       shadow.mesh.position.y = 0.012;
@@ -2917,8 +2875,6 @@ export class Showcase3DModel {
 
     if (this.cobblemonAnim) {
       updateCobblemonAnim(this.cobblemonAnim, dt, tMs, this.reduced, this.previewStatuses);
-    } else if (this.mixer && !this.reduced) {
-      this.mixer.update(dt);
     }
 
     const statusPose = this.statusVfx
@@ -3014,11 +2970,6 @@ export class Showcase3DModel {
 
     if (this.stageEl && this.stageEl.isConnected) {
       this.stageEl.classList.remove('has-glb-model');
-    }
-
-    if (this.mixer) {
-      try { this.mixer.stopAllAction(); } catch {}
-      this.mixer = null;
     }
 
     if (this.statusVfx) {

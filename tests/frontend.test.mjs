@@ -7,23 +7,25 @@ import {
   getCardImageUrls,
   getCobblemonModelSpec,
   getDeckPokemonCandidates,
-  getPokemon3DGlbUrls,
-  getPokemon3DModelUrls,
   getPokemonSpriteSlug,
   isFoilCard,
   normalizeSpeciesSlug,
-  POKEMON_3D_CDN_BASE,
-  POKEMON_3D_RAW_BASE,
   renderCardFace,
   renderCardImgTag,
   renderDeckShowcase,
   renderEnergyToken,
-  renderPokemon3DFigure,
   renderPokemonSprites,
   resolveFeaturedPokemon,
-  sortDeckEntriesPtcgpDefault,
-  toShowdownSpriteId
+  sortDeckEntriesPtcgpDefault
 } from '../public/app/cardface.mjs';
+import {
+  getPokemon3DGlbUrls,
+  getPokemon3DModelUrls,
+  POKEMON_3D_CDN_BASE,
+  POKEMON_3D_RAW_BASE,
+  renderPokemon3DFigure,
+  toShowdownSpriteId
+} from '../public/app/legacy3d.mjs';
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
 import {
   computeBattleWorldZoom,
@@ -262,26 +264,26 @@ test('battle camera keeps posed bodies inside the card between HP and bottom lab
   }
 });
 
-test('battle 3D world scale preserves strict 1:1 Pokedex height ratios across active and bench', () => {
-  const zPika = computeBattleWorldZoom({ heightM: 0.4, rigRefSpan: 1.48, poseWidth: 1.05, poseHeight: 1.71, refCardH: 148, depthScale: 1 });
-  const zChar = computeBattleWorldZoom({ heightM: 0.6, rigRefSpan: 1.48, poseWidth: 1.61, poseHeight: 1.47, refCardH: 148, depthScale: 1 });
-  const zZard = computeBattleWorldZoom({ heightM: 1.7, rigRefSpan: 1.48, poseWidth: 1.98, poseHeight: 1.53, refCardH: 148, depthScale: 1 });
-  const zSui = computeBattleWorldZoom({ heightM: 2.0, rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.45, refCardH: 148, depthScale: 1 });
-  const zEntei = computeBattleWorldZoom({ heightM: 2.1, rigRefSpan: 1.48, poseWidth: 1.23, poseHeight: 1.45, refCardH: 148, depthScale: 1 });
-  const zGira = computeBattleWorldZoom({ heightM: 4.5, rigRefSpan: 1.45, poseWidth: 1.97, poseHeight: 1.35, refCardH: 148, depthScale: 1 });
-  const zGyara = computeBattleWorldZoom({ heightM: 6.5, rigRefSpan: 1.48, poseWidth: 1.28, poseHeight: 1.49, refCardH: 148, depthScale: 1 });
-  const zWail = computeBattleWorldZoom({ heightM: 14.5, rigRefSpan: 1.48, poseWidth: 1.92, poseHeight: 2.07, refCardH: 148, depthScale: 1 });
+test('battle 3D world scale preserves balanced standing Pokedex proportions across active and bench', () => {
+  const zPika = computeBattleWorldZoom({ heightM: 0.4, slug: 'pikachu', rigRefSpan: 1.48, poseWidth: 1.05, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zChar = computeBattleWorldZoom({ heightM: 0.6, slug: 'charmander', rigRefSpan: 1.48, poseWidth: 1.25, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zZard = computeBattleWorldZoom({ heightM: 1.7, slug: 'charizard', rigRefSpan: 1.48, poseWidth: 1.45, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zSui = computeBattleWorldZoom({ heightM: 2.0, slug: 'suicune', rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.45, refCardH: 148, depthScale: 1 });
+  const zMilo = computeBattleWorldZoom({ heightM: 6.2, slug: 'milotic', rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zGyara = computeBattleWorldZoom({ heightM: 6.5, slug: 'gyarados', rigRefSpan: 1.48, poseWidth: 1.15, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zGira = computeBattleWorldZoom({ heightM: 4.5, slug: 'giratina', rigRefSpan: 1.48, poseWidth: 1.25, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
+  const zWail = computeBattleWorldZoom({ heightM: 14.5, slug: 'wailord', rigRefSpan: 1.48, poseWidth: 1.42, poseHeight: 1.48, refCardH: 148, depthScale: 1 });
 
-  assert.ok(zPika < zChar && zChar < zZard && zZard < zSui && zSui < zEntei && zEntei < zGira && zGira < zGyara && zGyara < zWail);
-  assert.ok(Math.abs(zChar / zPika - 0.6 / 0.4) < 0.01);
-  assert.ok(Math.abs(zZard / zChar - 1.7 / 0.6) < 0.01);
-  assert.ok(Math.abs((zGira * 1.45) / (zChar * 1.48) - 4.5 / 0.6) < 0.01);
-  assert.ok(Math.abs(zGyara / zChar - 6.5 / 0.6) < 0.01);
-  assert.ok(computeRealWorldHeightMeters(6.5) === 6.5);
-  assert.ok(computeRealWorldHeightMeters(14.5) > 8);
+  assert.ok(zPika < zChar && zChar < zZard && zZard < zSui && zSui < zMilo && zMilo < zGyara && zGyara < zGira && zGira < zWail);
+  assert.ok(Math.abs(zChar / zPika - 0.6 / 0.4) < 0.02);
+  assert.ok(zZard / zChar >= 2.0);
+  const miloH = computeRealWorldHeightMeters(6.2, 'milotic');
+  assert.ok(miloH >= 2.2 && miloH <= 2.6, `Milotic visual height should sit in [2.2, 2.6] (got ${miloH})`);
+  assert.ok(computeRealWorldHeightMeters(14.5, 'wailord') <= 3.95);
+  assert.ok(zWail * 1.48 <= 900 * 0.27);
 
-  const zBenchGira = computeBattleWorldZoom({ heightM: 4.5, rigRefSpan: 1.45, poseWidth: 1.97, poseHeight: 1.35, refCardH: 148, depthScale: 0.98 });
-  assert.ok(zBenchGira > zSui * 2.1, 'Bench Giratina (4.5m) must stay over 2x taller than Active Suicune (2.0m)');
+  const zBenchMilo = computeBattleWorldZoom({ heightM: 6.2, slug: 'milotic', rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.48, refCardH: 148, depthScale: 0.98 });
+  assert.ok(zBenchMilo < zSui * 1.35, 'Bench Milotic must not tower wildly over Active Suicune');
 });
 
 test('pokemon 2D sprite resolution, featured trio limit, and Swiss matte assets verify clean', () => {
@@ -682,22 +684,21 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(magbyHtml, /modal-3d-viewport/);
     assert.match(magbyHtml, /class="modal-3d-glb-canvas" data-glb-slug="magby"/);
     assert.match(magbyHtml, /modal-3d-pedestal/);
-    assert.match(magbyHtml, /modal-3d-img modal-3d-figure/);
     assert.match(magbyHtml, /modal-3d-controls/);
     assert.match(magbyHtml, /data-action="toggle-modal-3d-view" data-id="A4-032" data-view="front"/);
     assert.match(magbyHtml, /data-action="toggle-modal-3d-view" data-id="A4-032" data-view="back"/);
     assert.match(magbyHtml, /data-action="modal-3d-spin" aria-pressed="true">自動旋轉<\/button>/);
     assert.match(magbyHtml, /data-action="modal-3d-anim" data-anim="idle">待機<\/button>/);
-    assert.match(magbyHtml, /sprites\/ani\/magby\.gif/);
     assert.match(magbyHtml, /class="is-active" type="button" data-action="toggle-modal-3d-view" data-id="A4-032" data-view="front"[^>]*>正面<\/button>/);
+    assert.doesNotMatch(magbyHtml, /play\.pokemonshowdown\.com|modal-3d-img/);
 
     uiState.battle.playModal3DView = 'back';
     const dragonDetailHtml = buildCardDetailModal(state.cardsById.get('A1-185'));
     assert.match(dragonDetailHtml, /assets\/energy\/water\.png/);
     assert.match(dragonDetailHtml, /assets\/energy\/lightning\.png/);
     assert.match(dragonDetailHtml, /assets\/energy\/colorless\.png/);
-    assert.match(dragonDetailHtml, /sprites\/ani-back\/dragonite\.gif/);
     assert.match(dragonDetailHtml, /class="is-active" type="button" data-action="toggle-modal-3d-view" data-id="A1-185" data-view="back"[^>]*>背面<\/button>/);
+    assert.doesNotMatch(dragonDetailHtml, /play\.pokemonshowdown\.com|modal-3d-img/);
     uiState.battle.playModal3DView = 'front';
 
     const trainerDetailHtml = buildCardDetailModal(state.cardsById.get('P-A-005'));
@@ -1207,10 +1208,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="park"[^>]*>精靈公園/);
     assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="rock"[^>]*>搖滾舞台/);
     assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="lab"[^>]*>天文基地/);
-    assert.match(playArena3DHtml, /ptcgp-3d-standee is-active is-back/);
-    assert.match(playArena3DHtml, /ptcgp-3d-standee is-active is-front/);
-    assert.match(playArena3DHtml, /ptcgp-3d-shadow/);
-    assert.match(playArena3DHtml, /class="ptcgp-3d-img"/);
+    assert.doesNotMatch(playArena3DHtml, /ptcgp-3d-standee|ptcgp-3d-img|play\.pokemonshowdown\.com/);
 
     // Status bitmask -> data-glb-status binding for 3D skeletal status animations
     const prevP0Status = liveSession.board[0][0].status;
@@ -1337,5 +1335,13 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playShowHint = prevPlayShowHint;
     uiState.battle.playPendingAction = prevPlayPendingAction;
     state.draft = prevDraft;
+  }
+});
+
+test('live 3D runtime is strictly isolated from legacy3d and external GIF/GLB fallbacks', () => {
+  for (const rel of ['../public/app/cardface.mjs', '../public/app/pokemon3d.mjs', '../public/app/views.mjs', '../public/app/main.mjs']) {
+    const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const codeOnly = rel.endsWith('pokemon3d.mjs') ? src.replace(/^\/\/[^\n]*\n/gm, '') : src;
+    assert.doesNotMatch(codeOnly, /legacy3d\.mjs|pokemon-3d-models\.json|Pokemon-3D-api|play\.pokemonshowdown\.com|ptcgp-3d-standee/, `${rel} must not depend on legacy 3D code or fallback assets`);
   }
 });

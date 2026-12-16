@@ -18,7 +18,6 @@ import {
   bindFoilEffects,
   esc,
   getCobblemonModelSpec,
-  getPokemon3DGlbUrls,
   getPokemonSpriteSlug,
   renderEnergyToken,
   resolveFeaturedPokemon,
@@ -496,8 +495,162 @@ let battlefield3dCanvas = null;
 let lastBattlefield3dSession = null;
 let lastBattlefield3dFxId = 0;
 let showcase3dModel = null;
+let hud3dObservedShell = null;
+let hud3dResizeObs = null;
+let hud3dWinResize = null;
+let hud3dBindings = null;
+
+function cleanup3DUiLayers() {
+  if (hud3dResizeObs) {
+    try { hud3dResizeObs.disconnect(); } catch {}
+    hud3dResizeObs = null;
+  }
+  if (hud3dWinResize) {
+    window.removeEventListener('resize', hud3dWinResize);
+    hud3dWinResize = null;
+  }
+  hud3dObservedShell = null;
+  hud3dBindings = null;
+}
+
+function reposition3DUiLayers() {
+  const b = hud3dBindings;
+  if (!b || !b.shell || !b.shell.isConnected) return;
+  for (const item of b.slotHuds) {
+    if (!item.sourceSocket.isConnected || !item.hudEl.isConnected) continue;
+    const r = item.sourceSocket.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) continue;
+    item.hudEl.style.left = `${r.left}px`;
+    item.hudEl.style.top = `${r.top}px`;
+    item.hudEl.style.width = `${r.width}px`;
+    item.hudEl.style.height = `${r.height}px`;
+  }
+  if (b.horizonBox && b.horizonBox.sourceHorizon.isConnected && b.horizonBox.hudEl.isConnected) {
+    const hr = b.horizonBox.sourceHorizon.getBoundingClientRect();
+    if (hr.width > 10 && hr.height > 4) {
+      b.horizonBox.hudEl.style.left = `${hr.left}px`;
+      b.horizonBox.hudEl.style.top = `${hr.top}px`;
+      b.horizonBox.hudEl.style.width = `${hr.width}px`;
+      b.horizonBox.hudEl.style.height = `${Math.max(hr.height, 34)}px`;
+    }
+  }
+  const mat = b.shell.querySelector('.ptcgp-mat');
+  const matR = mat ? mat.getBoundingClientRect() : null;
+  const menuBtn = b.shell.querySelector('.ptcgp-menu-btn');
+  const btnR = menuBtn ? menuBtn.getBoundingClientRect() : null;
+  const coinOv = b.overlays.find((o) => o.kind === 'coin' && o.el.isConnected);
+  const coinTop = matR ? Math.max(12, matR.top + 38) : 38;
+  for (const ov of b.overlays) {
+    if (!ov.el.isConnected) continue;
+    if (ov.kind === 'coin') {
+      if (matR && matR.width > 40) {
+        ov.el.style.left = `${matR.left + matR.width * 0.5}px`;
+        ov.el.style.top = `${coinTop}px`;
+        ov.el.style.maxWidth = `${Math.min(400, Math.max(220, window.innerWidth - 16))}px`;
+      }
+    } else if (ov.kind === 'banner') {
+      if (matR && matR.width > 40) {
+        const coinH = coinOv ? coinOv.el.getBoundingClientRect().height : 0;
+        const bannerTop = coinH > 4 ? coinTop + coinH + 10 : Math.max(12, matR.top + 34);
+        ov.el.style.left = `${matR.left + matR.width * 0.5}px`;
+        ov.el.style.top = `${bannerTop}px`;
+        ov.el.style.maxWidth = `${Math.min(420, Math.max(220, window.innerWidth - 16))}px`;
+      }
+    } else if (ov.kind === 'menu') {
+      const anchorLeft = btnR && btnR.width > 4 ? btnR.left : (matR ? matR.left + 10 : 12);
+      const anchorBottom = btnR && btnR.height > 4
+        ? Math.max(12, window.innerHeight - btnR.top + 8)
+        : 76;
+      ov.el.style.left = `${Math.max(8, Math.min(anchorLeft, window.innerWidth - 200))}px`;
+      ov.el.style.bottom = `${anchorBottom}px`;
+      ov.el.style.top = 'auto';
+    }
+  }
+}
+
+function sync3DUiLayers(shell) {
+  const hudLayer = shell?.querySelector('#ptcgp-3d-hud-layer');
+  const overlayLayer = shell?.querySelector('#ptcgp-3d-overlay-layer');
+  if (!shell || !hudLayer || !overlayLayer) {
+    cleanup3DUiLayers();
+    return;
+  }
+
+  hudLayer.textContent = '';
+  overlayLayer.textContent = '';
+
+  const slotHuds = [];
+  const sockets = shell.querySelectorAll('.ptcgp-socket[data-side][data-slot]');
+  for (const sock of sockets) {
+    if (!sock.classList.contains('play-slot')) continue;
+    const hudParts = sock.querySelectorAll('.ptcgp-hp-badge, .ptcgp-ability-pill, .ptcgp-slot-tags, .play-slot-energies, .ptcgp-model-name');
+    if (!hudParts.length) continue;
+    const hudEl = document.createElement('div');
+    hudEl.className = [
+      'ptcgp-3d-slot-hud',
+      sock.classList.contains('is-active-slot') ? 'is-active-slot' : 'is-bench-slot',
+      sock.classList.contains('is-player-side') ? 'is-player-side' : 'is-ai-side'
+    ].join(' ');
+    for (const part of hudParts) hudEl.appendChild(part);
+    hudLayer.appendChild(hudEl);
+    slotHuds.push({ sourceSocket: sock, hudEl });
+  }
+
+  let horizonBox = null;
+  const horizon = shell.querySelector('.ptcgp-horizon');
+  if (horizon) {
+    const hr = horizon.getBoundingClientRect();
+    if (hr.height > 4) horizon.style.minHeight = `${Math.ceil(hr.height)}px`;
+    const hHud = document.createElement('div');
+    hHud.className = 'ptcgp-3d-horizon-hud';
+    while (horizon.firstChild) hHud.appendChild(horizon.firstChild);
+    hudLayer.appendChild(hHud);
+    horizonBox = { sourceHorizon: horizon, hudEl: hHud };
+  }
+
+  const overlays = [];
+  for (const banner of shell.querySelectorAll('.ptcgp-coin-banner')) {
+    overlayLayer.appendChild(banner);
+    overlays.push({ kind: 'coin', el: banner });
+  }
+  for (const ov of shell.querySelectorAll('.ptcgp-mat-overlay')) {
+    overlayLayer.appendChild(ov);
+    overlays.push({ kind: ov.classList.contains('is-banner') ? 'banner' : 'full', el: ov });
+  }
+  for (const sheet of shell.querySelectorAll('.ptcgp-active-sheet')) {
+    overlayLayer.appendChild(sheet);
+    overlays.push({ kind: 'full', el: sheet });
+  }
+  for (const menuPop of shell.querySelectorAll('.ptcgp-menu-pop')) {
+    overlayLayer.appendChild(menuPop);
+    overlays.push({ kind: 'menu', el: menuPop });
+  }
+
+  hud3dBindings = { shell, slotHuds, horizonBox, overlays };
+  reposition3DUiLayers();
+  requestAnimationFrame(reposition3DUiLayers);
+
+  if (hud3dObservedShell !== shell) {
+    if (hud3dResizeObs) {
+      try { hud3dResizeObs.disconnect(); } catch {}
+      hud3dResizeObs = null;
+    }
+    hud3dObservedShell = shell;
+    if (typeof ResizeObserver === 'function') {
+      hud3dResizeObs = new ResizeObserver(() => reposition3DUiLayers());
+      hud3dResizeObs.observe(shell);
+      const mat = shell.querySelector('.ptcgp-mat');
+      if (mat) hud3dResizeObs.observe(mat);
+    }
+    if (!hud3dWinResize) {
+      hud3dWinResize = () => reposition3DUiLayers();
+      window.addEventListener('resize', hud3dWinResize, { passive: true });
+    }
+  }
+}
 
 function destroyBattlefield3DModels() {
+  cleanup3DUiLayers();
   if (battlefield3dModels) {
     try { battlefield3dModels.destroy?.(); } catch {}
     battlefield3dModels = null;
@@ -519,10 +672,9 @@ function mountShowcase3DModel(card) {
   const canvasEl = stageEl?.querySelector('.modal-3d-glb-canvas');
   if (!stageEl || !canvasEl) return;
   const cobblemonSpec = getCobblemonModelSpec(card, state.cobblemonMap, state.spriteMap);
-  const urls = getPokemon3DGlbUrls(card, state.model3dMap, state.spriteMap);
-  if (!cobblemonSpec && !urls.length) return;
-  const heightM = state.cobblemonMap?.[getPokemonSpriteSlug(card, state.spriteMap)]?.[1];
-  showcase3dModel = new Showcase3DModel(canvasEl, stageEl, { cobblemonSpec, urls, heightM, autoRotate: true });
+  if (!cobblemonSpec) return;
+  const heightM = cobblemonSpec.heightM ?? state.cobblemonMap?.[cobblemonSpec.slug]?.[1];
+  showcase3dModel = new Showcase3DModel(canvasEl, stageEl, { cobblemonSpec, heightM, autoRotate: true });
 }
 
 async function loadCobblemonModelMap() {
@@ -538,21 +690,6 @@ async function loadCobblemonModelMap() {
     if (shell) battlefield3dModels.syncSlots(shell);
   }
   return state.cobblemonMap;
-}
-
-async function loadPokemon3DModelMap() {
-  try {
-    const res = await fetch('data/pokemon-3d-models.json');
-    state.model3dMap = res.ok ? await res.json() : {};
-  } catch {
-    state.model3dMap = {};
-  }
-  if (battlefield3dModels) {
-    battlefield3dModels.setModelMap(state.model3dMap || {});
-    const shell = document.getElementById('play-arena-shell');
-    if (shell) battlefield3dModels.syncSlots(shell);
-  }
-  return state.model3dMap;
 }
 
 function openModal(title, html, opts = {}) {
@@ -671,22 +808,34 @@ function syncPlayArena3D() {
     battlefield3dModels = new Battlefield3DModels(modelsCanvas, shell, {
       cobblemonMap: state.cobblemonMap || {},
       getCobblemonSpec: (slug, map) => getCobblemonModelSpec(slug, map || state.cobblemonMap, state.spriteMap),
-      modelMap: state.model3dMap || {},
-      getGlbUrls: (slug, map) => getPokemon3DGlbUrls(slug, map || state.model3dMap, state.spriteMap),
       theme: activeTheme
     });
   } else {
     battlefield3dModels.setCobblemonMap?.(state.cobblemonMap || {});
-    battlefield3dModels.setModelMap(state.model3dMap || {});
     battlefield3dModels.setTheme?.(activeTheme);
   }
   battlefield3dModels.syncSlots(shell);
+  sync3DUiLayers(shell);
 
   const session = uiState.battle.playSession;
   if (session !== lastBattlefield3dSession) {
     lastBattlefield3dSession = session;
     const q = session?.fxQueue || [];
     lastBattlefield3dFxId = q.length ? q[q.length - 1].id : 0;
+    const prefetch = new Set();
+    for (const side of [0, 1]) {
+      for (const list of [session?.board?.[side], session?.hands?.[side], session?.libs?.[side], session?.originDecks?.[side], session?.discards?.[side]]) {
+        if (!Array.isArray(list)) continue;
+        for (const item of list) {
+          const id = item?.card?.cardId || item?.cardId || item?.id;
+          const raw = (id ? state.cardsById.get(id) : null) || item?.card?.card || item?.card || item;
+          if (!raw || (raw.type && raw.type !== 'pokemon')) continue;
+          const slug = getPokemonSpriteSlug(raw, state.spriteMap);
+          if (slug) prefetch.add(slug);
+        }
+      }
+    }
+    if (prefetch.size) battlefield3dModels.prefetchSlugs([...prefetch]);
   } else if (Array.isArray(session?.fxQueue)) {
     for (const ev of session.fxQueue) {
       if (!ev || ev.id <= lastBattlefield3dFxId) continue;
@@ -700,8 +849,10 @@ function syncPlayArena3D() {
         battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial);
         battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType));
       } else if (ev.kind === 'ko') {
-        const koSide = ev.side === 0 ? 'player' : 'ai';
-        const koRole = ev.slot > 0 ? `bench-${ev.slot - 1}` : 'active';
+        const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
+        const rawSlot = Number(ev.targetSlot ?? ev.slot ?? 0) || 0;
+        const koSide = rawSide === 0 ? 'player' : 'ai';
+        const koRole = rawSlot > 0 ? `bench-${rawSlot - 1}` : 'active';
         battlefield3dModels?.triggerFaint?.(koSide, koRole);
       }
     }
@@ -718,10 +869,32 @@ function syncPtCgpFullscreenClass() {
   document.body.classList.toggle('is-ptcgp-3d', Boolean(active && uiState.battle.play3DMode !== false));
 }
 
+function detachLiveModelsCanvas(containerEl) {
+  return battlefield3dModels && battlefield3dCanvas && containerEl?.contains(battlefield3dCanvas)
+    ? battlefield3dCanvas
+    : null;
+}
+
+function reattachLiveModelsCanvas(prevModelsCanvas, nextShell) {
+  if (!prevModelsCanvas || !nextShell) return;
+  const placeholder = nextShell.querySelector('#ptcgp-3d-models-canvas');
+  if (placeholder && placeholder !== prevModelsCanvas) {
+    placeholder.replaceWith(prevModelsCanvas);
+  }
+}
+
 function renderRoute(moveFocus = false) {
   const route = currentRoute();
   updateChrome(route);
   syncPtCgpFullscreenClass();
+
+  const stayingInPlay3D = route === 'battle'
+    && uiState.battle.tab === 'play'
+    && Boolean(uiState.battle.playSession)
+    && uiState.battle.play3DMode !== false;
+  const prevModelsCanvas = stayingInPlay3D
+    ? detachLiveModelsCanvas(document.getElementById('play-arena-shell'))
+    : null;
 
   let html = '';
   if (route === 'home') html = renderHome();
@@ -738,6 +911,7 @@ function renderRoute(moveFocus = false) {
   } else if (route === 'sources') html = renderSources();
 
   mainEl.innerHTML = `<div class="route-stage">${html}</div>`;
+  if (prevModelsCanvas) reattachLiveModelsCanvas(prevModelsCanvas, document.getElementById('play-arena-shell'));
   bindFoilEffects(mainEl);
   bindCardImageFallback(mainEl);
   syncPlayArena3D();
@@ -939,17 +1113,9 @@ function refreshPlayView() {
   }
   const shell = document.getElementById('play-arena-shell');
   if (shell) {
-    const prevModelsCanvas = battlefield3dModels && battlefield3dCanvas && shell.contains(battlefield3dCanvas)
-      ? battlefield3dCanvas
-      : null;
+    const prevModelsCanvas = detachLiveModelsCanvas(shell);
     shell.outerHTML = renderPlayArenaSection();
-    const nextShell = document.getElementById('play-arena-shell');
-    if (prevModelsCanvas && nextShell) {
-      const placeholder = nextShell.querySelector('#ptcgp-3d-models-canvas');
-      if (placeholder && placeholder !== prevModelsCanvas) {
-        placeholder.replaceWith(prevModelsCanvas);
-      }
-    }
+    reattachLiveModelsCanvas(prevModelsCanvas, document.getElementById('play-arena-shell'));
     bindFoilEffects(mainEl);
     bindCardImageFallback(mainEl);
     syncPlayArena3D();
@@ -3458,7 +3624,7 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await Promise.all([loadInitialData(false), loadPokemon3DModelMap(), loadCobblemonModelMap()]);
+  await Promise.all([loadInitialData(false), loadCobblemonModelMap()]);
   renderRoute();
   initCloudSessionAndSync()
     .then((sess) => {

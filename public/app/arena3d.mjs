@@ -1864,14 +1864,302 @@ function resolveDiscardCenter(shellEl, canvasRect, side) {
     : { x: canvasRect.width * 0.22, y: canvasRect.height * 0.26 };
 }
 
+// --- Authentic Sprite & Animated Flipbook VFX Loader (Showdown + Cobblemon) ---
+
+const VFX_SPRITE_FILES = {
+  fireball: 'fireball.png',
+  flareball: 'flareball.png',
+  bluefireball: 'bluefireball.png',
+  waterwisp: 'waterwisp.png',
+  iceball: 'iceball.png',
+  lightning: 'lightning.png',
+  electroball: 'electroball.png',
+  leaf1: 'leaf1.png',
+  leaf2: 'leaf2.png',
+  energyball: 'energyball.png',
+  petal: 'petal.png',
+  moon: 'moon.png',
+  purplewisp: 'purplewisp.png',
+  mistball: 'mistball.png',
+  shadowball: 'shadowball.png',
+  blackwisp: 'blackwisp.png',
+  poisonwisp: 'poisonwisp.png',
+  leftslash: 'leftslash.png',
+  rightslash: 'rightslash.png',
+  leftclaw: 'leftclaw.png',
+  rightclaw: 'rightclaw.png',
+  fist: 'fist.png',
+  rock1: 'rock1.png',
+  rock2: 'rock2.png',
+  sword: 'sword.png',
+  wisp: 'wisp.png',
+  impact: 'impact.png',
+  hitmarker: 'hitmarker.png',
+  shine: 'shine.png',
+  pokeball: 'pokeball.png',
+  heart: 'heart.png',
+  cb_psychichit: 'cb_psychichit.png',
+  cb_shadowimpact: 'cb_shadowimpact.png',
+  cb_groundquake: 'cb_groundquake.png',
+  cb_giantring: 'cb_giantring.png',
+  cb_slash: 'cb_slash.png',
+  cb_hit: 'cb_hit.png',
+  cb_bigfist: 'cb_bigfist.png',
+  cb_water_ripple: 'cb_water_ripple.png',
+  cb_energyorb: 'cb_energyorb.png',
+  cb_godray: 'cb_godray.png',
+  cb_shockburst: 'cb_shockburst.png',
+  cb_megalightning: 'cb_megalightning.png'
+};
+
+const vfxImgCache = new Map();
+let vfxPreloaded = false;
+
+function getVfxImg(key) {
+  if (!hasBrowserDom() || typeof Image !== 'function') return null;
+  const file = VFX_SPRITE_FILES[key];
+  if (!file) return null;
+  let rec = vfxImgCache.get(key);
+  if (!rec) {
+    const img = new Image();
+    rec = { img, loaded: false, broken: false };
+    img.onload = () => { rec.loaded = true; };
+    img.onerror = () => { rec.broken = true; };
+    img.src = `assets/vfx/${file}`;
+    vfxImgCache.set(key, rec);
+  }
+  return (rec.loaded && !rec.broken && rec.img.naturalWidth > 0) ? rec.img : null;
+}
+
+function preloadCoreVfx() {
+  if (vfxPreloaded || !hasBrowserDom() || typeof Image !== 'function') return;
+  vfxPreloaded = true;
+  for (const key of Object.keys(VFX_SPRITE_FILES)) {
+    getVfxImg(key);
+  }
+}
+
+function drawSprite(ctx, key, x, y, w, h = w, opts = {}) {
+  const img = getVfxImg(key);
+  if (!img) return false;
+  const {
+    rot = 0,
+    alpha = 1,
+    blend = null,
+    scaleX = 1,
+    scaleY = 1,
+    pixelated = false
+  } = opts;
+  ctx.save();
+  if (alpha < 1) ctx.globalAlpha = clamp(alpha, 0, 1);
+  if (blend) ctx.globalCompositeOperation = blend;
+  ctx.imageSmoothingEnabled = !pixelated;
+  ctx.translate(x, y);
+  if (rot) ctx.rotate(rot);
+  if (scaleX !== 1 || scaleY !== 1) ctx.scale(scaleX, scaleY);
+  ctx.drawImage(img, -w * 0.5, -h * 0.5, w, h);
+  ctx.restore();
+  return true;
+}
+
+function drawFlipbook(ctx, key, frames, dir, progress, x, y, w, h = w, opts = {}) {
+  const img = getVfxImg(key);
+  if (!img) return false;
+  const fIdx = clamp(Math.floor(clamp(progress, 0, 0.9999) * frames), 0, frames - 1);
+  const iw = img.naturalWidth;
+  const ih = img.naturalHeight;
+  const sx = dir === 'h' ? (fIdx * (iw / frames)) : 0;
+  const sy = dir === 'v' ? (fIdx * (ih / frames)) : 0;
+  const sw = dir === 'h' ? (iw / frames) : iw;
+  const sh = dir === 'v' ? (ih / frames) : ih;
+  const {
+    rot = 0,
+    alpha = 1,
+    blend = null,
+    pixelated = false
+  } = opts;
+  ctx.save();
+  if (alpha < 1) ctx.globalAlpha = clamp(alpha, 0, 1);
+  if (blend) ctx.globalCompositeOperation = blend;
+  ctx.imageSmoothingEnabled = !pixelated;
+  ctx.translate(x, y);
+  if (rot) ctx.rotate(rot);
+  ctx.drawImage(img, sx, sy, sw, sh, -w * 0.5, -h * 0.5, w, h);
+  ctx.restore();
+  return true;
+}
+
+function drawSpritePair(ctx, key, x, y, w, h = w, opts = {}) {
+  const { hotCore = true, hotScale = 0.90, hotAlpha = 0.52, alpha = 1, ...rest } = opts;
+  drawSprite(ctx, key, x, y, w, h, { ...rest, alpha, blend: null });
+  if (hotCore && alpha > 0.05) {
+    drawSprite(ctx, key, x, y, w * hotScale, h * hotScale, {
+      ...rest,
+      alpha: alpha * hotAlpha,
+      blend: 'lighter'
+    });
+  }
+}
+
+function drawFlipbookPair(ctx, key, frames, dir, progress, x, y, w, h = w, opts = {}) {
+  const { hotCore = true, hotAlpha = 0.50, alpha = 1, ...rest } = opts;
+  drawFlipbook(ctx, key, frames, dir, progress, x, y, w, h, { ...rest, alpha, blend: null });
+  if (hotCore && alpha > 0.05) {
+    drawFlipbook(ctx, key, frames, dir, progress, x, y, w * 0.92, h * 0.92, {
+      ...rest,
+      alpha: alpha * hotAlpha,
+      blend: 'lighter'
+    });
+  }
+}
+
+function drawSwordShieldContrastPool(ctx, x, y, radius, alpha, deepRgb = '12, 18, 36', midRgb = '214, 40, 40') {
+  if (alpha <= 0.01 || radius <= 2) return;
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  const g = ctx.createRadialGradient(x, y, radius * 0.06, x, y, radius);
+  g.addColorStop(0, `rgba(10, 14, 28, ${(alpha * 0.62).toFixed(3)})`);
+  g.addColorStop(0.38, `rgba(${deepRgb}, ${(alpha * 0.48).toFixed(3)})`);
+  g.addColorStop(0.72, `rgba(${midRgb}, ${(alpha * 0.24).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, radius, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawContrastBeam(ctx, x1, y1, cx, cy, x2, y2, outerColor, innerColor, outerW, innerW) {
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = outerColor;
+  ctx.lineWidth = outerW;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo(cx, cy, x2, y2);
+  ctx.stroke();
+
+  ctx.strokeStyle = innerColor;
+  ctx.lineWidth = innerW;
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo(cx, cy, x2, y2);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawTaperedSlashArc(ctx, x1, y1, x2, y2, arch, halfW, outerColor, bodyColor, coreColor, alpha = 1) {
+  if (alpha <= 0.01) return;
+  const mx = (x1 + x2) * 0.5;
+  const my = (y1 + y2) * 0.5;
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy) || 1;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const cx1 = mx + nx * (arch + halfW);
+  const cy1 = my + ny * (arch + halfW);
+  const cx2 = mx + nx * (arch - halfW);
+  const cy2 = my + ny * (arch - halfW);
+
+  ctx.save();
+  ctx.globalAlpha = clamp(alpha, 0, 1);
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.beginPath();
+  ctx.moveTo(x1, y1);
+  ctx.quadraticCurveTo(cx1, cy1, x2, y2);
+  ctx.quadraticCurveTo(cx2, cy2, x1, y1);
+  ctx.closePath();
+  ctx.fillStyle = bodyColor;
+  ctx.fill();
+  ctx.strokeStyle = outerColor;
+  ctx.lineWidth = 2.5;
+  ctx.lineJoin = 'round';
+  ctx.stroke();
+
+  const innerW = halfW * 0.42;
+  ctx.beginPath();
+  ctx.moveTo(lerp(x1, x2, 0.08), lerp(y1, y2, 0.08));
+  ctx.quadraticCurveTo(mx + nx * (arch + innerW), my + ny * (arch + innerW), lerp(x1, x2, 0.92), lerp(y1, y2, 0.92));
+  ctx.quadraticCurveTo(mx + nx * (arch - innerW), my + ny * (arch - innerW), lerp(x1, x2, 0.08), lerp(y1, y2, 0.08));
+  ctx.closePath();
+  ctx.fillStyle = coreColor;
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawSwordShieldHitBurst(ctx, x, y, prog, mainRgb = '214, 40, 40', accentRgb = '255, 255, 255', deepRgb = '15, 23, 42') {
+  if (prog <= 0 || prog >= 1) return;
+  const fade = 1 - prog;
+  const rGlow = 56 + easeOutCubic(prog) * 148;
+
+  drawSwordShieldContrastPool(ctx, x, y, rGlow * 1.15, fade * 0.88, deepRgb, mainRgb);
+
+  ctx.save();
+  ctx.globalCompositeOperation = 'source-over';
+  const g = ctx.createRadialGradient(x, y, 4, x, y, rGlow);
+  g.addColorStop(0, `rgba(${accentRgb}, ${(fade * 0.94).toFixed(3)})`);
+  g.addColorStop(0.32, `rgba(${mainRgb}, ${(fade * 0.82).toFixed(3)})`);
+  g.addColorStop(0.68, `rgba(${deepRgb}, ${(fade * 0.34).toFixed(3)})`);
+  g.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.arc(x, y, rGlow, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Wyndon kinetic expanding shock ring with dark rim so it pops over pure white
+  const ringR = 24 + easeOutCubic(prog) * 124;
+  ctx.strokeStyle = `rgba(15, 23, 42, ${(fade * 0.56).toFixed(3)})`;
+  ctx.lineWidth = Math.max(2, 9 * fade);
+  ctx.beginPath();
+  ctx.arc(x, y, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = `rgba(${mainRgb}, ${(fade * 0.95).toFixed(3)})`;
+  ctx.lineWidth = Math.max(1.5, 5 * fade);
+  ctx.beginPath();
+  ctx.arc(x, y, ringR, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Sharp Sword & Shield Wyndon kinetic cross-rays with crisp dark contour
+  if (prog < 0.68) {
+    const sf = Math.sin((prog / 0.68) * Math.PI);
+    const lenX = 148 * sf;
+    const lenY = 58 * sf;
+    const buildStar = () => {
+      ctx.beginPath();
+      ctx.moveTo(x - lenX, y);
+      ctx.lineTo(x, y - 7 * sf);
+      ctx.lineTo(x + lenX, y);
+      ctx.lineTo(x, y + 7 * sf);
+      ctx.closePath();
+      ctx.moveTo(x, y - lenY);
+      ctx.lineTo(x + 6 * sf, y);
+      ctx.lineTo(x, y + lenY);
+      ctx.lineTo(x - 6 * sf, y);
+      ctx.closePath();
+    };
+    ctx.lineJoin = 'round';
+    ctx.strokeStyle = `rgba(${deepRgb}, ${(sf * 0.65).toFixed(3)})`;
+    ctx.lineWidth = 2.2;
+    buildStar();
+    ctx.stroke();
+    ctx.fillStyle = `rgba(255, 255, 255, ${(sf * 0.98).toFixed(3)})`;
+    buildStar();
+    ctx.fill();
+  }
+  ctx.restore();
+}
+
 // --- Element-specific VFX effect builders ---
 
 function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
   const type = String(ev.energyType || 'colorless').toLowerCase();
   const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
   const duration = type === 'psychic' || type === 'fairy'
-    ? 950
-    : (type === 'metal' || type === 'dragon' ? 920 : 780);
+    ? 960
+    : (type === 'metal' || type === 'dragon' ? 880 : 780);
 
   const fx = {
     kind: 'attack',
@@ -1882,45 +2170,88 @@ function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
     benchPoints,
     startMs,
     duration,
-    particles: [],
-    bolts: []
+    particles: []
   };
 
   if (type === 'fire') {
-    for (let i = 0; i < 42; i++) {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(50, 190);
+    for (let i = 0; i < 6; i++) {
       fx.particles.push({
-        angle: ang,
-        radius: randRange(12, 68),
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - randRange(45, 130),
-        size: randRange(4, 11),
-        spin: randRange(4, 10),
-        delay: randRange(0, 0.22),
-        hot: Math.random() > 0.35
+        subkind: 'volley',
+        delay: i * 0.042,
+        arcSide: (i % 2 === 0 ? -1 : 1) * randRange(18, 48),
+        size: randRange(44, 62),
+        sprite: i % 2 === 0 ? 'flareball' : 'fireball'
       });
     }
-  } else if (type === 'metal' || type === 'dragon') {
-    // 52+ spinning 3D golden coins tumbling & gleaming onto target (淘金潮!)
-    for (let i = 0; i < 54; i++) {
-      const spreadX = randRange(-105, 105);
-      const spreadY = randRange(-70, 75);
+    for (let i = 0; i < 24; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(65, 210);
       fx.particles.push({
-        delay: randRange(0, 0.34),
-        arcH: randRange(65, 175),
-        endX: dst.x + spreadX,
-        endY: dst.y + spreadY,
-        bounceX: randRange(-42, 42),
-        bounceY: randRange(-38, 48),
-        radius: randRange(8, 15),
-        spinSpeed: randRange(12, 26),
-        spinPhase: randRange(0, Math.PI * 2),
-        tilt: randRange(-0.45, 0.45)
+        subkind: 'ember',
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - randRange(45, 130),
+        size: randRange(22, 38),
+        spin: randRange(-8, 8),
+        delay: 0.16 + randRange(0, 0.16),
+        sprite: i % 3 === 0 ? 'flareball' : 'fireball'
+      });
+    }
+  } else if (type === 'water') {
+    for (let i = 0; i < 7; i++) {
+      fx.particles.push({
+        subkind: 'stream',
+        delay: i * 0.036,
+        ctrlOff: (i - 3) * 14,
+        size: randRange(42, 66),
+        sprite: i % 3 === 0 ? 'iceball' : 'waterwisp'
+      });
+    }
+    for (let i = 0; i < 22; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(75, 210);
+      fx.particles.push({
+        subkind: 'splash',
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - randRange(28, 88),
+        size: randRange(24, 42),
+        delay: 0.15 + randRange(0, 0.16),
+        sprite: i % 4 === 0 ? 'iceball' : 'waterwisp'
+      });
+    }
+  } else if (type === 'lightning') {
+    for (let b = 0; b < 3; b++) {
+      fx.particles.push({
+        subkind: 'bolt',
+        xOff: (b - 1) * 32 + randRange(-8, 8),
+        delay: b * 0.06,
+        flip: b % 2 === 1 ? -1 : 1,
+        scale: b === 0 ? 1.05 : 0.84
+      });
+    }
+    for (let i = 0; i < 18; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(90, 240);
+      fx.particles.push({
+        subkind: 'spark',
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: randRange(22, 36),
+        delay: 0.08 + randRange(0, 0.14)
+      });
+    }
+  } else if (type === 'grass') {
+    for (let i = 0; i < 24; i++) {
+      fx.particles.push({
+        baseAngle: (i / 24) * Math.PI * 2 + randRange(-0.2, 0.2),
+        radius: randRange(26, 98),
+        heightOff: randRange(-55, 42),
+        spin: randRange(5.5, 10.5),
+        size: randRange(24, 38),
+        sprite: i % 4 === 0 ? 'petal' : (i % 2 === 0 ? 'leaf1' : 'leaf2'),
+        delay: randRange(0, 0.14)
       });
     }
   } else if (type === 'psychic' || type === 'fairy') {
-    // Glowing lavender-gold energy orbs from ALL occupied ally Bench slots into Moon Sphere (滿月回旋曲!)
     const origins = benchPoints.length
       ? benchPoints
       : [
@@ -1930,125 +2261,106 @@ function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
         ];
     for (let i = 0; i < origins.length; i++) {
       const o = origins[i];
-      for (let k = 0; k < 4; k++) {
+      for (let k = 0; k < 3; k++) {
         fx.particles.push({
           subkind: 'gather',
           ox: o.x + randRange(-14, 14),
           oy: o.y + randRange(-10, 10),
-          ctrlX: lerp(o.x, src.x, 0.5) + (o.x < src.x ? -45 : 45) + randRange(-20, 20),
-          ctrlY: Math.min(o.y, src.y) - randRange(40, 95),
-          delay: k * 0.045,
-          size: randRange(6, 11)
+          ctrlX: lerp(o.x, src.x, 0.5) + (o.x < src.x ? -45 : 45) + randRange(-18, 18),
+          ctrlY: Math.min(o.y, src.y) - randRange(42, 95),
+          delay: k * 0.048,
+          size: randRange(32, 46),
+          sprite: (k + i) % 2 === 0 ? 'purplewisp' : 'mistball'
         });
       }
     }
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 16; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(70, 220);
+      const spd = randRange(80, 225);
       fx.particles.push({
         subkind: 'burst',
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
-        size: randRange(3.5, 9),
-        gold: i % 3 === 0
-      });
-    }
-  } else if (type === 'water') {
-    for (let i = 0; i < 32; i++) {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(60, 185);
-      fx.particles.push({
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - randRange(20, 75),
-        size: randRange(5, 13),
-        delay: randRange(0, 0.2),
-        glint: Math.random() > 0.4
-      });
-    }
-  } else if (type === 'lightning') {
-    // 3 jagged branching thunderbolts from top of viewport onto target
-    for (let b = 0; b < 3; b++) {
-      const startX = dst.x + (b - 1) * 58 + randRange(-18, 18);
-      const pts = [{ x: startX, y: Math.max(0, dst.y - 340) }];
-      const segs = 9;
-      for (let s = 1; s < segs; s++) {
-        const f = s / segs;
-        pts.push({
-          x: lerp(startX, dst.x, f) + randRange(-26, 26),
-          y: lerp(pts[0].y, dst.y, f)
-        });
-      }
-      pts.push({ x: dst.x + randRange(-8, 8), y: dst.y });
-      const branches = [];
-      for (let k = 2; k < segs - 1; k += 2) {
-        const p = pts[k];
-        const dir = Math.random() > 0.5 ? 1 : -1;
-        branches.push([
-          p,
-          { x: p.x + dir * randRange(24, 46), y: p.y + randRange(18, 36) },
-          { x: p.x + dir * randRange(44, 72), y: p.y + randRange(38, 66) }
-        ]);
-      }
-      fx.bolts.push({ pts, branches, delay: b * 0.065 });
-    }
-    for (let i = 0; i < 32; i++) {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(90, 240);
-      fx.particles.push({
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd,
-        len: randRange(10, 22),
-        delay: randRange(0.05, 0.22)
-      });
-    }
-  } else if (type === 'grass') {
-    for (let i = 0; i < 34; i++) {
-      fx.particles.push({
-        baseAngle: randRange(0, Math.PI * 2),
-        radius: randRange(18, 88),
-        heightOff: randRange(-55, 45),
-        spin: randRange(5, 11),
-        size: randRange(8, 15),
-        pollen: i >= 24,
-        tone: i % 3
-      });
-    }
-  } else if (type === 'fighting') {
-    for (let i = 0; i < 26; i++) {
-      const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(80, 230);
-      fx.particles.push({
-        vx: Math.cos(ang) * spd,
-        vy: Math.sin(ang) * spd - randRange(50, 120),
-        rot: randRange(0, Math.PI * 2),
-        vRot: randRange(-10, 10),
-        size: randRange(7, 15),
-        sides: 4 + (i % 3)
+        size: randRange(26, 44),
+        sprite: i % 2 === 0 ? 'mistball' : 'shine'
       });
     }
   } else if (type === 'darkness') {
-    for (let i = 0; i < 34; i++) {
+    for (let i = 0; i < 18; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const dist = randRange(28, 115);
+      const spd = randRange(70, 195);
       fx.particles.push({
-        angle: ang,
-        dist,
-        size: randRange(4, 10),
-        spin: randRange(3.5, 7.5),
-        bright: i % 3 === 0
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: randRange(32, 52),
+        sprite: i % 3 === 0 ? 'purplewisp' : (i % 3 === 1 ? 'blackwisp' : 'poisonwisp'),
+        delay: 0.16 + randRange(0, 0.16)
+      });
+    }
+  } else if (type === 'fighting') {
+    for (let i = 0; i < 5; i++) {
+      fx.particles.push({
+        subkind: 'punch',
+        delay: 0.06 + i * 0.075,
+        ox: randRange(-42, 42),
+        oy: randRange(-34, 34),
+        rot: randRange(-0.55, 0.55),
+        size: randRange(50, 68)
+      });
+    }
+    for (let i = 0; i < 12; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(85, 220);
+      fx.particles.push({
+        subkind: 'rock',
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd - randRange(70, 145),
+        rot: randRange(0, Math.PI * 2),
+        vRot: randRange(-9, 9),
+        size: randRange(26, 40),
+        sprite: i % 2 === 0 ? 'rock1' : 'rock2',
+        delay: 0.14 + randRange(0, 0.12)
+      });
+    }
+  } else if (type === 'metal') {
+    // Behemoth Blade X-cleave + golden-crimson Sword & Shield sparks
+    for (let i = 0; i < 16; i++) {
+      const ang = randRange(0, Math.PI * 2);
+      const spd = randRange(110, 265);
+      fx.particles.push({
+        vx: Math.cos(ang) * spd,
+        vy: Math.sin(ang) * spd,
+        size: randRange(28, 44),
+        rot: ang,
+        delay: 0.16 + randRange(0, 0.14)
+      });
+    }
+  } else if (type === 'dragon') {
+    // Draco Meteor descending cerulean/gold-crimson meteor salvo
+    for (let i = 0; i < 7; i++) {
+      const ex = dst.x + randRange(-72, 72);
+      const ey = dst.y + randRange(-48, 52);
+      fx.particles.push({
+        delay: i * 0.058,
+        startX: ex - randRange(95, 165),
+        startY: ey - randRange(190, 265),
+        endX: ex,
+        endY: ey,
+        size: randRange(44, 64),
+        sprite: i % 2 === 0 ? 'bluefireball' : 'flareball'
       });
     }
   } else {
-    // Colorless: high-velocity white-gold star impact burst
-    for (let i = 0; i < 30; i++) {
+    // Colorless: Sword & Shield kinetic rush + star burst
+    for (let i = 0; i < 16; i++) {
       const ang = randRange(0, Math.PI * 2);
-      const spd = randRange(90, 250);
+      const spd = randRange(95, 250);
       fx.particles.push({
-        angle: ang,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
-        size: randRange(6, 14),
-        gold: i % 2 === 0
+        size: randRange(28, 46),
+        rot: ang,
+        delay: 0.10 + randRange(0, 0.12)
       });
     }
   }
@@ -2058,147 +2370,170 @@ function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
 
 function renderAttackEffect(ctx, fx, elapsedMs) {
   const t = clamp(elapsedMs / fx.duration, 0, 1);
-  const { element, src, dst, pal } = fx;
+  const { element, src, dst } = fx;
 
   ctx.save();
 
   if (element === 'fire') {
-    // Spiraling fire vortex from src -> dst
-    const travel = easeOutCubic(clamp(t / 0.42, 0, 1));
-    const headX = lerp(src.x, dst.x, travel);
-    const headY = lerp(src.y, dst.y, travel);
-    if (t < 0.65) {
-      const alpha = 1 - clamp((t - 0.35) / 0.3, 0, 1);
-      for (let strand = 0; strand < 3; strand++) {
-        ctx.beginPath();
-        for (let k = 0; k <= 16; k++) {
-          const f = k / 16;
-          const bx = lerp(src.x, headX, f);
-          const by = lerp(src.y, headY, f);
-          const swirl = (1 - f * 0.4) * 26 * Math.sin(f * 10 + t * 22 + strand * 2.1);
-          const px = bx + swirl;
-          const py = by + Math.cos(f * 10 + t * 22 + strand * 2.1) * 14;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.strokeStyle = strand === 0
-          ? `rgba(254, 240, 138, ${(alpha * 0.92).toFixed(3)})`
-          : `rgba(239, 68, 68, ${(alpha * 0.78).toFixed(3)})`;
-        ctx.lineWidth = strand === 0 ? 5 : 9;
-        ctx.lineCap = 'round';
-        ctx.stroke();
+    if (t < 0.48) {
+      const bt = easeOutCubic(clamp(t / 0.36, 0, 1));
+      const ba = 1 - clamp((t - 0.30) / 0.18, 0, 1);
+      drawContrastBeam(
+        ctx,
+        src.x, src.y,
+        lerp(src.x, dst.x, 0.5), Math.min(src.y, dst.y) - 52,
+        lerp(src.x, dst.x, bt), lerp(src.y, dst.y, bt),
+        `rgba(127, 29, 29, ${(ba * 0.72).toFixed(3)})`,
+        `rgba(249, 115, 22, ${(ba * 0.92).toFixed(3)})`,
+        18, 8
+      );
+    }
+    if (t >= 0.14) {
+      const it = clamp((t - 0.14) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, it, '234, 88, 12', '254, 240, 138', '127, 29, 29');
+      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', it, dst.x, dst.y + 12, 240, 146, { alpha: 1 - it * 0.55 });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', it, dst.x, dst.y, 184, 184, { alpha: 1 - it * 0.35 });
+      if (it < 0.72) {
+        const sf = 1 - it / 0.72;
+        drawSpritePair(ctx, 'impact', dst.x, dst.y, 168 * (0.7 + it * 0.8), 156 * (0.7 + it * 0.8), { alpha: sf });
       }
     }
-    // Expanding crimson shockwave ring at target
-    if (t > 0.18) {
-      const rt = clamp((t - 0.18) / 0.65, 0, 1);
-      const r1 = 18 + easeOutCubic(rt) * 118;
-      const r2 = 10 + easeOutCubic(rt) * 82;
-      ctx.strokeStyle = `rgba(220, 38, 38, ${(1 - rt).toFixed(3)})`;
-      ctx.lineWidth = (1 - rt) * 10 + 2;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y, r1, r1 * 0.62, 0, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(253, 224, 71, ${((1 - rt) * 0.9).toFixed(3)})`;
-      ctx.lineWidth = (1 - rt) * 5 + 1;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y, r2, r2 * 0.62, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // Rising orange/gold embers
     for (const p of fx.particles) {
-      const pt = clamp((t - p.delay) / 0.72, 0, 1);
+      if (p.subkind === 'volley') {
+        const pt = clamp((t - p.delay) / 0.36, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const u = 1 - pt;
+        const ctrlX = lerp(src.x, dst.x, 0.5) + p.arcSide;
+        const ctrlY = Math.min(src.y, dst.y) - 58;
+        const px = u * u * src.x + 2 * u * pt * ctrlX + pt * pt * dst.x;
+        const py = u * u * src.y + 2 * u * pt * ctrlY + pt * pt * dst.y;
+        const s = p.size * 1.35 * (0.8 + pt * 0.4);
+        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * 10, alpha: 0.98 });
+      } else if (p.subkind === 'ember') {
+        const pt = clamp((t - p.delay) / 0.68, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const px = dst.x + p.vx * pt * 0.84;
+        const py = dst.y + p.vy * pt * 0.88;
+        const s = p.size * 1.35 * (1 - pt * 0.32);
+        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * p.spin, alpha: 1 - pt * 0.85 });
+      }
+    }
+  } else if (element === 'water') {
+    if (t < 0.46) {
+      const bt = easeOutCubic(clamp(t / 0.36, 0, 1));
+      const ba = 1 - clamp((t - 0.28) / 0.18, 0, 1);
+      drawContrastBeam(
+        ctx,
+        src.x, src.y,
+        lerp(src.x, dst.x, 0.5), Math.min(src.y, dst.y) - 58,
+        lerp(src.x, dst.x, bt), lerp(src.y, dst.y, bt),
+        `rgba(12, 74, 110, ${(ba * 0.72).toFixed(3)})`,
+        `rgba(56, 189, 248, ${(ba * 0.95).toFixed(3)})`,
+        20, 9
+      );
+    }
+    if (t >= 0.14) {
+      const wt = clamp((t - 0.14) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, wt, '2, 132, 199', '224, 242, 254', '12, 74, 110');
+      drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', wt, dst.x, dst.y + 18, 224, 116, { alpha: 1 - wt * 0.45 });
+      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', wt, dst.x, dst.y + 12, 212, 128, { alpha: 1 - wt * 0.5 });
+      if (wt < 0.65) {
+        drawSpritePair(ctx, 'hitmarker', dst.x, dst.y, 148 * (0.75 + wt * 0.65), 148 * (0.75 + wt * 0.65), { alpha: 1 - wt / 0.65 });
+      }
+    }
+    for (const p of fx.particles) {
+      if (p.subkind === 'stream') {
+        const pt = clamp((t - p.delay) / 0.38, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const u = 1 - pt;
+        const ctrlX = lerp(src.x, dst.x, 0.5) + p.ctrlOff;
+        const ctrlY = Math.min(src.y, dst.y) - 64;
+        const px = u * u * src.x + 2 * u * pt * ctrlX + pt * pt * dst.x;
+        const py = u * u * src.y + 2 * u * pt * ctrlY + pt * pt * dst.y;
+        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.32, { rot: pt * 8, alpha: 0.96 });
+      } else if (p.subkind === 'splash') {
+        const pt = clamp((t - p.delay) / 0.68, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const px = dst.x + p.vx * pt * 0.84;
+        const py = dst.y + p.vy * pt * 0.82 + pt * pt * 98;
+        const s = p.size * 1.32 * (1 - pt * 0.28);
+        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * 6, alpha: 1 - pt * 0.85 });
+      }
+    }
+  } else if (element === 'lightning') {
+    if (t >= 0.04) {
+      const lt = clamp((t - 0.04) / 0.74, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, lt, '234, 179, 8', '254, 249, 195', '30, 27, 75');
+      drawSpritePair(ctx, 'electroball', dst.x, dst.y, 166 * (0.65 + lt * 0.55), 166 * (0.65 + lt * 0.55), {
+        rot: t * 14,
+        alpha: 1 - lt * 0.75
+      });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', lt, dst.x, dst.y, 192, 192, { alpha: 1 - lt * 0.5 });
+    }
+    for (const p of fx.particles) {
+      if (p.subkind === 'bolt') {
+        const bt = clamp((t - p.delay) / 0.54, 0, 1);
+        if (bt <= 0 || bt >= 1) continue;
+        const flicker = bt < 0.7 ? (Math.sin(bt * 58) > -0.45 ? 1 : 0.45) : (1 - bt) / 0.3;
+        const bx = dst.x + p.xOff;
+        const by = dst.y - 88 * p.scale;
+        drawContrastBeam(
+          ctx,
+          bx - 12 * p.flip, Math.max(48, by - 84),
+          bx + 24 * p.flip, by - 4,
+          bx, dst.y + 8,
+          `rgba(30, 27, 75, ${(flicker * 0.78).toFixed(3)})`,
+          `rgba(250, 204, 21, ${(flicker * 0.96).toFixed(3)})`,
+          11 * p.scale, 5 * p.scale
+        );
+        drawSpritePair(ctx, 'lightning', bx, by, 126 * p.scale, 245 * p.scale, {
+          alpha: flicker,
+          scaleX: p.flip
+        });
+        drawSpritePair(ctx, 'cb_megalightning', bx, dst.y - 82 * p.scale, 26 * p.scale, 224 * p.scale, {
+          alpha: flicker * 0.94,
+          pixelated: true
+        });
+      } else if (p.subkind === 'spark') {
+        const pt = clamp((t - p.delay) / 0.65, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const px = dst.x + p.vx * pt * 0.78;
+        const py = dst.y + p.vy * pt * 0.78;
+        drawSpritePair(ctx, 'shine', px, py, p.size * 1.35, p.size * 1.65, { rot: pt * 8, alpha: 1 - pt * 0.8 });
+      }
+    }
+  } else if (element === 'grass') {
+    if (t >= 0.12) {
+      const gt = clamp((t - 0.12) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, gt, '22, 163, 74', '240, 253, 244', '20, 83, 45');
+      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', gt, dst.x, dst.y + 10, 224, 134, { alpha: 1 - gt * 0.55 });
+      if (gt < 0.65) {
+        drawSpritePair(ctx, 'impact', dst.x, dst.y, 152, 142, { alpha: 1 - gt / 0.65 });
+      }
+    }
+    const travel = easeOutCubic(clamp(t / 0.36, 0, 1));
+    if (t < 0.44) {
+      const oa = 1 - clamp((t - 0.28) / 0.16, 0, 1);
+      const ex = lerp(src.x, dst.x, travel);
+      const ey = lerp(src.y, dst.y, travel) - Math.sin(travel * Math.PI) * 44;
+      drawSpritePair(ctx, 'energyball', ex, ey, 94, 94, { rot: t * 12, alpha: oa });
+    }
+    for (const p of fx.particles) {
+      const pt = clamp((t - p.delay) / 0.84, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
-      const px = dst.x + p.vx * pt * 0.75 + Math.sin(pt * p.spin + p.angle) * 18;
-      const py = dst.y + p.vy * pt * 0.85;
-      const a = 1 - pt;
-      const sz = p.size * (1 - pt * 0.55);
-      ctx.fillStyle = p.hot
-        ? `rgba(253, 224, 71, ${a.toFixed(3)})`
-        : `rgba(249, 115, 22, ${a.toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, sz, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (element === 'metal' || element === 'dragon') {
-    // Erupting 3D Gold Coin Storm (淘金潮!)
-    const ringT = clamp((t - 0.16) / 0.62, 0, 1);
-    if (ringT > 0 && ringT < 1) {
-      const rr = 20 + easeOutCubic(ringT) * 124;
-      ctx.strokeStyle = `rgba(251, 191, 36, ${((1 - ringT) * 0.85).toFixed(3)})`;
-      ctx.lineWidth = (1 - ringT) * 8 + 1.5;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y, rr, rr * 0.6, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (const c of fx.particles) {
-      const ct = clamp((t - c.delay) / 0.62, 0, 1);
-      if (ct <= 0 || ct >= 1) continue;
-      let cx;
-      let cy;
-      if (ct < 0.55) {
-        const f = ct / 0.55;
-        cx = lerp(src.x, c.endX, f);
-        cy = lerp(src.y, c.endY, f) - Math.sin(f * Math.PI) * c.arcH;
-      } else {
-        const b = (ct - 0.55) / 0.45;
-        cx = c.endX + c.bounceX * b;
-        cy = c.endY + c.bounceY * b - Math.sin(b * Math.PI) * 34;
-      }
-      const alpha = ct > 0.78 ? (1 - ct) / 0.22 : 1;
-      const spin = Math.cos(ct * c.spinSpeed + c.spinPhase);
-      const scaleX = Math.max(0.18, Math.abs(spin));
-
-      ctx.save();
-      ctx.globalAlpha = clamp(alpha, 0, 1);
-      ctx.translate(cx, cy);
-      ctx.rotate(c.tilt + ct * 2.2);
-      // 3D Coin metallic thickness edge
-      ctx.fillStyle = '#92400e';
-      ctx.beginPath();
-      ctx.ellipse(2.2, 1.2, c.radius * scaleX, c.radius, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Coin bright golden face
-      const coinGrad = ctx.createLinearGradient(-c.radius, -c.radius, c.radius, c.radius);
-      coinGrad.addColorStop(0, '#fef9c3');
-      coinGrad.addColorStop(0.45, '#fbbf24');
-      coinGrad.addColorStop(1, '#d97706');
-      ctx.fillStyle = coinGrad;
-      ctx.beginPath();
-      ctx.ellipse(0, 0, c.radius * scaleX, c.radius, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#78350f';
-      ctx.lineWidth = 1.4;
-      ctx.stroke();
-      // Gleam highlight stripe
-      if (scaleX > 0.35) {
-        ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
-        ctx.beginPath();
-        ctx.ellipse(-c.radius * 0.24 * scaleX, -c.radius * 0.28, c.radius * 0.22 * scaleX, c.radius * 0.34, -0.3, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.restore();
-    }
-    // Golden star flashes at target
-    if (t > 0.22 && t < 0.82) {
-      const sf = Math.sin(((t - 0.22) / 0.6) * Math.PI);
-      for (let k = 0; k < 5; k++) {
-        const sx = dst.x + Math.cos(k * 1.3 + t * 5) * (30 + k * 11);
-        const sy = dst.y + Math.sin(k * 1.7 + t * 4) * (20 + k * 8);
-        ctx.fillStyle = `rgba(255, 251, 214, ${(sf * 0.95).toFixed(3)})`;
-        drawStarPolygon(ctx, sx, sy, 14 * sf, 4 * sf, 4, t * 4 + k);
-        ctx.fill();
-      }
+      const ang = p.baseAngle + pt * p.spin;
+      const rad = p.radius * (0.5 + easeOutCubic(pt) * 1.05);
+      const px = dst.x + Math.cos(ang) * rad;
+      const py = dst.y + p.heightOff - pt * 58 + Math.sin(ang) * rad * 0.38;
+      drawSprite(ctx, p.sprite, px, py, p.size * 1.38, p.size * 1.38, {
+        rot: ang + pt * 5,
+        alpha: 1 - clamp((pt - 0.6) / 0.4, 0, 1)
+      });
     }
   } else if (element === 'psychic' || element === 'fairy') {
-    // Phase 1 (0..0.34): Bench energy orbs gather into growing Moon Sphere over Active
-    // Phase 2 (0.34..0.54): Pulsating Moon Sphere launches from Active -> Target
-    // Phase 3 (0.54..1.0): Massive Lunar detonation on Target!
     const moonHomeX = src.x;
     const moonHomeY = src.y - 36;
-
-    // Bench gathering orbs
-    if (t < 0.42) {
+    if (t < 0.46) {
       for (const p of fx.particles) {
         if (p.subkind !== 'gather') continue;
         const gt = clamp((t - p.delay) / 0.30, 0, 1);
@@ -2206,443 +2541,303 @@ function renderAttackEffect(ctx, fx, elapsedMs) {
         const u = 1 - gt;
         const px = u * u * p.ox + 2 * u * gt * p.ctrlX + gt * gt * moonHomeX;
         const py = u * u * p.oy + 2 * u * gt * p.ctrlY + gt * gt * moonHomeY;
-        const grd = ctx.createRadialGradient(px, py, 1, px, py, p.size * 2.2);
-        grd.addColorStop(0, '#ffffff');
-        grd.addColorStop(0.45, '#fde047');
-        grd.addColorStop(0.75, '#c084fc');
-        grd.addColorStop(1, 'rgba(192, 132, 252, 0)');
-        ctx.fillStyle = grd;
-        ctx.beginPath();
-        ctx.arc(px, py, p.size * 2.2, 0, Math.PI * 2);
-        ctx.fill();
+        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.32, { rot: gt * 9, alpha: 0.96 });
       }
     }
-
-    // Growing & launching Moon Sphere
-    if (t < 0.58) {
+    if (t < 0.60) {
       let mx = moonHomeX;
       let my = moonHomeY;
-      let mr = 10 + easeOutCubic(clamp(t / 0.34, 0, 1)) * 34;
+      let mr = 54 + easeOutCubic(clamp(t / 0.34, 0, 1)) * 72;
       if (t >= 0.34) {
-        const lf = easeInOutQuad((t - 0.34) / 0.22);
+        const lf = easeInOutQuad((t - 0.34) / 0.24);
         mx = lerp(moonHomeX, dst.x, lf);
-        my = lerp(moonHomeY, dst.y, lf) - Math.sin(lf * Math.PI) * 38;
-        mr = lerp(44, 52, lf);
+        my = lerp(moonHomeY, dst.y, lf) - Math.sin(lf * Math.PI) * 42;
+        mr = lerp(124, 146, lf);
       }
-      const pulse = 1 + 0.08 * Math.sin(t * 42);
-      const aura = ctx.createRadialGradient(mx, my, mr * 0.2, mx, my, mr * 1.9 * pulse);
-      aura.addColorStop(0, '#ffffff');
-      aura.addColorStop(0.38, '#fef08a');
-      aura.addColorStop(0.68, 'rgba(192, 132, 252, 0.78)');
-      aura.addColorStop(1, 'rgba(126, 34, 206, 0)');
-      ctx.fillStyle = aura;
-      ctx.beginPath();
-      ctx.arc(mx, my, mr * 1.9 * pulse, 0, Math.PI * 2);
-      ctx.fill();
-
-      // Luminous Full Moon Sphere body + runic halo
-      ctx.fillStyle = '#fef9c3';
-      ctx.beginPath();
-      ctx.arc(mx, my, mr * 0.72 * pulse, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = 'rgba(233, 213, 255, 0.9)';
-      ctx.lineWidth = 2.5;
-      ctx.beginPath();
-      ctx.ellipse(mx, my, mr * 1.25, mr * 0.44, t * 5, 0, Math.PI * 2);
-      ctx.stroke();
+      drawSwordShieldContrastPool(ctx, mx, my, mr * 1.05, 0.72, '59, 7, 100', '192, 132, 252');
+      drawSpritePair(ctx, 'mistball', mx, my, mr * 1.24, mr * 1.24, { rot: -t * 6, alpha: 0.92 });
+      drawSpritePair(ctx, 'moon', mx, my, mr, mr, { rot: t * 3.5, alpha: 0.98 });
     }
-
-    // Lunar detonation at target
-    if (t >= 0.50) {
-      const dt = clamp((t - 0.50) / 0.50, 0, 1);
-      const flashR = 24 + easeOutCubic(dt) * 145;
-      const detGrad = ctx.createRadialGradient(dst.x, dst.y, 4, dst.x, dst.y, flashR);
-      detGrad.addColorStop(0, `rgba(255, 255, 255, ${((1 - dt) * 0.95).toFixed(3)})`);
-      detGrad.addColorStop(0.4, `rgba(253, 224, 71, ${((1 - dt) * 0.75).toFixed(3)})`);
-      detGrad.addColorStop(0.75, `rgba(192, 132, 252, ${((1 - dt) * 0.55).toFixed(3)})`);
-      detGrad.addColorStop(1, 'rgba(126, 34, 206, 0)');
-      ctx.fillStyle = detGrad;
-      ctx.beginPath();
-      ctx.arc(dst.x, dst.y, flashR, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.strokeStyle = `rgba(233, 213, 255, ${(1 - dt).toFixed(3)})`;
-      ctx.lineWidth = (1 - dt) * 9 + 1;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y, flashR * 1.05, flashR * 0.65, 0, 0, Math.PI * 2);
-      ctx.stroke();
-
+    if (t >= 0.46) {
+      const dt = clamp((t - 0.46) / 0.54, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, dt, '168, 85, 247', '254, 240, 138', '59, 7, 100');
+      drawFlipbookPair(ctx, 'cb_psychichit', 22, 'h', dt, dst.x, dst.y, 212, 212, { alpha: 1 - dt * 0.25 });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', dt, dst.x, dst.y, 186, 186, { alpha: 1 - dt * 0.45 });
       for (const p of fx.particles) {
         if (p.subkind !== 'burst') continue;
-        const px = dst.x + p.vx * dt * 0.78;
-        const py = dst.y + p.vy * dt * 0.78;
-        const a = 1 - dt;
-        ctx.fillStyle = p.gold
-          ? `rgba(254, 240, 138, ${a.toFixed(3)})`
-          : `rgba(216, 180, 254, ${a.toFixed(3)})`;
-        drawStarPolygon(ctx, px, py, p.size * a * 1.3, p.size * a * 0.45, 4, dt * 6);
-        ctx.fill();
+        const px = dst.x + p.vx * dt * 0.85;
+        const py = dst.y + p.vy * dt * 0.85;
+        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.48, { rot: dt * 7, alpha: 1 - dt * 0.8 });
       }
     }
-  } else if (element === 'water') {
-    // Surging cyan hydro-wave arc from src -> dst
-    const travel = easeOutCubic(clamp(t / 0.44, 0, 1));
-    if (t < 0.62) {
-      const a = 1 - clamp((t - 0.34) / 0.28, 0, 1);
-      const midX = lerp(src.x, dst.x, 0.5) + (src.x <= dst.x ? -44 : 44);
-      const midY = Math.min(src.y, dst.y) - 60;
-      ctx.strokeStyle = `rgba(56, 189, 248, ${(a * 0.85).toFixed(3)})`;
-      ctx.lineWidth = 18 * a;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.moveTo(src.x, src.y);
-      ctx.quadraticCurveTo(midX, midY, lerp(src.x, dst.x, travel), lerp(src.y, dst.y, travel));
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(224, 242, 254, ${(a * 0.92).toFixed(3)})`;
-      ctx.lineWidth = 6 * a;
-      ctx.stroke();
+  } else if (element === 'darkness') {
+    const travel = easeOutCubic(clamp(t / 0.34, 0, 1));
+    if (t < 0.38) {
+      const ox = lerp(src.x, dst.x, travel);
+      const oy = lerp(src.y, dst.y, travel) - Math.sin(travel * Math.PI) * 36;
+      drawSpritePair(ctx, 'shadowball', ox, oy, 106, 106, { rot: -t * 12, alpha: 1 - clamp((t - 0.24) / 0.14, 0, 1) });
     }
-    // Double concentric ripple splash rings
-    for (let ring = 0; ring < 2; ring++) {
-      const rt = clamp((t - 0.18 - ring * 0.12) / 0.62, 0, 1);
-      if (rt <= 0 || rt >= 1) continue;
-      const rr = 16 + easeOutCubic(rt) * (118 + ring * 26);
-      ctx.strokeStyle = ring === 0
-        ? `rgba(224, 242, 254, ${(1 - rt).toFixed(3)})`
-        : `rgba(14, 165, 233, ${((1 - rt) * 0.85).toFixed(3)})`;
-      ctx.lineWidth = (1 - rt) * 7 + 1.5;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y, rr, rr * 0.56, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    // Swirling water orbs
-    for (const p of fx.particles) {
-      const pt = clamp((t - p.delay) / 0.72, 0, 1);
-      if (pt <= 0 || pt >= 1) continue;
-      const px = dst.x + p.vx * pt * 0.72;
-      const py = dst.y + p.vy * pt * 0.72 + pt * pt * 90;
-      const a = 1 - pt;
-      ctx.fillStyle = p.glint
-        ? `rgba(224, 242, 254, ${a.toFixed(3)})`
-        : `rgba(56, 189, 248, ${(a * 0.9).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, p.size * (1 - pt * 0.4), 0, Math.PI * 2);
-      ctx.fill();
-    }
-  } else if (element === 'lightning') {
-    // 3 jagged branching golden-white thunderbolts striking top -> target
-    for (const bolt of fx.bolts) {
-      const bt = clamp((t - bolt.delay) / 0.48, 0, 1);
-      if (bt <= 0 || bt >= 1) continue;
-      const flicker = bt < 0.65 ? (Math.sin(bt * 55) > -0.35 ? 1 : 0.35) : (1 - bt) / 0.35;
-      const drawPolyline = (pts, lw, col) => {
-        ctx.strokeStyle = col;
-        ctx.lineWidth = lw;
-        ctx.lineJoin = 'miter';
-        ctx.lineCap = 'round';
-        ctx.beginPath();
-        for (let i = 0; i < pts.length; i++) {
-          if (i === 0) ctx.moveTo(pts[i].x, pts[i].y);
-          else ctx.lineTo(pts[i].x, pts[i].y);
-        }
-        ctx.stroke();
-      };
-      drawPolyline(bolt.pts, 11 * flicker, `rgba(250, 204, 21, ${(0.55 * flicker).toFixed(3)})`);
-      drawPolyline(bolt.pts, 4.2 * flicker, `rgba(255, 255, 255, ${(0.98 * flicker).toFixed(3)})`);
-      for (const br of bolt.branches) {
-        drawPolyline(br, 5 * flicker, `rgba(250, 204, 21, ${(0.45 * flicker).toFixed(3)})`);
-        drawPolyline(br, 2 * flicker, `rgba(255, 255, 255, ${(0.9 * flicker).toFixed(3)})`);
+    if (t >= 0.14) {
+      const st = clamp((t - 0.14) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, st, '147, 51, 234', '243, 232, 255', '30, 27, 75');
+      drawFlipbookPair(ctx, 'cb_shadowimpact', 8, 'h', st, dst.x, dst.y, 206, 206, { alpha: 1 - st * 0.35 });
+      if (st < 0.62) {
+        const sl = clamp(st / 0.50, 0, 1);
+        drawFlipbookPair(ctx, 'cb_slash', 5, 'v', sl, dst.x, dst.y, 196, 196, { rot: -0.45, alpha: 1 - sl * 0.35 });
+        drawSprite(ctx, 'leftclaw', dst.x - 16 + sl * 24, dst.y - 12 + sl * 20, 114, 152, { alpha: 1 - sl * 0.85, rot: -0.25 });
+        drawSprite(ctx, 'rightclaw', dst.x + 16 - sl * 24, dst.y - 12 + sl * 20, 114, 152, { alpha: 1 - sl * 0.85, rot: 0.25 });
       }
-    }
-    // Electric flash halo at target
-    if (t < 0.45) {
-      const fa = 1 - t / 0.45;
-      const fg = ctx.createRadialGradient(dst.x, dst.y, 4, dst.x, dst.y, 95);
-      fg.addColorStop(0, `rgba(255, 255, 255, ${(fa * 0.9).toFixed(3)})`);
-      fg.addColorStop(0.5, `rgba(250, 204, 21, ${(fa * 0.55).toFixed(3)})`);
-      fg.addColorStop(1, 'rgba(250, 204, 21, 0)');
-      ctx.fillStyle = fg;
-      ctx.beginPath();
-      ctx.arc(dst.x, dst.y, 95, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    // Crackling sparks
-    for (const p of fx.particles) {
-      const pt = clamp((t - p.delay) / 0.65, 0, 1);
-      if (pt <= 0 || pt >= 1) continue;
-      const px = dst.x + p.vx * pt * 0.62;
-      const py = dst.y + p.vy * pt * 0.62;
-      const a = 1 - pt;
-      ctx.strokeStyle = `rgba(254, 240, 138, ${a.toFixed(3)})`;
-      ctx.lineWidth = 2.4;
-      ctx.beginPath();
-      ctx.moveTo(px, py);
-      ctx.lineTo(px + p.vx * 0.04, py + p.vy * 0.04);
-      ctx.stroke();
-    }
-  } else if (element === 'grass') {
-    // Whirling emerald leaf tornado + sunlit pollen sparks
-    const swirlA = t < 0.78 ? 1 : (1 - t) / 0.22;
-    ctx.strokeStyle = `rgba(74, 222, 128, ${(swirlA * 0.52).toFixed(3)})`;
-    ctx.lineWidth = 5;
-    for (let ring = 0; ring < 3; ring++) {
-      const ry = dst.y + 34 - ring * 30 - t * 24;
-      const rx = 34 + ring * 24 + t * 28;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, ry, rx, rx * 0.34, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (const p of fx.particles) {
-      const ang = p.baseAngle + t * p.spin;
-      const rad = p.radius * (0.45 + easeOutCubic(t) * 0.95);
-      const px = dst.x + Math.cos(ang) * rad;
-      const py = dst.y + p.heightOff - t * 55 + Math.sin(ang) * rad * 0.38;
-      const a = 1 - clamp((t - 0.55) / 0.45, 0, 1);
-      if (p.pollen) {
-        ctx.fillStyle = `rgba(254, 240, 138, ${a.toFixed(3)})`;
-        ctx.beginPath();
-        ctx.arc(px, py, 3.6, 0, Math.PI * 2);
-        ctx.fill();
-      } else {
-        ctx.save();
-        ctx.globalAlpha = a;
-        ctx.translate(px, py);
-        ctx.rotate(ang + 0.8);
-        ctx.fillStyle = p.tone === 0 ? '#86efac' : (p.tone === 1 ? '#22c55e' : '#15803d');
-        ctx.beginPath();
-        ctx.moveTo(p.size, 0);
-        ctx.quadraticCurveTo(0, -p.size * 0.55, -p.size, 0);
-        ctx.quadraticCurveTo(0, p.size * 0.55, p.size, 0);
-        ctx.closePath();
-        ctx.fill();
-        ctx.restore();
+      for (const p of fx.particles) {
+        const pt = clamp((t - p.delay) / 0.68, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        drawSprite(ctx, p.sprite, dst.x + p.vx * pt * 0.82, dst.y + p.vy * pt * 0.82, p.size * 1.32, p.size * 1.32, {
+          rot: pt * 7,
+          alpha: 1 - pt * 0.85
+        });
       }
     }
   } else if (element === 'fighting') {
-    // Heavy concentric earth-impact shockwaves + flying angular rock shards
-    for (let r = 0; r < 3; r++) {
-      const rt = clamp((t - r * 0.08) / 0.65, 0, 1);
-      if (rt <= 0 || rt >= 1) continue;
-      const rad = 18 + easeOutCubic(rt) * (128 + r * 20);
-      ctx.strokeStyle = r === 0
-        ? `rgba(254, 215, 170, ${(1 - rt).toFixed(3)})`
-        : `rgba(234, 88, 12, ${((1 - rt) * 0.85).toFixed(3)})`;
-      ctx.lineWidth = (1 - rt) * 10 + 2;
-      ctx.beginPath();
-      ctx.ellipse(dst.x, dst.y + 10, rad, rad * 0.48, 0, 0, Math.PI * 2);
-      ctx.stroke();
-    }
-    for (const p of fx.particles) {
-      const px = dst.x + p.vx * t * 0.72;
-      const py = dst.y + p.vy * t * 0.72 + t * t * 185;
-      const a = 1 - clamp((t - 0.58) / 0.42, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.translate(px, py);
-      ctx.rotate(p.rot + p.vRot * t);
-      ctx.fillStyle = '#9a3412';
-      ctx.strokeStyle = '#fed7aa';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      for (let i = 0; i < p.sides; i++) {
-        const ang = (i * Math.PI * 2) / p.sides;
-        const r = p.size * (i % 2 === 0 ? 1 : 0.72);
-        if (i === 0) ctx.moveTo(Math.cos(ang) * r, Math.sin(ang) * r);
-        else ctx.lineTo(Math.cos(ang) * r, Math.sin(ang) * r);
+    if (t >= 0.12) {
+      const ft = clamp((t - 0.12) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, ft, '234, 88, 12', '254, 215, 170', '124, 45, 18');
+      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', ft, dst.x, dst.y + 18, 256, 148, { alpha: 1 - ft * 0.45 });
+      drawFlipbook(ctx, 'cb_bigfist', 9, 'h', clamp(ft * 1.25, 0, 1), dst.x, dst.y - 6, 168, 168, { alpha: 1 - ft * 0.85 });
+      if (ft < 0.65) {
+        drawSpritePair(ctx, 'impact', dst.x, dst.y, 158, 148, { alpha: 1 - ft / 0.65 });
       }
-      ctx.closePath();
-      ctx.fill();
-      ctx.stroke();
-      ctx.restore();
     }
-  } else if (element === 'darkness') {
-    // Twin violet-obsidian crescent slashes + swirling dark void particles
-    const drawCrescentSlash = (rot, delay) => {
-      const st = clamp((t - delay) / 0.45, 0, 1);
-      if (st <= 0 || st >= 1) return;
-      const a = Math.sin(st * Math.PI);
-      ctx.save();
-      ctx.translate(dst.x, dst.y);
-      ctx.rotate(rot);
-      const prog = easeOutCubic(st);
-      ctx.strokeStyle = `rgba(168, 85, 247, ${(a * 0.9).toFixed(3)})`;
-      ctx.lineWidth = 20 * a;
-      ctx.lineCap = 'round';
-      ctx.beginPath();
-      ctx.arc(0, 26, 86, Math.PI * 1.15, Math.PI * (1.15 + 0.7 * prog));
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(20, 10, 38, ${(a * 0.95).toFixed(3)})`;
-      ctx.lineWidth = 10 * a;
-      ctx.stroke();
-      ctx.strokeStyle = `rgba(243, 232, 255, ${(a * 0.85).toFixed(3)})`;
-      ctx.lineWidth = 3 * a;
-      ctx.stroke();
-      ctx.restore();
-    };
-    drawCrescentSlash(-0.55, 0.02);
-    drawCrescentSlash(0.58, 0.14);
-
     for (const p of fx.particles) {
-      const ang = p.angle + t * p.spin;
-      const rad = p.dist * (t < 0.4 ? lerp(1.1, 0.25, t / 0.4) : lerp(0.25, 1.45, (t - 0.4) / 0.6));
-      const px = dst.x + Math.cos(ang) * rad;
-      const py = dst.y + Math.sin(ang) * rad * 0.72;
-      const a = 1 - clamp((t - 0.6) / 0.4, 0, 1);
-      ctx.fillStyle = p.bright
-        ? `rgba(216, 180, 254, ${a.toFixed(3)})`
-        : `rgba(30, 27, 75, ${(a * 0.92).toFixed(3)})`;
-      ctx.beginPath();
-      ctx.arc(px, py, p.size, 0, Math.PI * 2);
-      ctx.fill();
+      if (p.subkind === 'punch') {
+        const pt = clamp((t - p.delay) / 0.30, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const pop = Math.sin(pt * Math.PI);
+        drawSprite(ctx, 'fist', dst.x + p.ox, dst.y + p.oy, p.size * 1.35 * (0.75 + pop * 0.45), p.size * 1.35 * (0.75 + pop * 0.45), {
+          rot: p.rot,
+          alpha: pop
+        });
+      } else if (p.subkind === 'rock') {
+        const pt = clamp((t - p.delay) / 0.68, 0, 1);
+        if (pt <= 0 || pt >= 1) continue;
+        const px = dst.x + p.vx * pt * 0.82;
+        const py = dst.y + p.vy * pt * 0.82 + pt * pt * 195;
+        drawSprite(ctx, p.sprite, px, py, p.size * 1.34, p.size * 1.54, {
+          rot: p.rot + p.vRot * pt,
+          alpha: 1 - clamp((pt - 0.6) / 0.4, 0, 1)
+        });
+      }
+    }
+  } else if (element === 'metal') {
+    // Sword & Shield Behemoth Blade X-cleave + golden-crimson steel sparks
+    if (t >= 0.14) {
+      const mt = clamp((t - 0.14) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, mt, '214, 40, 40', '254, 240, 138', '15, 23, 42');
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', mt, dst.x, dst.y, 198, 198, { alpha: 1 - mt * 0.45 });
+      drawSpritePair(ctx, 'shine', dst.x, dst.y, 152 * (0.65 + mt * 0.7), 184 * (0.65 + mt * 0.7), { rot: mt * 3.2, alpha: 1 - mt * 0.65 });
+    }
+    if (t >= 0.05 && t < 0.72) {
+      const st = clamp((t - 0.05) / 0.56, 0, 1);
+      const ease = easeOutCubic(st);
+      const a = Math.sin(st * Math.PI);
+      const sOff = lerp(-76, 56, ease);
+      // High-contrast Sword & Shield tapered X-cleave crescent blades
+      drawTaperedSlashArc(
+        ctx,
+        dst.x - 132, dst.y - 102,
+        lerp(dst.x - 132, dst.x + 132, ease), lerp(dst.y - 102, dst.y + 102, ease),
+        -18, 17,
+        'rgba(15, 23, 42, 0.92)',
+        '#dc2626',
+        '#ffffff',
+        a
+      );
+      drawTaperedSlashArc(
+        ctx,
+        dst.x + 132, dst.y - 102,
+        lerp(dst.x + 132, dst.x - 132, ease), lerp(dst.y - 102, dst.y + 102, ease),
+        18, 17,
+        'rgba(15, 23, 42, 0.92)',
+        '#f59e0b',
+        '#fef9c3',
+        a
+      );
+      drawSpritePair(ctx, 'sword', dst.x + sOff, dst.y - 46 + sOff * 0.55, 82, 168, { rot: -0.78, alpha: a });
+      drawSpritePair(ctx, 'sword', dst.x - sOff, dst.y - 46 + sOff * 0.55, 82, 168, { rot: 0.78, alpha: a });
+      drawSpritePair(ctx, 'leftslash', dst.x, dst.y, 166 * (0.75 + st * 0.45), 166 * (0.75 + st * 0.45), { alpha: a });
+      drawSpritePair(ctx, 'rightslash', dst.x, dst.y, 166 * (0.75 + st * 0.45), 166 * (0.75 + st * 0.45), { alpha: a });
+      drawFlipbookPair(ctx, 'cb_slash', 5, 'v', st, dst.x, dst.y, 206, 206, { rot: -0.55, alpha: a });
+    }
+    for (const p of fx.particles) {
+      const pt = clamp((t - p.delay) / 0.65, 0, 1);
+      if (pt <= 0 || pt >= 1) continue;
+      drawSpritePair(ctx, 'shine', dst.x + p.vx * pt * 0.82, dst.y + p.vy * pt * 0.82, p.size * 1.36, p.size * 1.62, {
+        rot: p.rot + pt * 5,
+        alpha: 1 - pt * 0.78
+      });
+    }
+  } else if (element === 'dragon') {
+    // Draco Meteor descending cerulean & crimson dragonfire barrage
+    if (t >= 0.16) {
+      const dt = clamp((t - 0.16) / 0.76, 0, 1);
+      drawSwordShieldHitBurst(ctx, dst.x, dst.y, dt, '14, 165, 233', '254, 240, 138', '15, 23, 42');
+      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', dt, dst.x, dst.y + 16, 240, 140, { alpha: 1 - dt * 0.45 });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', dt, dst.x, dst.y, 192, 192, { alpha: 1 - dt * 0.45 });
+      if (dt < 0.62) {
+        drawSpritePair(ctx, 'impact', dst.x, dst.y, 166, 156, { alpha: 1 - dt / 0.62 });
+      }
+    }
+    for (const p of fx.particles) {
+      const pt = clamp((t - p.delay) / 0.44, 0, 1);
+      if (pt <= 0) continue;
+      if (pt < 1) {
+        const q = easeInOutQuad(pt);
+        const mx = lerp(p.startX, p.endX, q);
+        const my = lerp(p.startY, p.endY, q);
+        drawContrastBeam(
+          ctx,
+          p.startX, p.startY,
+          lerp(p.startX, mx, 0.5), lerp(p.startY, my, 0.5),
+          mx, my,
+          'rgba(15, 23, 42, 0.72)',
+          'rgba(56, 189, 248, 0.92)',
+          12, 5
+        );
+        drawSpritePair(ctx, p.sprite, mx, my, p.size * 1.32, p.size * 1.32, { rot: pt * 12, alpha: 0.98 });
+      }
     }
   } else {
-    // Colorless: high-velocity white-gold star impact burst
-    const rt = clamp(t / 0.65, 0, 1);
-    if (rt < 1) {
-      const rr = 16 + easeOutCubic(rt) * 124;
-      ctx.strokeStyle = `rgba(254, 240, 138, ${(1 - rt).toFixed(3)})`;
-      ctx.lineWidth = (1 - rt) * 8 + 1.5;
-      ctx.beginPath();
-      ctx.arc(dst.x, dst.y, rr, 0, Math.PI * 2);
-      ctx.stroke();
-
-      ctx.fillStyle = `rgba(255, 255, 255, ${((1 - rt) * 0.88).toFixed(3)})`;
-      drawStarPolygon(ctx, dst.x, dst.y, rr * 0.88, rr * 0.26, 8, t * 2.5);
-      ctx.fill();
+    // Colorless: Sword & Shield kinetic flash strike
+    const kt = clamp(t / 0.76, 0, 1);
+    drawSwordShieldHitBurst(ctx, dst.x, dst.y, kt, '214, 40, 40', '255, 255, 255', '15, 23, 42');
+    drawFlipbookPair(ctx, 'cb_hit', 5, 'v', clamp(kt * 1.35, 0, 1), dst.x, dst.y, 174, 174, { alpha: 1 - kt * 0.5 });
+    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', kt, dst.x, dst.y + 10, 224, 134, { alpha: 1 - kt * 0.5 });
+    if (kt < 0.65) {
+      const sa = 1 - kt / 0.65;
+      drawSpritePair(ctx, 'hitmarker', dst.x, dst.y, 154 * (0.7 + kt * 0.65), 154 * (0.7 + kt * 0.65), { alpha: sa });
+      drawSpritePair(ctx, 'impact', dst.x, dst.y, 148, 142, { alpha: sa * 0.9 });
     }
     for (const p of fx.particles) {
-      const px = dst.x + p.vx * t * 0.72;
-      const py = dst.y + p.vy * t * 0.72;
-      const a = 1 - t;
-      ctx.fillStyle = p.gold
-        ? `rgba(253, 224, 71, ${a.toFixed(3)})`
-        : `rgba(255, 255, 255, ${a.toFixed(3)})`;
-      drawStarPolygon(ctx, px, py, p.size * a * 1.2, p.size * a * 0.42, 4, p.angle + t * 5);
-      ctx.fill();
+      const pt = clamp((t - p.delay) / 0.65, 0, 1);
+      if (pt <= 0 || pt >= 1) continue;
+      drawSpritePair(ctx, 'shine', dst.x + p.vx * pt * 0.8, dst.y + p.vy * pt * 0.8, p.size * 1.36, p.size * 1.56, {
+        rot: p.rot + pt * 6,
+        alpha: 1 - pt * 0.8
+      });
     }
   }
 
   ctx.restore();
 }
 
-// --- Heal, Energy, Evolve, KO effects ---
+// --- Heal, Energy, Evolve, KO effects (Sword & Shield Stadium Style) ---
 
 function buildHealEffect(dst, startMs) {
   const particles = [];
-  for (let i = 0; i < 18; i++) {
+  for (let i = 0; i < 14; i++) {
     particles.push({
-      ox: randRange(-46, 46),
-      oy: randRange(-10, 34),
-      rise: randRange(65, 135),
-      size: randRange(7, 13),
-      delay: randRange(0, 0.28)
+      ox: randRange(-48, 48),
+      oy: randRange(-8, 34),
+      rise: randRange(70, 145),
+      size: randRange(24, 38),
+      delay: randRange(0, 0.28),
+      sprite: i % 3 === 0 ? 'shine' : 'heart'
     });
   }
-  return { kind: 'heal', dst, startMs, duration: 860, particles };
+  return { kind: 'heal', dst, startMs, duration: 920, particles };
 }
 
 function renderHealEffect(ctx, fx, elapsedMs) {
   const t = clamp(elapsedMs / fx.duration, 0, 1);
   const { dst } = fx;
   ctx.save();
-  // Soft emerald ring
-  const rt = clamp(t / 0.7, 0, 1);
+  const rt = clamp(t / 0.78, 0, 1);
   if (rt < 1) {
-    const r = 18 + easeOutCubic(rt) * 76;
-    ctx.strokeStyle = `rgba(74, 222, 128, ${((1 - rt) * 0.82).toFixed(3)})`;
-    ctx.lineWidth = (1 - rt) * 6 + 1;
-    ctx.beginPath();
-    ctx.ellipse(dst.x, dst.y + 8, r, r * 0.45, 0, 0, Math.PI * 2);
-    ctx.stroke();
+    drawSwordShieldHitBurst(ctx, dst.x, dst.y, rt, '22, 163, 74', '220, 252, 231', '6, 78, 59');
+    drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', rt, dst.x, dst.y + 14, 198, 98, { alpha: 1 - rt * 0.4 });
   }
-  // Rising emerald pixel "+" particles
   for (const p of fx.particles) {
     const pt = clamp((t - p.delay) / 0.72, 0, 1);
     if (pt <= 0 || pt >= 1) continue;
-    const px = dst.x + p.ox + Math.sin(pt * 5) * 6;
+    const px = dst.x + p.ox + Math.sin(pt * 5) * 7;
     const py = dst.y + p.oy - easeOutCubic(pt) * p.rise;
     const a = pt < 0.2 ? pt / 0.2 : 1 - (pt - 0.2) / 0.8;
-    const s = p.size;
-    const bar = Math.max(2.6, s * 0.32);
-    ctx.fillStyle = `rgba(22, 163, 74, ${(a * 0.95).toFixed(3)})`;
-    ctx.fillRect(px - bar * 0.5 - 1, py - s * 0.5 - 1, bar + 2, s + 2);
-    ctx.fillRect(px - s * 0.5 - 1, py - bar * 0.5 - 1, s + 2, bar + 2);
-    ctx.fillStyle = `rgba(134, 239, 172, ${a.toFixed(3)})`;
-    ctx.fillRect(px - bar * 0.5, py - s * 0.5, bar, s);
-    ctx.fillRect(px - s * 0.5, py - bar * 0.5, s, bar);
+    const s = p.size * 1.3;
+    drawSpritePair(ctx, p.sprite, px, py, s, s, { alpha: a, hotCore: p.sprite === 'shine' });
   }
   ctx.restore();
 }
 
 function buildEnergyEffect(src, dst, energyType, startMs) {
-  const pal = ENERGY_PALETTES[String(energyType || 'colorless').toLowerCase()] || ENERGY_PALETTES.colorless;
+  const type = String(energyType || 'colorless').toLowerCase();
+  const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
+  const spriteMap = {
+    fire: 'fireball',
+    water: 'waterwisp',
+    lightning: 'electroball',
+    grass: 'leaf1',
+    psychic: 'purplewisp',
+    fairy: 'mistball',
+    fighting: 'rock1',
+    darkness: 'blackwisp',
+    metal: 'shine',
+    dragon: 'bluefireball',
+    colorless: 'wisp'
+  };
   const sparks = [];
-  for (let i = 0; i < 16; i++) {
-    const ang = (i / 16) * Math.PI * 2 + randRange(-0.15, 0.15);
-    sparks.push({ ang, dist: randRange(36, 76), size: randRange(3, 6.5) });
+  for (let i = 0; i < 12; i++) {
+    const ang = (i / 12) * Math.PI * 2 + randRange(-0.15, 0.15);
+    sparks.push({ ang, dist: randRange(44, 92), size: randRange(22, 34) });
   }
-  return { kind: 'energy', src, dst, pal, startMs, duration: 640, sparks };
+  return {
+    kind: 'energy',
+    src,
+    dst,
+    pal,
+    sprite: spriteMap[type] || 'wisp',
+    startMs,
+    duration: 720,
+    sparks
+  };
 }
 
 function renderEnergyEffect(ctx, fx, elapsedMs) {
   const t = clamp(elapsedMs / fx.duration, 0, 1);
   const { src, dst, pal } = fx;
-  const travelFrac = 0.58;
-  const ctrlX = lerp(src.x, dst.x, 0.5) + (src.x > dst.x ? 40 : -40);
-  const ctrlY = Math.min(src.y, dst.y) - 110;
+  const travelFrac = 0.56;
+  const ctrlX = lerp(src.x, dst.x, 0.5) + (src.x > dst.x ? 44 : -44);
+  const ctrlY = Math.min(src.y, dst.y) - 118;
 
   ctx.save();
-  if (t < travelFrac + 0.12) {
+  if (t < travelFrac + 0.14) {
     const f = easeInOutQuad(clamp(t / travelFrac, 0, 1));
-    // Comet trail
-    for (let step = 0; step < 8; step++) {
-      const tf = clamp(f - step * 0.045, 0, 1);
-      const u = 1 - tf;
-      const tx = u * u * src.x + 2 * u * tf * ctrlX + tf * tf * dst.x;
-      const ty = u * u * src.y + 2 * u * tf * ctrlY + tf * tf * dst.y;
-      const r = (1 - step / 9) * 14;
-      ctx.fillStyle = pal.glow;
-      ctx.globalAlpha = (1 - step / 8) * (t > travelFrac ? 0.4 : 0.72);
-      ctx.beginPath();
-      ctx.arc(tx, ty, r, 0, Math.PI * 2);
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-    // Main glowing orb
+    const ba = t > travelFrac ? 0.35 : 0.92;
+    drawContrastBeam(
+      ctx,
+      src.x, src.y,
+      ctrlX, ctrlY,
+      lerp(src.x, dst.x, f), lerp(src.y, dst.y, f),
+      `rgba(15, 23, 42, ${(ba * 0.65).toFixed(3)})`,
+      pal.main,
+      11, 5.5
+    );
+
     if (t <= travelFrac) {
       const u = 1 - f;
       const ox = u * u * src.x + 2 * u * f * ctrlX + f * f * dst.x;
       const oy = u * u * src.y + 2 * u * f * ctrlY + f * f * dst.y;
-      const grd = ctx.createRadialGradient(ox, oy, 2, ox, oy, 26);
-      grd.addColorStop(0, '#ffffff');
-      grd.addColorStop(0.45, pal.light);
-      grd.addColorStop(0.75, pal.main);
-      grd.addColorStop(1, 'rgba(0,0,0,0)');
-      ctx.fillStyle = grd;
-      ctx.beginPath();
-      ctx.arc(ox, oy, 26, 0, Math.PI * 2);
-      ctx.fill();
+      drawSwordShieldContrastPool(ctx, ox, oy, 44, 0.72, '15, 23, 42', '56, 189, 248');
+      drawFlipbookPair(ctx, 'cb_energyorb', 4, 'v', (t * 4) % 1, ox, oy, 72, 72);
+      drawSpritePair(ctx, fx.sprite, ox, oy, 56, 56, { rot: t * 12 });
     }
   }
 
-  // Arrival radial burst ring + sparks
   if (t >= travelFrac) {
     const bt = clamp((t - travelFrac) / (1 - travelFrac), 0, 1);
-    const rr = 14 + easeOutCubic(bt) * 74;
-    ctx.strokeStyle = pal.main;
-    ctx.globalAlpha = 1 - bt;
-    ctx.lineWidth = (1 - bt) * 7 + 1.5;
-    ctx.beginPath();
-    ctx.ellipse(dst.x, dst.y, rr, rr * 0.62, 0, 0, Math.PI * 2);
-    ctx.stroke();
-
+    drawSwordShieldContrastPool(ctx, dst.x, dst.y, 118, (1 - bt) * 0.78, '15, 23, 42', '251, 191, 36');
+    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, dst.x, dst.y + 6, 174, 104, { alpha: 1 - bt * 0.45 });
     for (const sp of fx.sparks) {
       const sx = dst.x + Math.cos(sp.ang) * sp.dist * easeOutCubic(bt);
-      const sy = dst.y + Math.sin(sp.ang) * sp.dist * easeOutCubic(bt) * 0.7;
-      ctx.fillStyle = pal.light;
-      ctx.beginPath();
-      ctx.arc(sx, sy, sp.size * (1 - bt * 0.6), 0, Math.PI * 2);
-      ctx.fill();
+      const sy = dst.y + Math.sin(sp.ang) * sp.dist * easeOutCubic(bt) * 0.72;
+      drawSpritePair(ctx, 'shine', sx, sy, sp.size * 1.25, sp.size * 1.45, { rot: bt * 6, alpha: 1 - bt * 0.75 });
     }
   }
   ctx.restore();
@@ -2650,16 +2845,16 @@ function renderEnergyEffect(ctx, fx, elapsedMs) {
 
 function buildEvolveEffect(dst, startMs) {
   const stars = [];
-  for (let i = 0; i < 28; i++) {
+  for (let i = 0; i < 18; i++) {
     stars.push({
-      baseAngle: (i / 28) * Math.PI * 4,
-      radius: randRange(22, 54),
-      rise: randRange(120, 210),
-      size: randRange(5, 11),
+      baseAngle: (i / 18) * Math.PI * 4,
+      radius: randRange(30, 72),
+      rise: randRange(125, 225),
+      size: randRange(26, 42),
       delay: randRange(0, 0.25)
     });
   }
-  return { kind: 'evolve', dst, startMs, duration: 880, stars };
+  return { kind: 'evolve', dst, startMs, duration: 960, stars };
 }
 
 function renderEvolveEffect(ctx, fx, elapsedMs) {
@@ -2667,27 +2862,36 @@ function renderEvolveEffect(ctx, fx, elapsedMs) {
   const { dst } = fx;
   ctx.save();
 
-  // Ascending golden light pillar
-  const pillarAlpha = t < 0.2 ? t / 0.2 : (t > 0.7 ? (1 - t) / 0.3 : 1);
-  const pillarW = (34 + Math.sin(t * Math.PI) * 32);
-  const pillarH = 260 * easeOutCubic(clamp(t * 1.4, 0, 1));
-  const pGrad = ctx.createLinearGradient(dst.x - pillarW, dst.y, dst.x + pillarW, dst.y);
-  pGrad.addColorStop(0, 'rgba(251, 191, 36, 0)');
-  pGrad.addColorStop(0.28, `rgba(251, 191, 36, ${(pillarAlpha * 0.45).toFixed(3)})`);
-  pGrad.addColorStop(0.5, `rgba(255, 251, 235, ${(pillarAlpha * 0.90).toFixed(3)})`);
-  pGrad.addColorStop(0.72, `rgba(251, 191, 36, ${(pillarAlpha * 0.45).toFixed(3)})`);
-  pGrad.addColorStop(1, 'rgba(251, 191, 36, 0)');
-  ctx.fillStyle = pGrad;
-  ctx.fillRect(dst.x - pillarW, dst.y + 34 - pillarH, pillarW * 2, pillarH);
+  const pillarAlpha = t < 0.18 ? t / 0.18 : (t > 0.74 ? (1 - t) / 0.26 : 1);
+  const pillarH = 290 * easeOutCubic(clamp(t * 1.45, 0, 1));
+  drawSwordShieldContrastPool(ctx, dst.x, dst.y, 152, pillarAlpha * 0.86, '15, 23, 42', '37, 99, 235');
 
-  // Golden base halo ring
-  ctx.strokeStyle = `rgba(253, 224, 71, ${(pillarAlpha * 0.92).toFixed(3)})`;
-  ctx.lineWidth = 4;
-  ctx.beginPath();
-  ctx.ellipse(dst.x, dst.y + 24, 48 + t * 24, 18 + t * 8, 0, 0, Math.PI * 2);
-  ctx.stroke();
+  // Wyndon royal cobalt-gold vertical evolution beam backing so godrays pop on white
+  const colG = ctx.createLinearGradient(dst.x - 68, dst.y, dst.x + 68, dst.y);
+  colG.addColorStop(0, 'rgba(37, 99, 235, 0)');
+  colG.addColorStop(0.28, `rgba(29, 78, 216, ${(pillarAlpha * 0.62).toFixed(3)})`);
+  colG.addColorStop(0.5, `rgba(254, 240, 138, ${(pillarAlpha * 0.85).toFixed(3)})`);
+  colG.addColorStop(0.72, `rgba(29, 78, 216, ${(pillarAlpha * 0.62).toFixed(3)})`);
+  colG.addColorStop(1, 'rgba(37, 99, 235, 0)');
+  ctx.fillStyle = colG;
+  ctx.fillRect(dst.x - 68, dst.y + 26 - pillarH, 136, pillarH);
 
-  // Rising spiral star particles
+  drawSpritePair(ctx, 'cb_godray', dst.x, dst.y + 24 - pillarH * 0.48, 154, pillarH, { alpha: pillarAlpha * 0.96 });
+  drawSpritePair(ctx, 'cb_megalightning', dst.x - 32, dst.y - pillarH * 0.42, 24, pillarH * 0.88, {
+    alpha: pillarAlpha * 0.9,
+    pixelated: true
+  });
+  drawSpritePair(ctx, 'cb_megalightning', dst.x + 32, dst.y - pillarH * 0.42, 24, pillarH * 0.88, {
+    alpha: pillarAlpha * 0.9,
+    scaleX: -1,
+    pixelated: true
+  });
+  drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', t, dst.x, dst.y + 22, 210, 92, { alpha: pillarAlpha * 0.96 });
+  drawSpritePair(ctx, 'shine', dst.x, dst.y - 36, 152 * (0.7 + Math.sin(t * Math.PI) * 0.4), 182 * (0.7 + Math.sin(t * Math.PI) * 0.4), {
+    rot: t * 4,
+    alpha: pillarAlpha * 0.95
+  });
+
   for (const st of fx.stars) {
     const pt = clamp((t - st.delay) / 0.72, 0, 1);
     if (pt <= 0 || pt >= 1) continue;
@@ -2696,20 +2900,13 @@ function renderEvolveEffect(ctx, fx, elapsedMs) {
     const px = dst.x + Math.cos(ang) * rx;
     const py = dst.y + 28 - pt * st.rise;
     const a = pt < 0.2 ? pt / 0.2 : 1 - (pt - 0.2) / 0.8;
-    ctx.fillStyle = `rgba(255, 251, 214, ${a.toFixed(3)})`;
-    drawStarPolygon(ctx, px, py, st.size * a, st.size * a * 0.38, 4, pt * 6);
-    ctx.fill();
+    drawSpritePair(ctx, 'shine', px, py, st.size * 1.25, st.size * 1.45, { rot: pt * 7, alpha: a });
   }
   ctx.restore();
 }
 
 function buildKoEffect(src, discardDst, startMs) {
-  const rays = [];
-  for (let i = 0; i < 20; i++) {
-    const ang = (i / 20) * Math.PI * 2 + randRange(-0.1, 0.1);
-    rays.push({ ang, dist: randRange(55, 130), size: randRange(5, 12) });
-  }
-  return { kind: 'ko', src, discardDst, startMs, duration: 820, rays };
+  return { kind: 'ko', src, discardDst, startMs, duration: 880 };
 }
 
 function renderKoEffect(ctx, fx, elapsedMs) {
@@ -2717,65 +2914,48 @@ function renderKoEffect(ctx, fx, elapsedMs) {
   const { src, discardDst } = fx;
   ctx.save();
 
-  // Dramatic starburst burst at victim slot
-  const bt = clamp(t / 0.56, 0, 1);
+  // Pokéball Recall optical energy collapse + Wyndon crimson recall beam into Discard pile
+  const bt = clamp(t / 0.62, 0, 1);
   if (bt < 1) {
-    const r = 18 + easeOutCubic(bt) * 116;
-    const a = 1 - bt;
-    ctx.fillStyle = `rgba(254, 240, 138, ${(a * 0.75).toFixed(3)})`;
-    drawStarPolygon(ctx, src.x, src.y, r, r * 0.34, 10, bt * 1.4);
-    ctx.fill();
-    ctx.strokeStyle = `rgba(220, 38, 38, ${(a * 0.92).toFixed(3)})`;
-    ctx.lineWidth = a * 8 + 1.5;
-    ctx.beginPath();
-    ctx.arc(src.x, src.y, r * 0.92, 0, Math.PI * 2);
-    ctx.stroke();
-
-    for (const p of fx.rays) {
-      const px = src.x + Math.cos(p.ang) * p.dist * easeOutCubic(bt);
-      const py = src.y + Math.sin(p.ang) * p.dist * easeOutCubic(bt);
-      ctx.fillStyle = `rgba(255, 255, 255, ${a.toFixed(3)})`;
-      drawStarPolygon(ctx, px, py, p.size * a, p.size * a * 0.38, 4, p.ang);
-      ctx.fill();
-    }
+    drawSwordShieldHitBurst(ctx, src.x, src.y, bt, '214, 40, 40', '255, 255, 255', '15, 23, 42');
+    drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', bt, src.x, src.y, 192, 192, { alpha: 1 - bt * 0.45 });
+    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, src.x, src.y + 10, 206, 122, { alpha: 1 - bt * 0.45 });
+    drawSprite(ctx, 'pokeball', src.x, src.y, 68 * (1 - bt * 0.22), 68 * (1 - bt * 0.22), {
+      rot: bt * 6,
+      alpha: Math.min(1, Math.sin(bt * Math.PI) * 1.3)
+    });
   }
 
-  // Flying spinning card silhouette sweeping to victim's Discard pile
-  if (t >= 0.14) {
-    const ct = easeInOutQuad(clamp((t - 0.14) / 0.82, 0, 1));
+  if (t >= 0.10) {
+    const ct = easeInOutQuad(clamp((t - 0.10) / 0.84, 0, 1));
     const ctrlX = lerp(src.x, discardDst.x, 0.5);
-    const ctrlY = Math.min(src.y, discardDst.y) - 120;
+    const ctrlY = Math.max(48, Math.min(src.y, discardDst.y) - 72);
     const u = 1 - ct;
     const cx = u * u * src.x + 2 * u * ct * ctrlX + ct * ct * discardDst.x;
     const cy = u * u * src.y + 2 * u * ct * ctrlY + ct * ct * discardDst.y;
-    const cardScale = lerp(1.0, 0.42, ct);
-    const spinX = Math.cos(ct * Math.PI * 5);
     const alpha = ct > 0.84 ? (1 - ct) / 0.16 : 1;
 
-    ctx.save();
-    ctx.globalAlpha = clamp(alpha, 0, 1);
-    ctx.translate(cx, cy);
-    ctx.rotate(ct * Math.PI * 1.4);
-    ctx.scale(cardScale * Math.max(0.22, Math.abs(spinX)), cardScale);
-    ctx.fillStyle = '#141414';
-    drawRoundedRect(ctx, -28, -39, 56, 78, 5);
-    ctx.fill();
-    ctx.fillStyle = '#d62828';
-    drawRoundedRect(ctx, -24, -35, 48, 34, 3);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    drawRoundedRect(ctx, -24, 1, 48, 34, 3);
-    ctx.fill();
-    ctx.strokeStyle = '#fde047';
-    ctx.lineWidth = 2.6;
-    drawRoundedRect(ctx, -28, -39, 56, 78, 5);
-    ctx.stroke();
-    ctx.restore();
+    drawContrastBeam(
+      ctx,
+      src.x, src.y,
+      ctrlX, ctrlY,
+      cx, cy,
+      `rgba(15, 23, 42, ${(alpha * 0.72).toFixed(3)})`,
+      `rgba(214, 40, 40, ${(alpha * 0.96).toFixed(3)})`,
+      lerp(18, 8, ct),
+      lerp(10, 4, ct)
+    );
+
+    drawSprite(ctx, 'pokeball', cx, cy, lerp(54, 30, ct), lerp(54, 30, ct), {
+      rot: ct * Math.PI * 4,
+      alpha
+    });
+    drawSpritePair(ctx, 'shine', cx, cy, 52 * alpha, 52 * alpha, { rot: ct * 8, alpha: alpha * 0.9 });
   }
   ctx.restore();
 }
 
-// --- Giant 3D Floating Damage & Heal Numerals ---
+// --- Sword & Shield Wyndon Broadcast Floating Damage & Heal Numerals ---
 
 function buildFloatingNumber(x, y, text, tone, startMs, delayMs = 0, magnitude = 60) {
   return {
@@ -2784,7 +2964,7 @@ function buildFloatingNumber(x, y, text, tone, startMs, delayMs = 0, magnitude =
     text,
     tone, // 'damage' | 'heal'
     startMs: startMs + delayMs,
-    duration: 920,
+    duration: 980,
     magnitude
   };
 }
@@ -2794,57 +2974,60 @@ function renderFloatingNumber(ctx, item, currentMs) {
   if (elapsed < 0 || elapsed > item.duration) return;
   const t = elapsed / item.duration;
 
-  // Spring-scale pop (0.3 -> 1.5 -> 1.0) + smooth upward arc + crisp fade-out
   let scale;
   if (t < 0.16) {
-    scale = lerp(0.35, 1.52, easeOutBack(t / 0.16));
+    scale = lerp(0.35, 1.44, easeOutBack(t / 0.16));
   } else if (t < 0.34) {
-    scale = lerp(1.52, 1.0, easeOutCubic((t - 0.16) / 0.18));
+    scale = lerp(1.44, 1.0, easeOutCubic((t - 0.16) / 0.18));
   } else {
-    scale = 1.0 + Math.sin((t - 0.34) * Math.PI) * 0.04;
+    scale = 1.0 + Math.sin((t - 0.34) * Math.PI) * 0.03;
   }
 
-  const yOff = -easeOutCubic(t) * 68;
-  const alpha = t < 0.72 ? 1 : (1 - t) / 0.28;
+  const yOff = -easeOutCubic(t) * 64;
+  const alpha = t < 0.74 ? 1 : (1 - t) / 0.26;
   const baseFont = item.tone === 'heal'
     ? 48
-    : clamp(52 + Math.floor((item.magnitude || 0) / 35) * 4, 52, 76);
+    : clamp(52 + Math.floor((item.magnitude || 0) / 40) * 4, 52, 74);
 
   ctx.save();
   ctx.globalAlpha = clamp(alpha, 0, 1);
   ctx.translate(item.x, item.y + yOff);
   ctx.scale(scale, scale);
+
+  // Skewed Sword & Shield Wyndon athletic broadcast ribbon behind numeral
+  const txtW = Math.max(66, item.text.length * (baseFont * 0.56) + 28);
+  const barH = baseFont * 0.72;
+  ctx.save();
+  ctx.transform(1, 0, -0.22, 1, 0, 0);
+  ctx.fillStyle = '#141820';
+  ctx.fillRect(-txtW * 0.5 + 3, -barH * 0.5 + 3, txtW, barH);
+  ctx.fillStyle = item.tone === 'heal' ? '#16a34a' : '#d62828';
+  ctx.fillRect(-txtW * 0.5, -barH * 0.5, txtW, barH);
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-txtW * 0.5, -barH * 0.5, 6, barH);
+  ctx.restore();
+
   ctx.font = `900 ${baseFont}px BarlowCondensed, Impact, "Arial Black", sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
   ctx.miterLimit = 2;
 
-  // Heavy 3D drop extrusion shadow (#141414)
   ctx.fillStyle = '#141414';
-  ctx.fillText(item.text, 4, 6);
-
-  // Heavy #141414 outer outline
+  ctx.fillText(item.text, 3, 5);
   ctx.strokeStyle = '#141414';
-  ctx.lineWidth = Math.max(9, baseFont * 0.18);
+  ctx.lineWidth = Math.max(8, baseFont * 0.17);
   ctx.strokeText(item.text, 0, 0);
 
-  // Subtle crisp white inner rim
-  ctx.strokeStyle = item.tone === 'heal' ? '#dcfce7' : '#fffbeb';
-  ctx.lineWidth = Math.max(2.5, baseFont * 0.05);
-  ctx.strokeText(item.text, 0, 0);
-
-  // Bright golden-orange/white (damage) or vibrant emerald (heal) gradient fill
   const grad = ctx.createLinearGradient(0, -baseFont * 0.45, 0, baseFont * 0.45);
   if (item.tone === 'heal') {
-    grad.addColorStop(0, '#ecfdf5');
-    grad.addColorStop(0.42, '#4ade80');
-    grad.addColorStop(1, '#16a34a');
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#dcfce7');
+    grad.addColorStop(1, '#86efac');
   } else {
     grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.32, '#fef08a');
-    grad.addColorStop(0.68, '#fb923c');
-    grad.addColorStop(1, '#dc2626');
+    grad.addColorStop(0.65, '#fffbeb');
+    grad.addColorStop(1, '#fde047');
   }
   ctx.fillStyle = grad;
   ctx.fillText(item.text, 0, 0);
@@ -2870,6 +3053,8 @@ function createArenaController(initialShellEl, opts = {}) {
     lastFrameMs: 0,
     envTime: 0,
     lastEnvPaint: 0,
+    vfxClockMs: 0,
+    lastVfxWallMs: 0,
     w: 0,
     h: 0,
     dpr: 1,
@@ -2898,11 +3083,29 @@ function createArenaController(initialShellEl, opts = {}) {
     state.vfxCanvas = shellEl.querySelector('#ptcgp-3d-vfx-canvas');
     state.envCtx = state.envCanvas ? state.envCanvas.getContext('2d') : null;
     state.vfxCtx = state.vfxCanvas ? state.vfxCanvas.getContext('2d') : null;
+    if (state.vfxCanvas) preloadCoreVfx();
     state.envDirty = true;
     state.matMeasureTick = 0;
     setupObservers();
     resize();
-    reapplyActiveDomFx(nowMs());
+    const vMs = advanceVfxClock(nowMs());
+    reapplyActiveDomFx(vMs);
+    drawEnvironment();
+    if (state.activeFx.length || state.floatingNums.length) drawVfx(vMs);
+  }
+
+  function advanceVfxClock(wallMs) {
+    if (!state.lastVfxWallMs) {
+      state.lastVfxWallMs = wallMs;
+      state.vfxClockMs = wallMs;
+      return state.vfxClockMs;
+    }
+    const rawDelta = Math.max(0, wallMs - state.lastVfxWallMs);
+    state.lastVfxWallMs = wallMs;
+    const hasFx = state.activeFx.length > 0 || state.floatingNums.length > 0 || state.domFx.length > 0;
+    const step = (hasFx && !state.reduced) ? Math.min(rawDelta, 50) : rawDelta;
+    state.vfxClockMs += step;
+    return state.vfxClockMs;
   }
 
   function disconnectObservers() {
@@ -3075,7 +3278,7 @@ function createArenaController(initialShellEl, opts = {}) {
     if (state.destroyed || !state.enabled) return;
     resize();
     drawEnvironment();
-    drawVfx(nowMs());
+    drawVfx(advanceVfxClock(nowMs()));
   }
 
   function stopLoop() {
@@ -3103,7 +3306,8 @@ function createArenaController(initialShellEl, opts = {}) {
       measureMat();
     }
 
-    reapplyActiveDomFx(tMs);
+    const vMs = advanceVfxClock(nowMs());
+    reapplyActiveDomFx(vMs);
 
     // The stadium flags move slowly. Keep attack effects independent of the
     // background refresh and avoid clearing a full-screen idle overlay.
@@ -3113,7 +3317,7 @@ function createArenaController(initialShellEl, opts = {}) {
       drawEnvironment();
     }
 
-    if (state.activeFx.length || state.floatingNums.length) drawVfx(tMs);
+    if (state.activeFx.length || state.floatingNums.length) drawVfx(vMs);
 
     const hasRunningFx = state.activeFx.length > 0 || state.floatingNums.length > 0 || state.domFx.length > 0;
     if (!state.reduced || hasRunningFx) {
@@ -3163,7 +3367,7 @@ function createArenaController(initialShellEl, opts = {}) {
     const canvasRect = state.vfxCanvas.getBoundingClientRect();
     if (!canvasRect || canvasRect.width < 2 || canvasRect.height < 2) return;
 
-    const tMs = nowMs();
+    const tMs = advanceVfxClock(nowMs());
     const kind = String(event.kind || '').toLowerCase();
 
     if (kind === 'attack') {
@@ -3233,6 +3437,7 @@ function createArenaController(initialShellEl, opts = {}) {
       state.activeFx.push(buildKoEffect(src, discardDst, tMs));
     }
 
+    drawVfx(tMs);
     scheduleFrame();
   }
 

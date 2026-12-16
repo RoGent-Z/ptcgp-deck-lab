@@ -201,8 +201,6 @@ export function getPokemonSpriteSlug(cardOrName, spriteMap = null) {
 
 export const getPokemonSpriteUrl = (slug) => (slug ? `assets/pokemon/${encodeURIComponent(slug)}.png` : '');
 
-export const POKEMON_3D_CDN_BASE = 'https://cdn.jsdelivr.net/gh/Pokemon-3D-api/assets@main/models/opt/';
-export const POKEMON_3D_RAW_BASE = 'https://raw.githubusercontent.com/Pokemon-3D-api/assets/main/models/opt/';
 export const COBBLEMON_ASSET_BASE = 'assets/cobblemon/';
 
 export function getCobblemonModelSpec(cardOrName, cobblemonMap = null, spriteMap = null) {
@@ -223,76 +221,6 @@ export function getCobblemonModelSpec(cardOrName, cobblemonMap = null, spriteMap
     emiUrl: flag === 2 ? `${COBBLEMON_ASSET_BASE}${enc}_emi.png` : null,
     heightM
   };
-}
-
-export function getPokemon3DGlbUrls(cardOrName, modelMap = null, spriteMap = null) {
-  if (!modelMap || typeof modelMap !== 'object') return [];
-  const slug = getPokemonSpriteSlug(cardOrName, spriteMap);
-  if (!slug) return [];
-  const rel = modelMap[slug];
-  if (!rel || typeof rel !== 'string') return [];
-  return [`${POKEMON_3D_CDN_BASE}${rel}`, `${POKEMON_3D_RAW_BASE}${rel}`];
-}
-
-const SHOWDOWN_MULTIWORD_SUFFIXES = [
-  ['-mega-x', '-megax'],
-  ['-mega-y', '-megay'],
-  ['-dawn-wings', '-dawnwings'],
-  ['-dusk-mane', '-duskmane'],
-  ['-rapid-strike', '-rapidstrike'],
-  ['-pom-pom', '-pompom'],
-  ['-pa-u', '-pau'],
-  ['-paldea-combat', '-paldeacombat'],
-  ['-paldea-blaze', '-paldeablaze'],
-  ['-paldea-aqua', '-paldeaaqua']
-];
-
-const SHOWDOWN_FORM_SUFFIX_RE = /-(mega|megax|megay|alola|galar|hisui|paldea|paldeacombat|paldeablaze|paldeaaqua|origin|wash|heat|frost|fan|mow|dawnwings|duskmane|ultra|bloodmoon|therian|sky|sunny|rainy|snowy|pompom|pau|sensu|plant|sandy|trash|rapidstrike|cornerstone|hearthflame|wellspring|crowned|eternamax|f|m)$/;
-
-export function toShowdownSpriteId(slug) {
-  let s = String(slug || '').trim().toLowerCase();
-  if (!s) return '';
-  for (const [from, to] of SHOWDOWN_MULTIWORD_SUFFIXES) {
-    if (s.endsWith(from)) {
-      s = s.slice(0, -from.length) + to;
-      break;
-    }
-  }
-  const m = s.match(SHOWDOWN_FORM_SUFFIX_RE);
-  if (m) {
-    const base = s.slice(0, -m[0].length).replace(/-/g, '');
-    return `${base}-${m[1]}`;
-  }
-  return s.replace(/-/g, '');
-}
-
-export function getPokemon3DModelUrls(cardOrName, spriteMap = null, view = 'front') {
-  const slug = getPokemonSpriteSlug(cardOrName, spriteMap);
-  if (!slug) return [];
-  const sdId = toShowdownSpriteId(slug);
-  const localSpriteUrl = getPokemonSpriteUrl(slug);
-  if (!sdId) return localSpriteUrl ? [localSpriteUrl] : [];
-  const enc = encodeURIComponent(sdId);
-  const urls = view === 'back'
-    ? [
-        `https://play.pokemonshowdown.com/sprites/ani-back/${enc}.gif`,
-        `https://play.pokemonshowdown.com/sprites/ani/${enc}.gif`,
-        `https://play.pokemonshowdown.com/sprites/gen5ani-back/${enc}.gif`
-      ]
-    : [
-        `https://play.pokemonshowdown.com/sprites/ani/${enc}.gif`,
-        `https://play.pokemonshowdown.com/sprites/gen5ani/${enc}.gif`
-      ];
-  if (localSpriteUrl) urls.push(localSpriteUrl);
-  return urls;
-}
-
-export function renderPokemon3DFigure(cardOrName, spriteMap = null, opts = {}) {
-  const { view = 'front', cls = 'ptcgp-3d-img', alt = '' } = opts || {};
-  const urls = getPokemon3DModelUrls(cardOrName, spriteMap, view);
-  if (!urls.length) return '';
-  const [primary, ...rest] = urls;
-  return `<img class="${esc(cls)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}" alt="${esc(alt)}" decoding="async" referrerpolicy="no-referrer">`;
 }
 
 const STAGE_PRIORITY = { basic: 1, stage1: 2, stage2: 3 };

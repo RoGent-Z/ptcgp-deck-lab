@@ -3343,10 +3343,10 @@ body.is-ptcgp-fullscreen .route-stage {
 
 /* 瑞士紅白精靈球 × 寶可夢像素擲硬幣劇場（100% 不透明・零模糊・階段翻轉） */
 @keyframes ptcgpCoinFlip {
-  0%   { transform: translateY(-10px) scaleX(0.15); }
-  35%  { transform: translateY(-14px) scaleX(1); }
-  65%  { transform: translateY(-4px) scaleX(0.2); }
-  100% { transform: translateY(0) scaleX(1); }
+  0%   { transform: perspective(260px) translateY(-12px) rotateY(90deg) scale(1.12); }
+  35%  { transform: perspective(260px) translateY(-16px) rotateY(220deg) scale(1.18); }
+  70%  { transform: perspective(260px) translateY(-4px) rotateY(340deg) scale(1.04); }
+  100% { transform: perspective(260px) translateY(0) rotateY(360deg) scale(1); }
 }
 .ptcgp-coin-banner {
   position: absolute;
@@ -4167,7 +4167,8 @@ button.ptcgp-pile:active {
   transition: transform 0.08s ease, box-shadow 0.08s ease, background-color 0.08s ease;
 }
 .ptcgp-ability-pill .px-caret { color: #d62828; }
-.ptcgp-socket.is-bench-slot .ptcgp-ability-pill {
+.ptcgp-socket.is-bench-slot .ptcgp-ability-pill,
+.ptcgp-3d-slot-hud.is-bench-slot .ptcgp-ability-pill {
   top: 18px;
   left: -3px;
   padding: 1px 4px;
@@ -4269,7 +4270,8 @@ button.ptcgp-pile:active {
   z-index: 5;
   pointer-events: none;
 }
-.ptcgp-socket.is-bench-slot .ptcgp-hp-badge {
+.ptcgp-socket.is-bench-slot .ptcgp-hp-badge,
+.ptcgp-3d-slot-hud.is-bench-slot .ptcgp-hp-badge {
   padding: 1px 3px 2px;
   right: -5px;
 }
@@ -4292,7 +4294,8 @@ button.ptcgp-pile:active {
   text-shadow: none;
 }
 .ptcgp-socket.is-bench-slot .ptcgp-hp-line strong,
-.ptcgp-socket.is-bench-slot .ptcgp-hp-badge strong { font-size: 0.74rem; }
+.ptcgp-socket.is-bench-slot .ptcgp-hp-badge strong,
+.ptcgp-3d-slot-hud.is-bench-slot .ptcgp-hp-badge strong { font-size: 0.74rem; }
 .play-hp-bar {
   width: 38px;
   height: 6px;
@@ -4303,7 +4306,8 @@ button.ptcgp-pile:active {
   box-shadow: none;
   overflow: hidden;
 }
-.ptcgp-socket.is-bench-slot .play-hp-bar { width: 27px; height: 5px; }
+.ptcgp-socket.is-bench-slot .play-hp-bar,
+.ptcgp-3d-slot-hud.is-bench-slot .play-hp-bar { width: 27px; height: 5px; }
 .play-hp-bar i {
   display: block;
   height: 100%;
@@ -4313,7 +4317,8 @@ button.ptcgp-pile:active {
 .play-hp-bar i.is-mid { background: #e5a900; }
 .play-hp-bar i.is-low { background: #d62828; }
 
-.ptcgp-socket > .play-slot-energies {
+.ptcgp-socket > .play-slot-energies,
+.ptcgp-3d-slot-hud > .play-slot-energies {
   position: absolute;
   left: 3px;
   bottom: 3px;
@@ -4332,7 +4337,8 @@ button.ptcgp-pile:active {
   z-index: 4;
   pointer-events: none;
 }
-.ptcgp-socket:not(:has(.play-slot-energies)) .ptcgp-slot-tags { bottom: 3px; }
+.ptcgp-socket:not(:has(.play-slot-energies)) .ptcgp-slot-tags,
+.ptcgp-3d-slot-hud:not(:has(.play-slot-energies)) .ptcgp-slot-tags { bottom: 3px; }
 .ptcgp-slot-foot {
   position: absolute;
   left: 3px;
@@ -4364,7 +4370,8 @@ button.ptcgp-pile:active {
   background: #ffffff;
   box-shadow: 1px 1px 0 #141414;
 }
-.ptcgp-socket.is-bench-slot .play-slot-energies .energy-token { width: 13px; height: 13px; }
+.ptcgp-socket.is-bench-slot .play-slot-energies .energy-token,
+.ptcgp-3d-slot-hud.is-bench-slot .play-slot-energies .energy-token { width: 13px; height: 13px; }
 .play-slot-energies .energy-token + .energy-token { margin-left: -4px; }
 .ptcgp-e-more {
   margin-left: 2px;
@@ -5669,14 +5676,16 @@ button.ptcgp-pile:active {
     font-size: 0.6rem;
     border-left-width: 5px;
   }
-  body:not(.is-ptcgp-mobile-play) .ptcgp-socket.is-bench-slot .ptcgp-ability-pill {
+  body:not(.is-ptcgp-mobile-play) .ptcgp-socket.is-bench-slot .ptcgp-ability-pill,
+  body:not(.is-ptcgp-mobile-play) .ptcgp-3d-slot-hud.is-bench-slot .ptcgp-ability-pill {
     top: 22px;
     left: -5px;
     padding: 1px 5px;
     font-size: 0.56rem;
     border-left-width: 4px;
   }
-  body:not(.is-ptcgp-mobile-play) .ptcgp-socket.is-bench-slot .play-hp-bar { width: 34px; height: 6px; }
+  body:not(.is-ptcgp-mobile-play) .ptcgp-socket.is-bench-slot .play-hp-bar,
+  body:not(.is-ptcgp-mobile-play) .ptcgp-3d-slot-hud.is-bench-slot .play-hp-bar { width: 34px; height: 6px; }
 
   body:not(.is-ptcgp-mobile-play) .ptcgp-player-edge {
     padding: 2px 86px 46px 20px;
@@ -5894,7 +5903,6 @@ body.is-ptcgp-mobile-play .play-rail-hud {
    ============================================================================ */
 
 /* 2D 經典模式完全隱藏 3D 模型與 3D 頂部切換列 */
-.play-arena:not(.is-arena-3d) .ptcgp-3d-standee,
 .play-arena:not(.is-arena-3d) .ptcgp-3d-env-canvas,
 .play-arena:not(.is-arena-3d) .ptcgp-3d-models-canvas,
 .play-arena:not(.is-arena-3d) .ptcgp-3d-vfx-canvas,
@@ -5920,11 +5928,76 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   z-index: 8;
   pointer-events: none;
   display: block;
+  filter: contrast(1.06) brightness(1.03) saturate(1.05);
   transition: opacity 0.16s ease-out;
 }
-.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-models-canvas {
+.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-models-canvas,
+.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-hud-layer {
   opacity: 0;
   pointer-events: none;
+}
+.ptcgp-3d-hud-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 14;
+  pointer-events: none;
+}
+.ptcgp-3d-slot-hud {
+  position: fixed;
+  pointer-events: none;
+  z-index: 1;
+}
+.ptcgp-3d-slot-hud .ptcgp-ability-pill {
+  pointer-events: auto;
+}
+.ptcgp-3d-horizon-hud {
+  position: fixed;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 2;
+  pointer-events: none;
+}
+.ptcgp-3d-horizon-hud > * { z-index: 8; }
+.ptcgp-3d-horizon-hud .ptcgp-turn-ctrl,
+.ptcgp-3d-horizon-hud .ptcgp-stadium-left,
+.ptcgp-3d-horizon-hud button {
+  pointer-events: auto;
+}
+.ptcgp-3d-overlay-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 28;
+  pointer-events: none;
+}
+.ptcgp-3d-overlay-layer .ptcgp-mat-overlay.is-result,
+.ptcgp-3d-overlay-layer .ptcgp-active-sheet {
+  position: fixed;
+  inset: 0;
+  transform: none;
+  pointer-events: auto;
+}
+.ptcgp-3d-overlay-layer .ptcgp-mat-overlay.is-banner {
+  position: fixed;
+  transform: translateX(-50%);
+  transform-origin: center top;
+  pointer-events: none;
+}
+.ptcgp-3d-overlay-layer .ptcgp-mat-overlay.is-banner > .play-prompt-strip,
+.ptcgp-3d-overlay-layer .ptcgp-coin-banner,
+.ptcgp-3d-overlay-layer .ptcgp-menu-pop {
+  pointer-events: auto;
+}
+.ptcgp-3d-overlay-layer .ptcgp-coin-banner {
+  position: fixed;
+  transform: translateX(-50%);
+  transform-origin: center top;
+}
+.ptcgp-3d-overlay-layer .ptcgp-menu-pop {
+  position: fixed;
+  max-height: calc(100dvh - 16px);
+  overflow-y: auto;
+  z-index: 2;
 }
 .ptcgp-3d-vfx-canvas {
   position: fixed;
@@ -5974,84 +6047,23 @@ body.is-ptcgp-mobile-play .play-rail-hud {
 .ptcgp-3d-topbar .ptcgp-3d-btn:hover { background: #181b20; color: #fff; }
 .ptcgp-3d-topbar .ptcgp-3d-btn.is-active { background: #d62828; color: #fff; }
 
-/* 3D 模型呼吸待機、出招衝刺、受擊震退、舞台震動動畫 */
-@keyframes ptcgp3dIdle {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50%      { transform: translateY(-3px) scale(1.02); }
-}
-@keyframes ptcgp3dLungePlayer {
-  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
-  40%  { transform: translate3d(-50%, -26px, 34px) rotateX(calc(var(--arena-tilt, 28deg) * -1)) scale(1.12); }
-  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
-}
-@keyframes ptcgp3dLungeAi {
-  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
-  40%  { transform: translate3d(-50%, 26px, 34px) rotateX(calc(var(--arena-tilt, 28deg) * -1)) scale(1.12); }
-  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); }
-}
-@keyframes ptcgp3dHit {
-  0%   { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1); }
-  25%  { transform: translate3d(calc(-50% - 8px), -6px, 18px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(2.1); }
-  55%  { transform: translate3d(calc(-50% + 8px), 4px, 16px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1.6); }
-  100% { transform: translate3d(-50%, 0, 14px) rotateX(calc(var(--arena-tilt, 28deg) * -1)); filter: brightness(1); }
-}
+/* 3D 舞台震動、受擊高亮動畫 */
 @keyframes ptcgp3dShake {
   0%, 100% { transform: translate3d(0, 0, 0); }
-  20%      { transform: translate3d(-5px, 3px, 0); }
-  45%      { transform: translate3d(5px, -3px, 0); }
-  70%      { transform: translate3d(-3px, -2px, 0); }
+  18%      { transform: translate3d(-4px, 2px, 0); }
+  38%      { transform: translate3d(4px, -2px, 0); }
+  60%      { transform: translate3d(-2px, -1px, 0); }
+  80%      { transform: translate3d(2px, 1px, 0); }
+}
+@keyframes ptcgp3dSocketHit {
+  0%   { border-color: #181b20; box-shadow: 2px 3px 0 rgba(20, 22, 26, 0.24); }
+  25%  { border-color: #d62828; box-shadow: 0 0 0 3px #ffffff, 0 0 0 6px #d62828; }
+  65%  { border-color: #ef4444; box-shadow: 0 0 0 2px #fee2e2, 2px 3px 0 rgba(214, 40, 40, 0.45); }
+  100% { border-color: #181b20; box-shadow: 2px 3px 0 rgba(20, 22, 26, 0.24); }
 }
 
-/* 直立 3D 動態寶可夢模型（由傾斜桌面反向旋轉垂直立起，精準坐落卡框內不遮擋 HP 牌） */
-.is-arena-3d .ptcgp-3d-standee {
-  position: absolute;
-  left: 50%;
-  bottom: calc(50% - 33% * var(--figure-size, 1));
-  width: calc(94% * var(--figure-size, 1));
-  height: calc(66% * var(--figure-size, 1));
-  transform: translateX(-50%);
-  pointer-events: none;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  transition: opacity 0.18s ease-out;
-}
-.ptcgp-socket.has-glb-model .ptcgp-3d-standee {
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 0.18s ease-out;
-}
-.is-arena-3d .ptcgp-3d-shadow {
-  position: absolute;
-  bottom: -2px;
-  left: 50%;
-  transform: translateX(-50%);
-  width: 64%;
-  height: 12px;
-  border-radius: 50%;
-  background: rgba(10, 14, 24, 0.44);
-  pointer-events: none;
-}
-.is-arena-3d .ptcgp-3d-img {
-  max-width: 100%;
-  max-height: 100%;
-  object-fit: contain;
-  display: block;
-  position: relative;
-  z-index: 2;
-  image-rendering: auto;
-  filter: drop-shadow(0 6px 4px rgba(0, 0, 0, 0.42));
-  animation: ptcgp3dIdle 2.6s ease-in-out infinite;
-}
-.is-arena-3d .ptcgp-socket.is-player-side.is-3d-lunge .ptcgp-3d-standee {
-  animation: ptcgp3dLungePlayer 0.34s ease-out both;
-}
-.is-arena-3d .ptcgp-socket.is-ai-side.is-3d-lunge .ptcgp-3d-standee {
-  animation: ptcgp3dLungeAi 0.34s ease-out both;
-}
-.is-arena-3d .ptcgp-socket.is-3d-hit .ptcgp-3d-standee {
-  animation: ptcgp3dHit 0.32s ease-out both;
+.play-arena.is-arena-3d .ptcgp-socket.is-3d-hit {
+  animation: ptcgp3dSocketHit 0.34s ease-out both;
 }
 #play-arena-shell.is-arena-3d.is-3d-shake .play-layout {
   animation: ptcgp3dShake 0.24s ease-out both;
@@ -6066,18 +6078,20 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   overflow: hidden;
 }
 .play-arena.is-arena-3d .play-layout {
-  position: relative;
-  z-index: 2;
-  perspective: 960px;
-  perspective-origin: 50% 44%;
+  position: static;
+  z-index: auto;
+  perspective: none;
 }
 .play-arena.is-arena-3d .ptcgp-mat {
   --arena-tilt: 12deg;
+  position: relative;
+  z-index: 2;
   width: calc(100% - 24px);
   height: calc(100dvh - 88px);
   max-height: calc(100dvh - 88px);
   border-radius: 10px;
-  transform: translateY(-18px) rotateX(var(--arena-tilt));
+  transform: perspective(960px) translateY(-18px) rotateX(var(--arena-tilt));
+  transform-origin: 50% 44%;
   transform-style: flat;
   overflow: visible;
 }
@@ -6108,12 +6122,15 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
 .play-arena.is-arena-3d .ptcgp-horizon {
   transform-style: flat;
 }
-.play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge {
+.play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-hp-badge {
   transform: translateZ(10px);
   z-index: 12;
 }
 .play-arena.is-arena-3d .ptcgp-socket .ptcgp-ability-pill,
-.play-arena.is-arena-3d .ptcgp-socket.is-bench-slot .ptcgp-ability-pill {
+.play-arena.is-arena-3d .ptcgp-socket.is-bench-slot .ptcgp-ability-pill,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-ability-pill,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud.is-bench-slot .ptcgp-ability-pill {
   top: auto;
   bottom: 18px;
   left: -6px;
@@ -6121,7 +6138,9 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   z-index: 14;
 }
 .play-arena.is-arena-3d .ptcgp-socket > .play-slot-energies,
-.play-arena.is-arena-3d .ptcgp-socket .ptcgp-slot-tags {
+.play-arena.is-arena-3d .ptcgp-socket .ptcgp-slot-tags,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud > .play-slot-energies,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-slot-tags {
   transform: translateZ(8px);
   z-index: 10;
 }
@@ -6139,16 +6158,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   left: 10px;
   transform: translate3d(0, 0, 22px) rotateX(calc(var(--arena-tilt) * -1));
   transform-origin: left bottom;
-}
-.play-arena.is-arena-3d .ptcgp-mat-overlay.is-result,
-.play-arena.is-arena-3d .ptcgp-active-sheet {
-  transform: translateZ(110px) rotateX(calc(var(--arena-tilt) * -1));
-  transform-origin: center center;
-}
-.play-arena.is-arena-3d .ptcgp-mat-overlay.is-banner,
-.play-arena.is-arena-3d .ptcgp-coin-banner {
-  transform: translateX(-50%) translateZ(96px) rotateX(calc(var(--arena-tilt) * -1));
-  transform-origin: center top;
 }
 
 /* 3D 戰場精緻建築感瑞士紅白 UI 配件覆寫（細銳 1.5px 墨線 + 克制建築投影） */
@@ -6258,7 +6267,8 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   -webkit-mask-image: radial-gradient(ellipse 68% 58% at 50% 48%, rgba(0, 0, 0, 0.56) 18%, rgba(0, 0, 0, 0.94) 74%, #000 100%);
 }
 .ptcgp-model-name { display: none; }
-.play-arena.is-arena-3d .ptcgp-socket.has-glb-model .ptcgp-model-name {
+.play-arena.is-arena-3d .ptcgp-socket.has-glb-model .ptcgp-model-name,
+.play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-model-name {
   display: block;
   position: absolute;
   left: 2px;
@@ -6482,18 +6492,20 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
     height: 100%;
     margin: 0;
     gap: 0;
-    perspective: 1180px;
-    perspective-origin: 50% 42%;
+    perspective: none;
   }
 
   body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-mat {
     --arena-tilt: 28deg;
+    position: relative;
+    z-index: 2;
     width: min(740px, calc((100vw - 500px) * .85));
     height: min(736px, 86dvh);
     max-width: none;
     max-height: none;
     border-radius: 12px;
-    transform: translateY(-20px) rotateX(var(--arena-tilt));
+    transform: perspective(1180px) translateY(-20px) rotateX(var(--arena-tilt));
+    transform-origin: 50% 44%;
     transform-style: flat;
     overflow: visible;
   }
@@ -6694,7 +6706,7 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
     --arena-tilt: 9deg;
     height: calc(100dvh - 64px);
     max-height: none;
-    transform: translateY(-8px) rotateX(var(--arena-tilt));
+    transform: perspective(960px) translateY(-8px) rotateX(var(--arena-tilt));
   }
   .play-arena.is-arena-3d .ptcgp-socket.play-slot { width: clamp(40px, 7.6dvh, 54px); }
   .play-arena.is-arena-3d .ptcgp-socket.is-bench-slot.is-ai-side { width: clamp(36px, 6.2dvh, 46px); }
@@ -6711,8 +6723,10 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   .play-arena.is-arena-3d .ptcgp-pile { width: 27px; height: 38px; }
   .play-arena.is-arena-3d .ptcgp-turn-btn,
   .play-arena.is-arena-3d .ptcgp-setup-auto-btn { padding: 5px 7px; font-size: 11px; }
-  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge { padding: 0 2px 1px; min-width: 26px; }
-  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge strong { font-size: 10px; }
+  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge,
+  .play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-hp-badge { padding: 0 2px 1px; min-width: 26px; }
+  .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge strong,
+  .play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-hp-badge strong { font-size: 10px; }
 }
 
 /* 行動裝置鎖定 3D 頂欄隱藏（改由 [≡] 選單操作） */
@@ -6747,8 +6761,7 @@ dialog:has(.modal-3d-stage) {
   overflow: hidden;
   color: #181b20;
 }
-.modal-3d-stage:not(.has-glb-model) :is([data-action="modal-3d-spin"], [data-action="modal-3d-anim"]),
-.modal-3d-stage:not(.has-glb-model):has(img[src*="assets/pokemon/"]) .modal-3d-controls {
+.modal-3d-stage:not(.has-glb-model) :is([data-action="modal-3d-spin"], [data-action="modal-3d-anim"]) {
   display: none;
 }
 .modal-3d-viewport,
@@ -6774,6 +6787,7 @@ dialog:has(.modal-3d-stage) {
   touch-action: none;
   opacity: 0;
   pointer-events: none;
+  filter: contrast(1.06) brightness(1.03) saturate(1.05);
   transition: opacity 0.2s ease-out;
 }
 .modal-3d-stage > .modal-3d-glb-canvas {
@@ -6787,28 +6801,9 @@ dialog:has(.modal-3d-stage) {
 .modal-3d-glb-canvas:active {
   cursor: grabbing;
 }
-.modal-3d-figure,
-.modal-3d-img {
-  transition: opacity 0.18s ease-out;
-}
-.modal-3d-stage.has-glb-model .modal-3d-figure,
-.modal-3d-stage.has-glb-model .modal-3d-img,
 .modal-3d-stage.has-glb-model .modal-3d-pedestal {
   opacity: 0;
   pointer-events: none;
-}
-.modal-3d-img {
-  max-width: 160px;
-  max-height: 170px;
-  width: auto;
-  height: auto;
-  object-fit: contain;
-  display: block;
-  position: relative;
-  z-index: 2;
-  image-rendering: auto;
-  filter: drop-shadow(0 8px 6px rgba(0, 0, 0, 0.55));
-  animation: ptcgp3dIdle 2.6s ease-in-out infinite;
 }
 .modal-3d-pedestal {
   width: 148px;
