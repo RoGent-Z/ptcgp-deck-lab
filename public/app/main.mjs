@@ -846,14 +846,20 @@ function syncPlayArena3D() {
         const atkRole = ev.attackerSlot > 0 ? `bench-${ev.attackerSlot - 1}` : 'active';
         const defRole = ev.targetSlot > 0 ? `bench-${ev.targetSlot - 1}` : 'active';
         const useSpecial = ['psychic', 'fire', 'water', 'lightning', 'dragon', 'darkness'].includes(ev.energyType);
-        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial);
-        battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType));
+        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial, ev.attackerUid || '');
+        const liveTarget = session.board?.[ev.targetSide]?.[ev.targetSlot];
+        if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
+          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType), ev.targetUid || '');
+        }
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
         const rawSlot = Number(ev.targetSlot ?? ev.slot ?? 0) || 0;
         const koSide = rawSide === 0 ? 'player' : 'ai';
         const koRole = rawSlot > 0 ? `bench-${rawSlot - 1}` : 'active';
-        battlefield3dModels?.triggerFaint?.(koSide, koRole);
+        const liveTarget = session.board?.[rawSide]?.[rawSlot];
+        if (!liveTarget?.occ || (ev.uid && liveTarget.card?.uid === ev.uid && liveTarget.hp <= 0)) {
+          battlefield3dModels?.triggerFaint?.(koSide, koRole, ev.uid || '');
+        }
       }
     }
   }

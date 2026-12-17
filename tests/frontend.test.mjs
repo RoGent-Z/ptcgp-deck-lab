@@ -21,6 +21,7 @@ import {
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
 import * as THREE from '../public/assets/three-0.170.0/three.module.min.js';
 import {
+  Battlefield3DModels,
   buildCobblemonRig,
   compileAnims,
   computeBattleWorldZoom,
@@ -1339,4 +1340,200 @@ test('legacy 3D files and external GIF/GLB URLs are completely purged from publi
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');
     assert.doesNotMatch(src, forbidden, `${rel} must not contain any legacy 3D URL or reference`);
   }
+});
+
+test('Mega Rayquaza excludes decorative ribbon bones from core rigRefSpan and renders grander than Entei/Gouging Fire', () => {
+  const map = JSON.parse(readFileSync(new URL('../public/data/cobblemon-models.json', import.meta.url), 'utf8'));
+  const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  const DEC_RE = /(?:^|_)(?:ribbon|streamer|whisker|feeler|antenna|tendril|tassel|scarf|aura|halo|mane_trail|smoke)(?:$|_|\d)/i;
+
+  const measure = (slug) => {
+    const raw = JSON.parse(readFileSync(new URL(`../public/assets/cobblemon/${slug}.json`, import.meta.url), 'utf8'));
+    const hM = map[slug]?.[1] ?? 1.2;
+    const compiled = { geo: raw.geo, anims: compileAnims(raw.anims) };
+    const rig = buildCobblemonRig(THREE, compiled, dummyTex, null, 1.48, 1, false);
+    rig.root.rotation.set(0.23, Math.PI, 0);
+    rig.root.updateMatrixWorld(true);
+    const fullBox = new THREE.Box3().setFromObject(rig.root, true);
+    const fullSz = new THREE.Vector3();
+    fullBox.getSize(fullSz);
+
+    const hidden = [];
+    rig.root.traverse((obj) => {
+      if (obj.name && DEC_RE.test(obj.name)) {
+        hidden.push([obj, obj.visible]);
+        obj.visible = false;
+      }
+    });
+    const bodyBox = new THREE.Box3();
+    rig.root.traverse((obj) => {
+      if (obj.isMesh) {
+        let p = obj;
+        let vis = true;
+        while (p) { if (!p.visible) { vis = false; break; } p = p.parent; }
+        if (vis) bodyBox.expandByObject(obj);
+      }
+    });
+    for (const [o, v] of hidden) o.visible = v;
+    const bodySz = new THREE.Vector3();
+    bodyBox.getSize(bodySz);
+
+    const zoom = computeBattleWorldZoom({
+      heightM: hM,
+      slug,
+      rigRefSpan: rig.rigRefSpan,
+      poseWidth: fullSz.x,
+      poseHeight: fullSz.y,
+      hasDecorativeSpan: rig.hasDecorativeSpan,
+      refCardH: 148,
+      depthScale: 0.98,
+      isCompactViewport: false,
+      cssW: 1440,
+      cssH: 900
+    });
+    return {
+      rig,
+      fullPxW: fullSz.x * zoom,
+      fullPxH: fullSz.y * zoom,
+      bodyPxW: bodySz.x * zoom,
+      bodyPxH: bodySz.y * zoom
+    };
+  };
+
+  const megaRay = measure('rayquaza-mega');
+  const ray = measure('rayquaza');
+  const gouging = measure('gouging-fire');
+  const entei = measure('entei');
+  const feebas = measure('feebas');
+
+  assert.equal(megaRay.rig.hasDecorativeSpan, true, 'rayquaza-mega must detect decorative ribbon span');
+  assert.ok(megaRay.rig.rigRefSpan < 1.70, `rayquaza-mega rigRefSpan expected < 1.70, got ${megaRay.rig.rigRefSpan}`);
+  assert.ok(megaRay.bodyPxH >= 165, `rayquaza-mega core body height expected >= 165px, got ${megaRay.bodyPxH.toFixed(1)}`);
+  assert.ok(megaRay.bodyPxH > gouging.bodyPxH, 'rayquaza-mega must stand taller than gouging-fire');
+  assert.ok(megaRay.bodyPxH > entei.bodyPxH, 'rayquaza-mega must stand taller than entei');
+  assert.ok(ray.bodyPxH >= 160, 'rayquaza core body must remain full giant height');
+  assert.ok(feebas.fullPxW <= 55, `feebas width must remain small (got ${feebas.fullPxW.toFixed(1)}px)`);
+});
+
+test('Battlefield3DModels & KO/promote flow prevent faint and special-status bleed onto promoted AI pokemon', async () => {
+  const { setCardMechanicsDb } = await import('../public/app/core.mjs');
+  const {
+    createPlaySession,
+    confirmPlayerSetup,
+    getLegalActions,
+    applyPlayAction,
+    ST_SLEEP,
+    ST_BURN
+  } = await import('../public/app/play-engine.mjs');
+
+  const cards = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
+  const mech = JSON.parse(readFileSync(new URL('../public/data/card-mechanics.json', import.meta.url), 'utf8'));
+  const map = JSON.parse(readFileSync(new URL('../public/data/cobblemon-models.json', import.meta.url), 'utf8'));
+  setCardMechanicsDb(mech);
+  const byId = new Map(cards.map((c) => [c.id, c]));
+
+  const makeSocket = ({ slug, uid, hp, side, role, status = '' }) => {
+    const classes = new Set(['ptcgp-socket']);
+    return {
+      isConnected: true,
+      dataset: { glbSlug: slug, glbUid: uid, glbHp: String(hp), glbSide: side, glbRole: role, glbStatus: status },
+      classList: {
+        add: (c) => classes.add(c),
+        remove: (c) => classes.delete(c),
+        contains: (c) => classes.has(c)
+      }
+    };
+  };
+
+  let sockets = [];
+  const models = new Battlefield3DModels(null, { querySelectorAll: () => sockets }, { cobblemonMap: map });
+  models.bundle = { THREE };
+  models.renderer = {};
+  models.paused = true;
+  models._loadSlotModel = () => {};
+
+  const sOld = makeSocket({ slug: 'entei', uid: 'ai-entei-1', hp: 0, side: 'ai', role: 'active', status: 'sleep,burn' });
+  sockets = [sOld];
+  models.syncSlots();
+  const entry = models.slots.get('ai:active');
+  assert.ok(entry);
+  entry.ready = true;
+  entry.baseMat = { emissive: new THREE.Color(0.5, 0.2, 0.05) };
+  entry.cobblemonAnim = { anims: { faint: { len: 1.0, tracks: [] } }, faintState: null, overlay: { clip: {} }, sleepTime: 2.5 };
+
+  // Faint fired for old card lands cleanly
+  models.triggerFaint('ai', 'active', 'ai-entei-1');
+  assert.ok(entry.faintStartMs > 0 && entry.cobblemonAnim.faintState, 'triggerFaint should activate on matching KO card');
+
+  // Same-species bench replacement promotes cleanly into ai:active with fresh uid and no status
+  const sPromotedSameSpecies = makeSocket({ slug: 'entei', uid: 'ai-entei-2', hp: 140, side: 'ai', role: 'active', status: '' });
+  sockets = [sPromotedSameSpecies];
+  models.syncSlots();
+  assert.equal(entry.uid, 'ai-entei-2');
+  assert.equal(entry.statuses.size, 0, 'promoted replacement must clear inherited special statuses');
+  assert.equal(entry.faintStartMs, 0, 'promoted replacement must reset faintStartMs');
+  assert.equal(entry.cobblemonAnim.faintState, null, 'promoted replacement must clear faintState');
+  assert.equal(entry.cobblemonAnim.overlay, null);
+  assert.equal(entry.baseMat.emissive.r, 0);
+  assert.equal(entry.baseMat.emissive.g, 0);
+  assert.equal(entry.baseMat.emissive.b, 0);
+
+  // Stale KO or alive HP guard must NOT re-trigger faint on the promoted replacement
+  models.triggerFaint('ai', 'active', 'ai-entei-1');
+  assert.equal(entry.faintStartMs, 0, 'stale KO event with old uid must be ignored');
+  models.triggerFaint('ai', 'active', 'ai-entei-2');
+  assert.equal(entry.faintStartMs, 0, 'alive socket with glbHp > 0 must reject triggerFaint');
+
+  // Play engine KO->promote verification: KO emits victim uid, and promoted bench starts clean
+  const enteiCard = byId.get('A4a-010') || cards.find((c) => c.type === 'pokemon' && /炎帝/.test(c.name) && c.stage === 'basic') || byId.get('A1-033');
+  const attackerCard = byId.get('A1-033'); // 小火龍 Charmander: 1 Fire -> 30 dmg
+  const nonMonPool = [];
+  const seenNames = new Set();
+  for (const c of cards) {
+    if (c.type && c.type !== 'pokemon' && c.subtype !== 'fossil' && !seenNames.has(c.name)) {
+      seenNames.add(c.name);
+      nonMonPool.push(c);
+      if (nonMonPool.length >= 9) break;
+    }
+  }
+  const toEnergyCap = (t) => (t ? t[0].toUpperCase() + t.slice(1).toLowerCase() : 'Fire');
+  const build20 = (mon) => ({
+    id: `ut-${mon.id}`,
+    name: mon.name,
+    energy: [toEnergyCap(mon.types?.[0] || 'fire')],
+    cards: [{ id: mon.id, count: 2 }, ...nonMonPool.slice(0, 9).map((c) => ({ id: c.id, count: 2 }))]
+  });
+  const sess = createPlaySession({
+    playerDeck: build20(attackerCard),
+    aiDeck: build20(enteiCard),
+    firstPlayer: 0,
+    cardById: byId,
+    autoSetup: true,
+    seed: 7
+  });
+  confirmPlayerSetup(sess);
+  sess.turn = 2;
+  sess.phase = 'player_turn';
+  sess.cur = 0;
+  // Ensure player active can KO ai active and ai has a healthy bench backup
+  sess.board[0][0].energy = 2;
+  sess.board[0][0].ePack = 2 << 4; // 2 Fire energy (covers [R] cost = 30 dmg)
+  const aiVictimUid = sess.board[1][0].card.uid;
+  sess.board[1][0].hp = 10;
+  sess.board[1][0].status = ST_SLEEP | ST_BURN;
+  if (!sess.board[1][1].occ) {
+    sess.board[1][1] = { ...sess.board[1][0], card: { ...sess.board[1][0].card, uid: `${aiVictimUid}-bench` }, hp: 140, status: 0 };
+  } else {
+    sess.board[1][1].status = 0;
+    sess.board[1][1].hp = 140;
+  }
+  const legalAtk = getLegalActions(sess, 0).find((a) => a.kind === 'attack');
+  assert.ok(legalAtk, 'player must have a legal attack to KO opponent active');
+  const prevFxLen = sess.fxQueue.length;
+  applyPlayAction(sess, 0, legalAtk);
+  const newFx = sess.fxQueue.slice(prevFxLen);
+  const koEv = newFx.find((e) => e.kind === 'ko' && e.side === 1 && e.slot === 0);
+  assert.ok(koEv && koEv.uid === aiVictimUid, 'KO fx event must carry knocked-out victim card uid');
+  assert.ok(sess.board[1][0].occ && sess.board[1][0].card.uid !== aiVictimUid, 'AI must have promoted bench pokemon');
+  assert.equal(sess.board[1][0].status & (ST_SLEEP | ST_BURN), 0, 'promoted AI pokemon must start without old active statuses');
 });

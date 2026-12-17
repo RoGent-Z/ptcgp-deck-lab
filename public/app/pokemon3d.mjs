@@ -222,7 +222,7 @@ export function fitBattlePose(width, height, top, bottom, poseWidth, poseHeight,
 export const VISUAL_STANDING_HEIGHT_M = Object.freeze({
   // Serpentine, coiled & elongated bodies
   milotic: 2.25, gyarados: 2.8, 'gyarados-mega': 2.9, giratina: 2.95, 'giratina-origin': 3.05,
-  onix: 3.25, steelix: 3.35, 'steelix-mega': 3.5, rayquaza: 3.35, 'rayquaza-mega': 3.55,
+  onix: 3.25, steelix: 3.35, 'steelix-mega': 3.5, rayquaza: 3.6, 'rayquaza-mega': 4.3,
   dragonair: 2.0, dratini: 0.85, arbok: 1.55, ekans: 0.72, serperior: 1.85,
   seviper: 1.25, sandaconda: 1.45, silicobra: 0.75, centiskorch: 1.55, sizzlipede: 0.38,
   dudunsparce: 1.25, dunsparce: 0.65, orthworm: 0.95, falinks: 0.85, furret: 0.85,
@@ -282,6 +282,7 @@ export function computeBattleWorldZoom({
   rigRefSpan = 1.48,
   poseWidth = 1.48,
   poseHeight = 1.48,
+  hasDecorativeSpan = false,
   refCardH = 148,
   depthScale = 1,
   isCompactViewport = false,
@@ -299,11 +300,13 @@ export function computeBattleWorldZoom({
   let zoom = desiredHeightPx / span;
 
   // Screen-safety clamp prevents giant tails/wings from spilling into neighboring cards
-  if (poseHeight > 0.001 && poseHeight * zoom > maxHeightPx) {
-    zoom = maxHeightPx / poseHeight;
+  const capHeightPx = hasDecorativeSpan ? maxHeightPx * 1.12 : maxHeightPx;
+  const capWidthPx = hasDecorativeSpan ? maxWidthPx * 1.24 : maxWidthPx;
+  if (poseHeight > 0.001 && poseHeight * zoom > capHeightPx) {
+    zoom = capHeightPx / poseHeight;
   }
-  if (poseWidth > 0.001 && poseWidth * zoom > maxWidthPx) {
-    zoom = maxWidthPx / poseWidth;
+  if (poseWidth > 0.001 && poseWidth * zoom > capWidthPx) {
+    zoom = capWidthPx / poseWidth;
   }
   return zoom;
 }
@@ -983,6 +986,17 @@ function buildBufferGeometryFromArrays(THREE, posArr, normArr, uvArr, idxArr) {
   return geo;
 }
 
+const DECORATIVE_BONE_RE = /(?:^|_)(?:ribbon|streamer|whisker|feeler|antenna|tendril|tassel|scarf|aura|halo|mane_trail|smoke)(?:$|_|\d)/i;
+
+function isMeshEffectivelyVisible(obj) {
+  let cur = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
+
 export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarget, heightFactor, isShowcase = false) {
   const geoDef = compiledData.geo;
   const tw = Number(geoDef.tw) || 64;
@@ -1221,35 +1235,78 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     faintState: null      // { clip, startMs, durationMs }
   };
 
+  let hasDecorativeSpan = false;
   if (!isShowcase) {
-    let spanX = size.x * scale;
-    let spanY = size.y * scale;
-    let spanZ = size.z * scale;
+    let fullSpanX = size.x * scale;
+    let fullSpanY = size.y * scale;
+    let fullSpanZ = size.z * scale;
+    const decorativeBones = orderedRecords.filter((rec) => DECORATIVE_BONE_RE.test(rec.name));
+    let bodySpanX = 0;
+    let bodySpanY = 0;
+    let bodySpanZ = 0;
+
+    const measureSampleBoxes = () => {
+      root.updateMatrixWorld(true);
+      const sampleBox = new THREE.Box3().setFromObject(root, true);
+      if (!sampleBox.isEmpty()) {
+        const s = new THREE.Vector3();
+        sampleBox.getSize(s);
+        if (s.x > fullSpanX) fullSpanX = s.x;
+        if (s.y > fullSpanY) fullSpanY = s.y;
+        if (s.z > fullSpanZ) fullSpanZ = s.z;
+      }
+      if (decorativeBones.length > 0) {
+        const savedVis = decorativeBones.map((rec) => rec.group.visible);
+        try {
+          for (const rec of decorativeBones) rec.group.visible = false;
+          const bodyBox = new THREE.Box3();
+          root.traverse((obj) => {
+            if (obj.isMesh && isMeshEffectivelyVisible(obj)) {
+              bodyBox.expandByObject(obj);
+            }
+          });
+          if (!bodyBox.isEmpty()) {
+            const bs = new THREE.Vector3();
+            bodyBox.getSize(bs);
+            if (bs.x > bodySpanX) bodySpanX = bs.x;
+            if (bs.y > bodySpanY) bodySpanY = bs.y;
+            if (bs.z > bodySpanZ) bodySpanZ = bs.z;
+          }
+        } finally {
+          for (let i = 0; i < decorativeBones.length; i++) {
+            decorativeBones[i].group.visible = savedVis[i];
+          }
+        }
+      }
+    };
+
     if (anims.idle.length > 0) {
       const savedIdleTime = animState.idleTime;
-      const sampleBox = new THREE.Box3();
-      const sampleSize = new THREE.Vector3();
       for (const sampleT of [0, 0.35, 0.75]) {
         animState.idleTime = sampleT;
         updateCobblemonAnim(animState, 0, 0, true, null);
-        root.updateMatrixWorld(true);
-        sampleBox.setFromObject(root, true);
-        if (!sampleBox.isEmpty()) {
-          sampleBox.getSize(sampleSize);
-          if (sampleSize.x > spanX) spanX = sampleSize.x;
-          if (sampleSize.y > spanY) spanY = sampleSize.y;
-          if (sampleSize.z > spanZ) spanZ = sampleSize.z;
-        }
+        measureSampleBoxes();
       }
       animState.idleTime = savedIdleTime;
       updateCobblemonAnim(animState, 0, 0, true, null);
       root.updateMatrixWorld(true);
+    } else if (decorativeBones.length > 0) {
+      measureSampleBoxes();
     }
-    const projH = spanY * 0.97 + spanZ * 0.23;
-    rigRefSpan = Math.max(projH, spanX * 0.86, spanZ * 0.80, 0.36);
+
+    const fullProjH = fullSpanY * 0.97 + fullSpanZ * 0.23;
+    const fullRefSpan = Math.max(fullProjH, fullSpanX * 0.86, fullSpanZ * 0.80, 0.36);
+    rigRefSpan = fullRefSpan;
+
+    if (decorativeBones.length > 0 && bodySpanY > 0.15) {
+      const bodyProjH = bodySpanY * 0.97 + bodySpanZ * 0.23;
+      const bodyRefSpan = Math.max(bodyProjH, bodySpanX * 0.86, bodySpanZ * 0.80, 0.36);
+      rigRefSpan = Math.min(fullRefSpan, Math.max(bodyRefSpan, fullRefSpan * 0.55));
+      hasDecorativeSpan = fullSpanX > bodySpanX * 1.25 || fullSpanY > bodySpanY * 1.18;
+    }
   }
 
-  return { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan };
+  return { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan, hasDecorativeSpan };
 }
 
 export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
@@ -2045,6 +2102,30 @@ export class Battlefield3DModels {
     }
   }
 
+  _resetSlotTransientState(entry, socketEl, uid, statuses) {
+    if (!entry) return;
+    entry.socketEl = socketEl;
+    entry.uid = uid || '';
+    entry.statuses = statuses instanceof Set ? statuses : new Set();
+    entry.lungeStartMs = 0;
+    entry.lungeProcedural = false;
+    entry.hitStartMs = 0;
+    entry.hitProcedural = false;
+    entry.faintStartMs = 0;
+    entry.faintProcedural = false;
+    if (entry.cobblemonAnim) {
+      entry.cobblemonAnim.faintState = null;
+      entry.cobblemonAnim.overlay = null;
+      entry.cobblemonAnim.sleepTime = 0;
+    }
+    if (entry.baseMat?.emissive) {
+      entry.baseMat.emissive.setRGB(0, 0, 0);
+    }
+    if (entry.statusVfx) {
+      try { entry.statusVfx.update(entry.statuses, 0, true); } catch {}
+    }
+  }
+
   syncSlots(stageEl) {
     if (this.destroyed) return;
     if (stageEl) this.stageEl = stageEl;
@@ -2061,6 +2142,10 @@ export class Battlefield3DModels {
 
       const side = normalizeSide(socketEl.dataset.glbSide ?? socketEl.dataset.side);
       const role = normalizeRole(socketEl.dataset.glbRole ?? socketEl.dataset.slot);
+      const uid = String(socketEl.dataset.glbUid || '').trim();
+      const hpRaw = socketEl.dataset.glbHp;
+      const hpVal = hpRaw !== undefined && hpRaw !== '' ? Number(hpRaw) : NaN;
+      const isAlive = !Number.isFinite(hpVal) || hpVal > 0;
       const statuses = parseStatusSet(socketEl.dataset.glbStatus || '');
       const key = `${side}:${role}`;
       foundKeys.add(key);
@@ -2069,8 +2154,21 @@ export class Battlefield3DModels {
 
       const existing = this.slots.get(key);
       if (existing && existing.slug === slug) {
-        existing.socketEl = socketEl;
-        existing.statuses = statuses;
+        if (uid && existing.uid && existing.uid !== uid) {
+          this._resetSlotTransientState(existing, socketEl, uid, statuses);
+        } else {
+          existing.socketEl = socketEl;
+          existing.uid = uid || existing.uid || '';
+          existing.statuses = statuses;
+          if (isAlive && (existing.faintStartMs > 0 || existing.cobblemonAnim?.faintState)) {
+            existing.faintStartMs = 0;
+            existing.faintProcedural = false;
+            if (existing.cobblemonAnim) existing.cobblemonAnim.faintState = null;
+          }
+          if (existing.statuses.size === 0 && existing.baseMat?.emissive && existing.hitStartMs === 0) {
+            existing.baseMat.emissive.setRGB(0, 0, 0);
+          }
+        }
         if (existing.ready) socketEl.classList.add('has-glb-model');
         continue;
       }
@@ -2089,6 +2187,7 @@ export class Battlefield3DModels {
       const entry = {
         key,
         slug,
+        uid,
         side,
         role,
         source: 'cobblemon',
@@ -2096,6 +2195,7 @@ export class Battlefield3DModels {
         socketEl,
         gen,
         ready: false,
+        hasDecorativeSpan: false,
         scene: null,
         root: null,
         baseMat: null,
@@ -2144,7 +2244,7 @@ export class Battlefield3DModels {
         if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
         const lightRig = addStudioLights(THREE, scene, this.theme);
 
-        const { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan } = buildCobblemonRig(
+        const { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan, hasDecorativeSpan } = buildCobblemonRig(
           THREE,
           cobData.compiledData,
           cobData.baseTex,
@@ -2165,6 +2265,7 @@ export class Battlefield3DModels {
         current.lightRig = lightRig;
         current.root = root;
         current.rigRefSpan = rigRefSpan;
+        current.hasDecorativeSpan = Boolean(hasDecorativeSpan);
         current.baseMat = baseMat;
         current.cobblemonAnim = animState;
         current.statusVfx = statusVfx;
@@ -2222,10 +2323,11 @@ export class Battlefield3DModels {
     entry.ready = false;
   }
 
-  triggerLunge(side, role = 'active', useSpecial = false) {
+  triggerLunge(side, role = 'active', useSpecial = false, actorUid = '') {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
+      if (actorUid && entry.uid && entry.uid !== actorUid) return;
       entry.lungeStartMs = nowMs();
       const playedClip = entry.cobblemonAnim
         ? triggerCobblemonOverlay(entry.cobblemonAnim, useSpecial ? 'special' : 'attack')
@@ -2234,10 +2336,11 @@ export class Battlefield3DModels {
     }
   }
 
-  triggerHit(side, role = 'active', delayMs = 0) {
+  triggerHit(side, role = 'active', delayMs = 0, targetUid = '') {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
+      if (targetUid && entry.uid && entry.uid !== targetUid) return;
       entry.hitStartMs = nowMs() + delayMs;
       const playedClip = entry.cobblemonAnim
         ? triggerCobblemonOverlay(entry.cobblemonAnim, 'recoil', entry.hitStartMs)
@@ -2246,10 +2349,13 @@ export class Battlefield3DModels {
     }
   }
 
-  triggerFaint(side, role = 'active') {
+  triggerFaint(side, role = 'active', targetUid = '') {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
+      if (targetUid && entry.uid && entry.uid !== targetUid) return;
+      const hpAttr = entry.socketEl?.dataset?.glbHp;
+      if (hpAttr !== undefined && hpAttr !== '' && Number(hpAttr) > 0) return;
       const tMs = nowMs();
       entry.faintStartMs = tMs;
       const clip = entry.cobblemonAnim?.anims?.faint || null;
@@ -2448,6 +2554,7 @@ export class Battlefield3DModels {
         rigRefSpan: entry.rigRefSpan || 1.48,
         poseWidth: w,
         poseHeight: h,
+        hasDecorativeSpan: Boolean(entry.hasDecorativeSpan),
         refCardH,
         depthScale,
         isCompactViewport,

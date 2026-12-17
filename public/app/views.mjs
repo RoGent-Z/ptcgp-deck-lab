@@ -1516,7 +1516,7 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   if (slot.status & ST_CONFUSE) glbStatusList.push('confuse');
   const glbStatuses = glbStatusList.join(',');
   const glbAttrs = (uiState.battle.play3DMode !== false && glbSlug)
-    ? `data-glb-slug="${esc(glbSlug)}" data-glb-side="${side === 0 ? 'player' : 'ai'}" data-glb-role="${isActive ? 'active' : `bench-${slotIdx - 1}`}" data-glb-status="${esc(glbStatuses)}"`
+    ? `data-glb-slug="${esc(glbSlug)}" data-glb-side="${side === 0 ? 'player' : 'ai'}" data-glb-role="${isActive ? 'active' : `bench-${slotIdx - 1}`}" data-glb-status="${esc(glbStatuses)}" data-glb-uid="${esc(slot.card.uid || '')}" data-glb-hp="${Math.max(0, Number(slot.hp) || 0)}"`
     : '';
 
   return `

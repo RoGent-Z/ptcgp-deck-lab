@@ -1758,7 +1758,7 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
   }
 
   pushLog(session, winner, `${victim === 0 ? '我方' : 'AI '}戰鬥場「${vCard.name}」昏厥！${winner === 0 ? '玩家' : 'AI'} 獲得 ${gained} 分（總分 ${points[winner]}/3）`, 'ko');
-  pushBattleFx(session, { kind: 'ko', side: victim, slot: 0 });
+  pushBattleFx(session, { kind: 'ko', side: victim, slot: 0, uid: vCard?.uid || '' });
 
   if (hadRescueScarf && hands[victim].length < 12) hands[victim].push(vCard);
   else recordDiscardCard(session, vCard, victim);
@@ -1817,7 +1817,7 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
     if (vCard.type2Code < 10) session.koLastTurnTypeMask[victim] |= (1 << vCard.type2Code);
   }
   pushLog(session, winner, `${victim === 0 ? '我方' : 'AI '}備戰區「${vCard.name}」昏厥！${winner === 0 ? '玩家' : 'AI'} 獲得 ${gained} 分`, 'ko');
-  pushBattleFx(session, { kind: 'ko', side: victim, slot: slotS });
+  pushBattleFx(session, { kind: 'ko', side: victim, slot: slotS, uid: vCard?.uid || '' });
 
   if (byAttack && hasTool(vSlot, 27) && hands[victim].length < 12) hands[victim].push(vCard);
   else recordDiscardCard(session, vCard, victim);
@@ -5057,6 +5057,8 @@ function executeAttackAction(session, cur, foe, action) {
     const b0 = av1 & 0xff, b1 = (av1 >>> 8) & 0xff, b2 = (av1 >>> 16) & 0xff;
     const benchBonus = calcBenchDmgBonus(session, cur);
     const atkEnergyKey = ENERGY_KEYS[atkC.typeCode] || 'colorless';
+    const atkUid = atkSlot?.card?.uid || '';
+    const initialFoeUid = board[foe][0]?.card?.uid || '';
     const curBenchSlots = [1, 2, 3].filter((s) => board[cur][s]?.occ);
     let emittedBenchAttackFx = false;
     let activeHitDmgTotal = 0;
@@ -5087,8 +5089,10 @@ function executeAttackAction(session, cur, foe, action) {
           kind: 'attack',
           attackerSide: cur,
           attackerSlot: 0,
+          attackerUid: atkUid,
           targetSide: foe,
           targetSlot: index,
+          targetUid: sl.card?.uid || '',
           energyType: atkEnergyKey,
           damage: dealt,
           benchSlots: curBenchSlots,
@@ -5304,8 +5308,9 @@ function executeAttackAction(session, cur, foe, action) {
               if (!sess.board[1][ts]?.occ) return;
               const sd = effEnergy(sess.board, 1, ts, stadium, turn) * b1;
               if (ts === 0) {
+                const defUid = sess.board[1][0]?.card?.uid || '';
                 const dealt = applyProtectedActiveHit(sd);
-                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
+                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, attackerUid: atkUid, targetSide: 1, targetSlot: 0, targetUid: defUid, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
                 pushLog(sess, 0, `對對手「${sess.board[1][0].card.name}」造成 ${dealt} 點傷害！`, 'attack');
                 handleActiveKo(sess, 1, 0, true, extraPt);
               } else {
@@ -5365,8 +5370,9 @@ function executeAttackAction(session, cur, foe, action) {
             onEachPick: (sess, ts) => {
               if (!sess.board[1][ts]?.occ) return;
               if (ts === 0) {
+                const defUid = sess.board[1][0]?.card?.uid || '';
                 const dealt = applyProtectedActiveHit(b1);
-                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
+                pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, attackerUid: atkUid, targetSide: 1, targetSlot: 0, targetUid: defUid, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
                 pushLog(sess, 0, `對對手「${sess.board[1][0].card.name}」造成 ${dealt} 點傷害！`, 'attack');
                 handleActiveKo(sess, 1, 0, true, extraPt);
               } else {
@@ -5411,8 +5417,9 @@ function executeAttackAction(session, cur, foe, action) {
           onEachPick: (sess, ts) => {
             if (!sess.board[1][ts]?.occ) return;
             swapActiveWithBench(sess.board, 1, ts);
+            const defUid = sess.board[1][0]?.card?.uid || '';
             const dealt = applyProtectedActiveHit(b1, { usePassiveMods: true, addNextMod: curNextMod });
-            pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, targetSide: 1, targetSlot: 0, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
+            pushBattleFx(sess, { kind: 'attack', attackerSide: 0, attackerSlot: 0, attackerUid: atkUid, targetSide: 1, targetSlot: 0, targetUid: defUid, energyType: atkEnergyKey, damage: dealt, benchSlots: curBenchSlots, moveName: action.name || '' });
             pushLog(sess, 0, `將對手「${sess.board[1][0].card.name}」拉上場並造成 ${dealt} 點傷害！`, 'attack');
             handleActiveKo(sess, 1, 0, true, extraPt);
           }
@@ -5468,8 +5475,9 @@ function executeAttackAction(session, cur, foe, action) {
         totalDmg += applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
       } else if (session.pendingPromoteSide === foe && session.points[cur] < 3 && atkSlot.hp > 0) {
         session.afterPromotionHit = () => {
+          const defUid = board[foe][0]?.card?.uid || '';
           const hit = applyProtectedActiveHit(d2Raw, { usePassiveMods: true });
-          pushBattleFx(session, { kind: 'attack', attackerSide: cur, attackerSlot: 0, targetSide: foe, targetSlot: 0, energyType: atkEnergyKey, damage: hit, benchSlots: curBenchSlots, moveName: action.name || '' });
+          pushBattleFx(session, { kind: 'attack', attackerSide: cur, attackerSlot: 0, attackerUid: atkUid, targetSide: foe, targetSlot: 0, targetUid: defUid, energyType: atkEnergyKey, damage: hit, benchSlots: curBenchSlots, moveName: action.name || '' });
           pushLog(session, cur, '「' + action.name + '」第 2 擊造成 ' + hit + ' 點傷害！', 'attack');
           reactToActiveHit();
           settleAttackKnockouts();
@@ -5483,8 +5491,10 @@ function executeAttackAction(session, cur, foe, action) {
         kind: 'attack',
         attackerSide: cur,
         attackerSlot: 0,
+        attackerUid: atkUid,
         targetSide: foe,
         targetSlot: 0,
+        targetUid: board[foe][0]?.card?.uid || initialFoeUid,
         energyType: atkEnergyKey,
         damage: emittedBenchAttackFx ? activeHitDmgTotal : totalDmg,
         benchSlots: curBenchSlots,
