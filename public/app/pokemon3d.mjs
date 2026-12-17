@@ -1221,6 +1221,34 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     faintState: null      // { clip, startMs, durationMs }
   };
 
+  if (!isShowcase) {
+    let spanX = size.x * scale;
+    let spanY = size.y * scale;
+    let spanZ = size.z * scale;
+    if (anims.idle.length > 0) {
+      const savedIdleTime = animState.idleTime;
+      const sampleBox = new THREE.Box3();
+      const sampleSize = new THREE.Vector3();
+      for (const sampleT of [0, 0.35, 0.75]) {
+        animState.idleTime = sampleT;
+        updateCobblemonAnim(animState, 0, 0, true, null);
+        root.updateMatrixWorld(true);
+        sampleBox.setFromObject(root, true);
+        if (!sampleBox.isEmpty()) {
+          sampleBox.getSize(sampleSize);
+          if (sampleSize.x > spanX) spanX = sampleSize.x;
+          if (sampleSize.y > spanY) spanY = sampleSize.y;
+          if (sampleSize.z > spanZ) spanZ = sampleSize.z;
+        }
+      }
+      animState.idleTime = savedIdleTime;
+      updateCobblemonAnim(animState, 0, 0, true, null);
+      root.updateMatrixWorld(true);
+    }
+    const projH = spanY * 0.97 + spanZ * 0.23;
+    rigRefSpan = Math.max(projH, spanX * 0.86, spanZ * 0.80, 0.36);
+  }
+
   return { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan };
 }
 

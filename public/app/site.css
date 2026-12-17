@@ -5928,7 +5928,7 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   z-index: 8;
   pointer-events: none;
   display: block;
-  filter: contrast(1.06) brightness(1.03) saturate(1.05);
+  filter: contrast(1.50) brightness(0.83) saturate(1.28);
   transition: opacity 0.16s ease-out;
 }
 .play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-models-canvas,
@@ -6794,7 +6794,7 @@ dialog:has(.modal-3d-stage) {
   touch-action: none;
   opacity: 0;
   pointer-events: none;
-  filter: contrast(1.06) brightness(1.03) saturate(1.05);
+  filter: contrast(1.50) brightness(0.83) saturate(1.28);
   transition: opacity 0.2s ease-out;
 }
 .modal-3d-stage > .modal-3d-glb-canvas {

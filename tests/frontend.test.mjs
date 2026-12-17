@@ -19,11 +19,15 @@ import {
   sortDeckEntriesPtcgpDefault
 } from '../public/app/cardface.mjs';
 import { FIXTURE_CARDS, FIXTURE_SAMPLE_DECK } from '../public/app/fixture.mjs';
+import * as THREE from '../public/assets/three-0.170.0/three.module.min.js';
 import {
+  buildCobblemonRig,
+  compileAnims,
   computeBattleWorldZoom,
   computeOfficialHeightScale,
   computeRealWorldHeightMeters,
-  fitBattlePose
+  fitBattlePose,
+  updateCobblemonAnim
 } from '../public/app/pokemon3d.mjs';
 import {
   ATTACK_DAMAGE_SPECIAL_OPTIONS,
@@ -207,6 +211,59 @@ test('battle 3D world scale preserves balanced standing Pokedex proportions acro
 
   const zBenchMilo = computeBattleWorldZoom({ heightM: 6.2, slug: 'milotic', rigRefSpan: 1.48, poseWidth: 0.96, poseHeight: 1.48, refCardH: 148, depthScale: 0.98 });
   assert.ok(zBenchMilo < zSui * 1.35, 'Bench Milotic must not tower wildly over Active Suicune');
+});
+
+test('flat and horizontal Cobblemon rigs (Feebas, Magikarp, Stunfisk, Luvdisc) scale by full span without inflation', () => {
+  const cobMap = JSON.parse(readFileSync(new URL('../public/data/cobblemon-models.json', import.meta.url), 'utf8'));
+  const dummyTex = new THREE.DataTexture(new Uint8Array([255, 255, 255, 255]), 1, 1);
+  dummyTex.needsUpdate = true;
+  const measure = (slug) => {
+    const raw = JSON.parse(readFileSync(new URL(`../public/assets/cobblemon/${slug}.json`, import.meta.url), 'utf8'));
+    const compiled = { geo: raw.geo, anims: compileAnims(raw.anims) };
+    const rig = buildCobblemonRig(THREE, compiled, dummyTex, null, 1.48, 1, false);
+    try {
+      updateCobblemonAnim(rig.animState, 0.016, 1000, false, new Set());
+      rig.root.rotation.set(0.23, Math.PI, 0);
+      rig.root.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(rig.root, true);
+      const w = box.max.x - box.min.x;
+      const h = box.max.y - box.min.y;
+      const zoom = computeBattleWorldZoom({
+        heightM: cobMap[slug]?.[1] || 1.2,
+        slug,
+        rigRefSpan: rig.rigRefSpan,
+        poseWidth: w,
+        poseHeight: h,
+        refCardH: 148,
+        depthScale: 0.98,
+        isCompactViewport: false,
+        cssW: 1440,
+        cssH: 900
+      });
+      return { pxW: w * zoom, pxH: h * zoom };
+    } finally {
+      for (const item of rig.disposables || []) item?.dispose?.();
+    }
+  };
+  try {
+    const feebas = measure('feebas');
+    const magikarp = measure('magikarp');
+    const stunfisk = measure('stunfisk');
+    const luvdisc = measure('luvdisc');
+    const charmander = measure('charmander');
+    const suicune = measure('suicune');
+    const milotic = measure('milotic');
+    const gyarados = measure('gyarados');
+
+    assert.ok(feebas.pxW <= 48, `Feebas should stay small (got width=${feebas.pxW.toFixed(1)}px)`);
+    assert.ok(feebas.pxW < suicune.pxW && feebas.pxW < milotic.pxW * 0.4, `Feebas (${feebas.pxW.toFixed(1)}px) must be much smaller than Suicune/Milotic`);
+    assert.ok(Math.max(magikarp.pxW, magikarp.pxH) < 70 && gyarados.pxH > 135, `Magikarp (${magikarp.pxW.toFixed(1)}x${magikarp.pxH.toFixed(1)}) must stay smaller than Gyarados (${gyarados.pxH.toFixed(1)})`);
+    assert.ok(stunfisk.pxW <= 60 && stunfisk.pxW < suicune.pxW, `Stunfisk (${stunfisk.pxW.toFixed(1)}px) must not inflate`);
+    assert.ok(luvdisc.pxW <= 60 && luvdisc.pxW < suicune.pxW, `Luvdisc (${luvdisc.pxW.toFixed(1)}px) must not inflate`);
+    assert.ok(charmander.pxH >= 28 && charmander.pxH < suicune.pxH, 'Upright starters preserve scaling');
+  } finally {
+    dummyTex.dispose();
+  }
 });
 
 test('pokemon 2D sprite resolution, featured trio limit, and Swiss matte assets verify clean', () => {
