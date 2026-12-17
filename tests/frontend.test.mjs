@@ -1274,8 +1274,9 @@ test('legacy 3D files and external GIF/GLB URLs are completely purged from publi
   const appDirFiles = [
     'arena3d.mjs', 'battle.mjs', 'cardface.mjs', 'cloud-config.mjs', 'cloud.mjs',
     'core.mjs', 'data.mjs', 'deck-qr.mjs', 'fixture.mjs', 'icons.mjs',
-    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'views.mjs'
+    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs'
   ].map((f) => `../public/app/${f}`).concat(['../public/index.html']);
+  assert.ok(existsSync(new URL('../public/assets/arena-court.svg', import.meta.url)), 'arena-court.svg must exist');
   const forbidden = /play\.pokemonshowdown\.com|Pokemon-3D-api|pokemon-3d-models|ptcgp-3d-standee|renderPokemon3DFigure|DRACOLoader|GLTFLoader|legacy3d/i;
   for (const rel of appDirFiles) {
     const src = readFileSync(new URL(rel, import.meta.url), 'utf8');

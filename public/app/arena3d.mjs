@@ -1,5 +1,5 @@
 // Pocket Lab 3D Arena Diorama & Elemental Attack VFX Engine
-// Zero external dependencies — 100% offline-ready HTML5 Canvas 2D engine.
+import { createSwissStadium } from './swiss-stadium.mjs';
 
 export const ARENA_3D_THEMES = [
   { id: 'swiss', label: '瑞士球場' },
@@ -3043,6 +3043,8 @@ function createArenaController(initialShellEl, opts = {}) {
   const state = {
     shellEl: initialShellEl || null,
     envCanvas: null,
+    stadium: null,
+    stadiumRequested: false,
     vfxCanvas: null,
     envCtx: null,
     vfxCtx: null,
@@ -3229,6 +3231,32 @@ function createArenaController(initialShellEl, opts = {}) {
   function drawEnvironment() {
     if (!state.envCtx || !state.envCanvas || state.w < 2 || state.h < 2) return;
     const ctx = state.envCtx;
+    if (state.theme === 'swiss') {
+      if (!state.stadiumRequested) {
+        state.stadiumRequested = true;
+        import('three').then(THREE => {
+          if (state.destroyed) return;
+          state.stadium = createSwissStadium(THREE, document.createElement('canvas'));
+          if (state.theme === 'swiss' && state.enabled) {
+            state.envDirty = true;
+            drawEnvironment();
+          }
+        }).catch(() => { /* The original canvas stadium remains available. */ });
+      }
+      if (state.stadium) {
+        if (!state.envDirty) return;
+        measureMat();
+        try {
+          if (state.stadium.draw(ctx, state.w, state.h, state.matRect)) {
+            state.envDirty = false;
+            return;
+          }
+        } catch {
+          state.stadium.dispose();
+          state.stadium = null;
+        }
+      }
+    }
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
     const layout = computeStageLayout(state.w, state.h, state.matRect);
     if (state.theme === 'rock') {
@@ -3453,6 +3481,8 @@ function createArenaController(initialShellEl, opts = {}) {
     state.domFx.length = 0;
     state.shellEl = null;
     state.envCanvas = null;
+    state.stadium?.dispose();
+    state.stadium = null;
     state.vfxCanvas = null;
     state.envCtx = null;
     state.vfxCtx = null;

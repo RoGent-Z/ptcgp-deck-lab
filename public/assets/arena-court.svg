@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 640 720" preserveAspectRatio="none">
+  <defs>
+    <g id="end">
+      <path d="M24 313V43Q24 24 43 24H597Q616 24 616 43V313" fill="none" stroke="currentColor" stroke-opacity=".24" stroke-width="1.2"/>
+      <path d="M24 114V44Q24 24 44 24H128M512 24H596Q616 24 616 44V114" stroke="currentColor" fill="none" stroke-width="3"/>
+      <path d="M0 116V0H184L178 7H27Q7 7 7 27V108ZM640 116V0H456L462 7H613Q633 7 633 27V108Z" fill="currentColor"/>
+      <path d="M24 143h592" stroke="currentColor" stroke-opacity=".15" stroke-width="1" stroke-dasharray="2 4"/>
+      <path d="M289 24H351" stroke="currentColor" stroke-width="3"/>
+      <g fill="currentColor">
+        <path d="M5 247h3v12H5zm0 19h3v12H5zm0 19h3v12H5zm627-38h3v12h-3zm0 19h3v12h-3zm0 19h3v12h-3z" opacity=".55"/>
+        <path d="M299 0h8l-5 8h-8zm14 0h8l-5 8h-8zm14 0h8l-5 8h-8z"/>
+      </g>
+      <path d="M24 157v12m-6-6h12M616 157v12m-6-6h12" stroke="currentColor" stroke-width="1.6"/>
+    </g>
+  </defs>
+  <use href="#end" color="#d62828"/>
+  <use href="#end" color="#202328" transform="rotate(180 320 360)"/>
+</svg>
