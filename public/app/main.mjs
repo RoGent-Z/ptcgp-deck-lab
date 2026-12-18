@@ -2016,7 +2016,7 @@ async function handleAction(el) {
     uiState.battle.optAbortCtrl = ctrl;
     opt.running = true;
     opt.result = null;
-    opt.progress = { stage: 'screen', done: 0, total: state.cards.length || 4577 };
+    opt.progress = { stage: 'screen', done: 0, total: state.cards.length || state.catalog?.count || 0 };
     dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
 
     try {

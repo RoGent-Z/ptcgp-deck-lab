@@ -443,12 +443,17 @@ export function ensureCardCoverage(ids = []) {
   return state.coverageMap;
 }
 
+// DeckGym has a frozen card list. Only a real compiled template can fill a missing ID.
+function needsCompiledRules(id, status) {
+  return status === 'Unknown card' && Boolean(getCardV3Template(id));
+}
+
 export function getUnsupportedCards(cards = [], coverageMap = state.coverageMap) {
   if (!coverageMap || !cards?.length) return [];
   const bad = [];
   for (const item of cards) {
     const st = coverageMap[item.id];
-    if (st && !isEngineImplementedStatus(st)) {
+    if (st && !isEngineImplementedStatus(st) && !needsCompiledRules(item.id, st)) {
       bad.push({ id: item.id, status: st });
     }
   }
@@ -464,12 +469,7 @@ export function resolveOpponentLineup(meta, coverageMap = null) {
     const rank = i + 1;
     let missingCards = [];
     if (coverageMap) {
-      missingCards = entry.representative.cards
-        .map((c) => c.id)
-        .filter((id) => {
-          const st = coverageMap[id];
-          return st && !isEngineImplementedStatus(st);
-        });
+      missingCards = getUnsupportedCards(entry.representative.cards, coverageMap).map((c) => c.id);
     }
     if (missingCards.length > 0) {
       skipped.push({ rank, entry, missingCards });
@@ -694,7 +694,7 @@ export function buildStrategyLexiconModal({ lexicon, pairwiseDb = null, indexDoc
       <tr>
         <td><code>${esc(ps.cardA)} × ${esc(ps.cardB)}</code>${activePairs.some((a) => a.id === ps.id) ? ' <span class="pill-sub">本牌組</span>' : ''}</td>
         <td><span class="lex-cat-tag">${esc(ps.archetypeLabel)}</span></td>
-        <td><b>${esc(ps.title)}</b><div class="sub">${esc(ps.rule)}</div><small class="muted">來源：全卡庫 4,577 卡兩兩配對 1,000 局 GPU 實測（共 10,472,176 條雙卡詞條）</small></td>
+        <td><b>${esc(ps.title)}</b><div class="sub">${esc(ps.rule)}</div><small class="muted">來源：C1 賽季 4,577 卡兩兩配對 1,000 局 GPU 實測（共 10,472,176 條雙卡詞條）</small></td>
         <td class="num">${Number(ps.games).toLocaleString('zh-TW')} 局</td>
         <td class="num"><strong>${(Number(ps.wr) * 100).toFixed(1)}%</strong><br><small>${Number(ps.delta) >= 0 ? '+' : ''}${(Number(ps.delta) * 100).toFixed(1)}%</small></td>
       </tr>
@@ -753,9 +753,9 @@ export function buildStrategyLexiconModal({ lexicon, pairwiseDb = null, indexDoc
 
       ${guidesHtml ? `
         <details class="strategy-weights-details">
-          <summary>展開檢視策略來源（含 32.9 億局全卡兩兩千局實測 + 5 份頂尖競技攻略）</summary>
+          <summary>展開檢視策略來源（含 C1 賽季 32.9 億局雙卡實測 + 5 份頂尖競技攻略）</summary>
           <ul class="lex-guide-list">
-            <li><b>全卡庫 4,577 張卡牌兩兩配對千局實測（10,472,176 條雙卡協同詞條）</b> — 涵蓋全部 3,293,461 組獨立功能卡對 × 1,000 局（32.93 億局實戰），即時查表並注入勝率模擬權重。</li>
+            <li><b>C1 賽季 4,577 張卡牌兩兩配對千局實測（10,472,176 條雙卡協同詞條）</b> — 涵蓋全部 3,293,461 組獨立功能卡對 × 1,000 局（32.93 億局實戰），即時查表並注入勝率模擬權重。</li>
             ${guidesHtml}
           </ul>
         </details>
@@ -3689,6 +3689,7 @@ async function evaluateCandidatesWithExactRules({
   gamesPerOpp,
   seedPrefix,
   runtimeFn,
+  fastSim,
   signal,
   onCandidateProgress
 }) {
@@ -3709,7 +3710,7 @@ async function evaluateCandidatesWithExactRules({
     const modDeck = item.isOriginal || item.card.id === targetCardId
       ? deck
       : replaceDeckCardOnce(deck, targetCardId, item.card.id);
-    const deckPayload = { cards: modDeck.cards, energy: modDeck.energy };
+    const deckPayload = fastSim ? expandDeckForFastSim(modDeck) : { cards: modDeck.cards, energy: modDeck.energy };
 
     for (let oi = 0; oi < nOpps; oi++) {
       const opp = lineup[oi].entry;
@@ -3719,11 +3720,11 @@ async function evaluateCandidatesWithExactRules({
         request: {
           op: 'test_chunk',
           deck: deckPayload,
-          enemy: { cards: opp.representative.cards, energy: opp.representative.energy },
+          enemy: fastSim ? expandDeckForFastSim(opp.representative) : { cards: opp.representative.cards, energy: opp.representative.energy },
           opponent_id: opp.id,
           weights: playerWeights,
           enemy_weights: enemyWeightsList[oi],
-          seed_prefix: seedPrefix,
+          ...(fastSim ? { seed_base: fnv1a32(`${seedPrefix}:${opp.id}`) } : { seed_prefix: seedPrefix }),
           start_idx: 0,
           count: gamesPerOpp,
           total_per_opp: gamesPerOpp
@@ -3733,12 +3734,14 @@ async function evaluateCandidatesWithExactRules({
   }
 
   let finishedCandidates = 0;
-  await runDeckGymTasks(tasks, {
+  const runTasks = fastSim ? runFastTasks : runDeckGymTasks;
+  await runTasks(tasks, {
     runtimeFn,
+    fastSim,
     signal,
     onResult: (res, task) => {
       const agg = aggList[task.ci];
-      const cnt = countOutcomesString(res.outcomes);
+      const cnt = fastSim ? { ...res, games: res.completed } : countOutcomesString(res.outcomes);
       agg.wins += cnt.wins;
       agg.draws += cnt.draws;
       agg.losses += cnt.losses;
@@ -3908,13 +3911,12 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
   const runtimeFn = await ensureDeckGymRuntime();
   if (signal?.aborted) return null;
 
-  // 確認所有候選卡皆已被完整規則引擎完整支援，剔除極少數未實裝特典卡
-  const covMap = ensureCardCoverage(mergedPool.map((x) => x.card.id));
-  const simPool = mergedPool.filter((x) => {
-    if (x.isOriginal) return true;
-    const st = covMap?.[x.card.id];
-    return !st || isEngineImplementedStatus(st);
-  });
+  // 同一輪所有候選與原牌組都用同一引擎，避免新卡送進舊卡庫或混用兩種勝率。
+  const participants = [...deck.cards, ...lineup.flatMap(({ entry }) => entry.representative.cards)];
+  const allIds = [...participants.map(c => c.id), ...mergedPool.map(x => x.card.id)];
+  const covMap = ensureCardCoverage(allIds);
+  const simPool = mergedPool.filter(x => x.isOriginal || !getUnsupportedCards([x.card], covMap).length);
+  const verificationSim = allIds.some(id => needsCompiledRules(id, covMap?.[id])) ? fastSim : null;
 
   const simGamesPerOpp = mobile ? 8 : 16; // 桌面 160 局/卡、行動端 80 局/卡（完整規則先後攻各半）
   const simSeedPrefix = `opt-exact-s2:${deck.id}:${targetCardId}`;
@@ -3928,6 +3930,7 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
     gamesPerOpp: simGamesPerOpp,
     seedPrefix: simSeedPrefix,
     runtimeFn,
+    fastSim: verificationSim,
     signal,
     onCandidateProgress: (done, total) => {
       onProgress?.({ stage: 'sim', done, total });
@@ -3958,6 +3961,7 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
     gamesPerOpp: verifyGamesPerOpp,
     seedPrefix: verifySeedPrefix,
     runtimeFn,
+    fastSim: verificationSim,
     signal,
     onCandidateProgress: (done, total) => {
       onProgress?.({ stage: 'verify', done, total });

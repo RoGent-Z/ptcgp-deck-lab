@@ -9,7 +9,9 @@ function readData(file) {
 test('catalog reconciles every print with the set roster', () => {
   const cards = readData('cards.json');
   const catalog = readData('catalog.json');
-  assert.ok(cards.length >= 4577);
+  assert.ok(cards.length >= 4723);
+  assert.equal(catalog.sets.find(s => s.id === 'C2').count, 132);
+  assert.ok(catalog.sets.find(s => s.id === 'P-C').count >= 27);
   assert.equal(cards.length, catalog.count);
   assert.equal(new Set(cards.map(c => c.id)).size, cards.length);
   assert.equal(catalog.sets.reduce((sum,s) => sum+s.count,0), cards.length);

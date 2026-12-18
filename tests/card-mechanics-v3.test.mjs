@@ -48,10 +48,10 @@ function withEnergyMask(cards, energyList) {
   return cards.map((c) => ({ ...c, deckEnergyMask: mask }));
 }
 
-test('Exact-Mechanics v4: all 4,577 cards compiled with 0 unimplemented effects, typed costs, and clean cards.json text', () => {
-  assert.equal(cardsAll.length, 4577);
+test('Exact-Mechanics v4: all 4,723 cards compiled with 0 unimplemented effects, typed costs, and clean cards.json text', () => {
+  assert.equal(cardsAll.length, 4723);
   assert.equal(mechanicsDb.version, 4);
-  assert.equal(mechanicsDb.totalCards, 4577);
+  assert.equal(mechanicsDb.totalCards, 4723);
   assert.equal(mechanicsDb.coverage.unimplemented, 0);
   assert.ok(mechanicsDb.coverage.uniqueAttackEffects >= 588);
   assert.ok(mechanicsDb.coverage.uniqueAbilityEffects >= 164);
@@ -666,7 +666,7 @@ test('Deck Energy Helpers: findDeckEnergyMismatches & areDecksIdentical respect 
 test('Compiler v4 Audit Regressions: 0 nameHash16 collisions, pinned H_* constants preserved, and Galarian evoGroup fixed', () => {
   assert.equal(mechanicsDb.coverage.hashCollisions, 0);
 
-  // Verify 0 collisions across all 4,577 cards in card-mechanics.json
+  // Verify 0 collisions across all 4,723 cards in card-mechanics.json
   const nk = (s) => String(s || '').trim().toLowerCase().replace(/[’‘`]/g, "'").replace(/\u00a0/g, ' ').replace(/\s+/g, ' ').replace(/^(galarian|alolan|hisuian|paldean)([a-z])/i, '$1 $2');
   const hashToNames = new Map();
   for (const c of cardsAll) {

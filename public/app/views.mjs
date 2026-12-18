@@ -1392,6 +1392,7 @@ function renderPlayStatusPills(status) {
   if (!status) return '';
   const pills = [];
   if (status & ST_TOXIC40) pills.push('<span class="play-status is-poison">劇毒 40</span>');
+  else if ((status & (ST_TOXIC20 | ST_POISON)) === (ST_TOXIC20 | ST_POISON)) pills.push('<span class="play-status is-poison">劇毒 30</span>');
   else if (status & ST_TOXIC20) pills.push('<span class="play-status is-poison">劇毒 20</span>');
   else if (status & ST_POISON) pills.push('<span class="play-status is-poison">中毒</span>');
   if (status & ST_BURN) pills.push('<span class="play-status is-burn">灼傷</span>');

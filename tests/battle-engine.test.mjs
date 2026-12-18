@@ -359,7 +359,7 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.equal(translateEnCardName("Eevee", cardsAll), "伊布");
   assert.equal(translateEnCardName("Igglybuff", cardsAll), "寶寶丁");
 
-  // Verify Deck AI Optimizer legality + compatibility filtering across all 4,577 cards + exact-rules verification
+  // Verify Deck AI Optimizer legality + compatibility filtering across all 4,723 cards + exact-rules verification
   const { encodeCardForOptimizer, isCardCompatibleWithDeck } = await import("../public/app/core.mjs");
   const targetId = top10[0].representative.cards[0].id;
   const optPrep = buildLegalReplacementCandidates({
@@ -370,7 +370,7 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
     collection: {},
     cardBonusById: {}
   });
-  assert.equal(optPrep.totalCatalogCount, 4577);
+  assert.equal(optPrep.totalCatalogCount, 4723);
   assert.ok(optPrep.totalLegalChecked > 4000, `Expected > 4000 legal replacement cards, got ${optPrep.totalLegalChecked}`);
   assert.ok(optPrep.incompatibleCount > 2500, `Expected off-type/orphan cards filtered out, got ${optPrep.incompatibleCount}`);
   assert.equal(optPrep.candidates[0].isOriginal, true);

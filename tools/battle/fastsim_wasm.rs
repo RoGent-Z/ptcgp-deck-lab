@@ -1199,6 +1199,7 @@ fn search_deck_to_hand(
             12 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(4),
             13 => c.is_pokemon == 1 && !c.is_fossil() && c.has_type(h1 as u8),
             14 => c.is_pokemon == 1 && !c.is_fossil() && c.evolves_from_hash == (h1 as u16),
+            15 => c.is_pokemon == 1 && c.stage == 0 && !c.is_fossil() && c.has_type(h1 as u8),
             _ => false,
         };
         if ok {
@@ -1285,9 +1286,26 @@ fn apply_status(board: &mut [[Slot; 4]; 2], p: usize, s: usize, mut mask: u32, s
     if (mask & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE)) != 0 {
         sl.status &= !(ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE);
     }
+    let is_t30 = (mask & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20);
     if (mask & ST_TOXIC40) != 0 { sl.status &= !(ST_POISON | ST_TOXIC20); }
-    else if (mask & ST_TOXIC20) != 0 && (sl.status & ST_TOXIC40) == 0 { sl.status &= !ST_POISON; }
-    else if (mask & ST_POISON) != 0 && (sl.status & (ST_TOXIC20 | ST_TOXIC40)) != 0 { return 1; }
+    else if is_t30 {
+        if (sl.status & ST_TOXIC40) != 0 {
+            mask &= !(ST_POISON | ST_TOXIC20);
+            if mask == 0 { return 1; }
+        }
+    }
+    else if (mask & ST_TOXIC20) != 0 {
+        if (sl.status & ST_TOXIC40) != 0 || ((sl.status & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20)) {
+            mask &= !ST_TOXIC20;
+            if mask == 0 { return 1; }
+        } else {
+            sl.status &= !ST_POISON;
+        }
+    }
+    else if (mask & ST_POISON) != 0 && (sl.status & (ST_TOXIC20 | ST_TOXIC40)) != 0 {
+        mask &= !ST_POISON;
+        if mask == 0 { return 1; }
+    }
     sl.status |= mask;
     if (mask & ST_PARALYZE) != 0 { 4 }
     else if (mask & (ST_SLEEP | ST_DEEP_SLEEP)) != 0 { 3 }
@@ -1300,9 +1318,22 @@ fn apply_status(board: &mut [[Slot; 4]; 2], p: usize, s: usize, mut mask: u32, s
 #[inline(always)]
 fn bench_dmg_blocked(board: &[[Slot; 4]; 2], p: usize, s: usize, by_attack: bool, stadium: u8, turn: u8) -> bool {
     if s == 0 { return false; }
+    if stadium == 15 { return true; }
     if board[p][s].has_tool(14) { return true; } // Protective Poncho blocks attack & ability dmg on bench!
     if by_attack && ab_active(board, p, s, stadium, turn) && board[p][s].card.ab_op == 11 && ((board[p][s].card.ab_val >> 8) & 0xff) == 6 {
         return true; // Wartortle Shell Shield
+    }
+    false
+}
+
+#[inline(always)]
+fn tool_attach_blocked(board: &[[Slot; 4]; 2], stadium: u8, turn: u8) -> bool {
+    for p in 0..2 {
+        for s in 0..4 {
+            if ab_active(board, p, s, stadium, turn) && board[p][s].card.ab_op == 17 && board[p][s].card.ab_val == 9 {
+                return true;
+            }
+        }
     }
     false
 }
@@ -1323,7 +1354,8 @@ fn target_reduction(
     if team_shield_def > 0 {
         let ok = team_shield_def_type == 255
             || (team_shield_def_type == 254 && def_c.is_ub())
-            || def_c.has_type(team_shield_def_type);
+            || (team_shield_def_type == 253 && def_c.stage == 0)
+            || (team_shield_def_type < 10 && def_c.has_type(team_shield_def_type));
         if ok { red += team_shield_def; }
     }
     // Defender Tools
@@ -1461,6 +1493,7 @@ fn calc_passive_dmg_mods(
                 }
                 1 => { if k == 0 { add += amt; } } // Carnivine / Quaquaval
                 3 => { if atk_c.has_type(4) || atk_c.has_type(7) { add += amt; } } // Aegislash [P]+[M]
+                4 => { if atk_c.stage == 0 { add += amt; } } // Togekiss Cheering Tailwind
                 _ => {}
             }
         } else if k == 0 && ac.ab_op == 11 && ((ac.ab_val >> 8) & 0xff) == 8 {
@@ -1867,6 +1900,14 @@ fn eval_count_op6(
         31 => (board[cur][0].max_hp - board[cur][0].hp).max(0) as i32,
         32 => board[cur][0].hp.max(0) as i32,
         33 => -(board[cur][0].max_hp - board[cur][0].hp).max(0) as i32,
+        34 => {
+            let mut n = 0;
+            for hi in 0..hand_len[foe] {
+                let hc = hands[foe][hi];
+                if hc.is_pokemon == 0 || hc.is_fossil() { n += 1; }
+            }
+            n
+        }
         _ => 0,
     }
 }
@@ -1962,7 +2003,7 @@ fn eval_live_attack_dmg_v3(
                     for s in 0..4 { if board[foe][s].occ && (board[foe][s].energy as i32) > me { me = board[foe][s].energy as i32; } }
                     me * b1
                 }
-                else if b0 == 12 { if b2 == 1 { 140 } else { b1 } }
+                else if b0 == 12 { if b2 == 1 || b2 == 3 { 140 } else { b1 } }
                 else if b0 == 14 { b1 * 2 }
                 else { b1 };
                 (est as i16, true)
@@ -1999,6 +2040,7 @@ struct DiscState {
     basic_any: [u8; 2],
     quick_grow: [u8; 2],
     volbeat: [u8; 2],
+    no_points_turn: [u8; 2],
 }
 
 #[inline(always)]
@@ -2059,6 +2101,7 @@ fn has_discard_match(ds: &DiscState, p: usize, mode: u8, exclude_hash: u16) -> b
             3 => c.is_pokemon == 0 && c.is_item() && (exclude_hash == 0 || c.name_hash != exclude_hash),
             4 => c.is_pokemon == 0 && c.is_tool(),
             5 => c.is_pokemon == 0 && c.is_supporter(),
+            6 => true,
             _ => false,
         };
         if ok { return true; }
@@ -2079,6 +2122,7 @@ fn recover_discard_card(ds: &mut DiscState, p: usize, mode: u8, exclude_hash: u1
             3 => c.is_pokemon == 0 && c.is_item() && (exclude_hash == 0 || c.name_hash != exclude_hash),
             4 => c.is_pokemon == 0 && c.is_tool(),
             5 => c.is_pokemon == 0 && c.is_supporter(),
+            6 => true,
             _ => false,
         };
         if ok {
@@ -2203,7 +2247,7 @@ fn handle_active_ko(
     let had_rescue_scarf = by_attack && v_slot.has_tool(27);
     record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, victim, &v_slot);
 
-    let gained = if zero_pts { 0 } else { v_card.prize.saturating_add(extra_point) };
+    let gained = if zero_pts || ds.no_points_turn[winner] == turn { 0 } else { v_card.prize.saturating_add(extra_point) };
     points[winner] = points[winner].saturating_add(gained);
     pts_last_turn[winner] = pts_last_turn[winner].saturating_add(gained);
     ko_count[victim] = ko_count[victim].saturating_add(1);
@@ -2276,7 +2320,7 @@ fn handle_bench_ko(
         if rng.flip_coin(&mut dh) { zero_pts = true; }
     }
     record_disc_slot_all_e(&mut ds.e_pack, &mut ds.e_c, victim, &v_slot);
-    let gained = if zero_pts { 0 } else { v_card.prize };
+    let gained = if zero_pts || ds.no_points_turn[winner] == turn { 0 } else { v_card.prize };
     points[winner] = points[winner].saturating_add(gained);
     pts_last_turn[winner] = pts_last_turn[winner].saturating_add(gained);
     ko_count[victim] = ko_count[victim].saturating_add(1);
@@ -2473,7 +2517,10 @@ fn apply_active_snipe_hit(
         red += def_slot.shield - ((def_slot.vuln_foe & 0xffff) as i16);
         if atk_c.is_ex() { red += def_slot.shield_ex; }
         if team_shield_def > 0 {
-            let ok = team_shield_def_type == 255 || (team_shield_def_type == 254 && def_c.is_ub()) || def_c.has_type(team_shield_def_type);
+            let ok = team_shield_def_type == 255
+                || (team_shield_def_type == 254 && def_c.is_ub())
+                || (team_shield_def_type == 253 && def_c.stage == 0)
+                || (team_shield_def_type < 10 && def_c.has_type(team_shield_def_type));
             if ok { red += team_shield_def; }
         }
         if def_slot.has_tool(10) && def_c.stage == 0 { red += 20; }
@@ -2932,7 +2979,18 @@ fn simulate_i32_impl<const RECORD: bool>(
                         }
                     }
                     8 => {
-                        if board[foe][0].occ { valid = true; extra_sc = (w[21] * 35) / 100; f1 = 21; v1 = 0.35; }
+                        let mode = (ab_val >> 8) & 0xff;
+                        if mode == 2 {
+                            for k in 0..4 {
+                                if board[foe][k].occ && board[foe][k].hp < board[foe][k].max_hp
+                                    && (k == 0 || !bench_dmg_blocked(&board, foe, k, false, stadium, turn)) {
+                                    valid = true; break;
+                                }
+                            }
+                            if valid { extra_sc = (w[21] * 35) / 100; f1 = 21; v1 = 0.35; }
+                        } else if board[foe][0].occ {
+                            valid = true; extra_sc = (w[21] * 35) / 100; f1 = 21; v1 = 0.35;
+                        }
                     }
                     12 => {
                         if ((ab_val >> 8) & 0xff) == 2 && e_cnt(board[cur][s].e_pack, 1) > 0 && turn >= 2
@@ -3149,6 +3207,14 @@ fn simulate_i32_impl<const RECORD: bool>(
                             21 => { playable = has_discard_match(&ds, foe, 3, c.name_hash); }
                             22 => { playable = hand_len[cur] >= 3 && lib_len[cur] > 0; } // Maintenance needs 2 other cards
                             23 => { playable = lib_len[foe] > 0; } // Penny copies opp deck Supporter
+                            24 => {
+                                let tf = c.trn_cond.saturating_sub(1) as u8;
+                                let mut ok = false;
+                                for k in 0..lib_len[cur] {
+                                    if libs[cur][k].is_pokemon == 1 && libs[cur][k].stage == 0 && !libs[cur][k].is_fossil() && libs[cur][k].has_type(tf) { ok = true; break; }
+                                }
+                                playable = ok;
+                            }
                             _ => { playable = lib_len[cur] > 0; }
                         }
                         let inv = 5120 / (5 + hand_len[cur] as i32);
@@ -3304,39 +3370,44 @@ fn simulate_i32_impl<const RECORD: bool>(
                             10 => { playable = !guaranteed_heads && turn >= 2; }
                             11 => { playable = turn >= 2 && board[cur][0].occ && board[cur][0].card.matches_trn_hashes(c.trn_h1, c.trn_h2); }
                             13 => { playable = turn >= 2 && board[cur][0].occ && board[cur][0].card.has_draco(); }
+                            14 => { playable = turn >= 2 && board[cur][0].occ && board[cur][0].card.matches_trn_hashes(c.trn_h1, c.trn_h2) && board[foe][0].occ; }
                             _ => { playable = false; }
                         }
                         sc += ((w[10] * 35) + (w[11] * 25)) / 100; f1 = 11; v1 = 0.4;
                     }
                     5 => {
-                        let tv = c.trn_val as u8;
-                        let mut tgt_s = 4usize;
-                        for s in 0..4 {
-                            if !board[cur][s].occ { continue; }
-                            let max_t = if ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 15 && board[cur][s].card.ab_val == 9 { 2 } else { 1 };
-                            if board[cur][s].tool_count() >= max_t { continue; }
-                            let scard = board[cur][s].card;
-                            let ok = match tv {
-                                2 => scard.has_type(0),
-                                3 => scard.stage == 1,
-                                4 => scard.is_ancient(),
-                                7 | 10 => scard.stage == 0,
-                                8 => scard.has_type(2),
-                                9 => scard.stage == 2,
-                                11 => scard.retreat >= 3,
-                                12 | 13 => scard.has_type(7),
-                                14 => s > 0, // Protective Poncho goes on Bench!
-                                16 => scard.is_future(),
-                                17 => scard.name_hash == (c.trn_h1 & 0xffff) as u16,
-                                18 => scard.is_ub(),
-                                19 | 26 => scard.has_type(6),
-                                25 => scard.has_type(3),
-                                _ => true,
-                            };
-                            if ok { tgt_s = s; break; }
+                        if tool_attach_blocked(&board, stadium, turn) {
+                            playable = false;
+                        } else {
+                            let tv = c.trn_val as u8;
+                            let mut tgt_s = 4usize;
+                            for s in 0..4 {
+                                if !board[cur][s].occ { continue; }
+                                let max_t = if ab_active(&board, cur, s, stadium, turn) && board[cur][s].card.ab_op == 15 && board[cur][s].card.ab_val == 9 { 2 } else { 1 };
+                                if board[cur][s].tool_count() >= max_t { continue; }
+                                let scard = board[cur][s].card;
+                                let ok = match tv {
+                                    2 => scard.has_type(0),
+                                    3 => scard.stage == 1,
+                                    4 => scard.is_ancient(),
+                                    7 | 10 => scard.stage == 0,
+                                    8 => scard.has_type(2),
+                                    9 => scard.stage == 2,
+                                    11 => scard.retreat >= 3,
+                                    12 | 13 => scard.has_type(7),
+                                    14 => s > 0, // Protective Poncho goes on Bench!
+                                    16 => scard.is_future(),
+                                    17 => scard.name_hash == (c.trn_h1 & 0xffff) as u16,
+                                    18 => scard.is_ub(),
+                                    19 | 26 => scard.has_type(6),
+                                    25 => scard.has_type(3),
+                                    _ => true,
+                                };
+                                if ok { tgt_s = s; break; }
+                            }
+                            if tgt_s >= 4 { playable = false; }
+                            else { sc += if tgt_s == 0 { w[20] } else { w[20] >> 1 }; f1 = 20; v1 = 1.0; }
                         }
-                        if tgt_s >= 4 { playable = false; }
-                        else { sc += if tgt_s == 0 { w[20] } else { w[20] >> 1 }; f1 = 20; v1 = 1.0; }
                     }
                     6 => {
                         match c.trn_sub {
@@ -3431,9 +3502,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 sc += w[15];
                             }
                             10 => {
+                                let et = if c.ab_trn_etype < 8 { c.ab_trn_etype as u32 } else { 3 };
+                                let max_s = if c.trn_cond == 1 { 1 } else { 4 };
                                 let mut hn = false;
-                                for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { hn = true; break; } }
-                                playable = hn && e_cnt(ds.e_pack[cur], 3) > 0;
+                                for s in 0..max_s { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { hn = true; break; } }
+                                playable = hn && e_cnt(ds.e_pack[cur], et) > 0;
                                 sc += w[15];
                             }
                             11 => {
@@ -3978,6 +4051,13 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     shuffle_deck(&mut libs, &lib_len, cur, &mut rng);
                                     draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
                                 }
+                                24 => {
+                                    let tf = c.trn_cond.saturating_sub(1) as i32;
+                                    let cnt = (c.trn_val.max(1) as usize).min(4);
+                                    for _ in 0..cnt {
+                                        search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 15, tf, 0, &mut rng);
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -4364,7 +4444,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                 }
                                 6 => {
                                     team_shield[cur] += c.trn_val as i16;
-                                    team_shield_type[cur] = if c.trn_cond > 0 { (c.trn_cond - 1) as u8 } else { 255 };
+                                    team_shield_type[cur] = if c.trn_cond == 253 { 253 } else if c.trn_cond > 0 { (c.trn_cond - 1) as u8 } else { 255 };
                                 }
                                 7 => { team_shield[cur] += 20; team_shield_type[cur] = 254; } // Beast Wall UB
                                 8 => {
@@ -4379,6 +4459,11 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     for s in 0..4 { if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) { board[cur][s].status |= ST_SURVIVE_10; } }
                                 }
                                 13 => { drayden_bonus += 1; }
+                                14 => {
+                                    if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_gholdengo) {
+                                        named_boost += c.trn_val as i16; named_boost_h1 = c.trn_h1; named_boost_h2 = c.trn_h2;
+                                    }
+                                }
                                 _ => {}
                             }
                         }
@@ -4559,12 +4644,14 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     }
                                 }
                                 10 => {
-                                    // Volkner: attach up to 2 real [L] energies from discard to Electivire/Luxray!
-                                    for s in 0..4 {
+                                    let et = if c.ab_trn_etype < 8 { c.ab_trn_etype as u32 } else { 3 };
+                                    let max_s = if c.trn_cond == 1 { 1 } else { 4 };
+                                    let cnt = c.trn_val.max(1) as i32;
+                                    for s in 0..max_s {
                                         if board[cur][s].occ && board[cur][s].card.matches_trn_hashes(c.trn_h1, c.trn_h2) {
-                                            let tk = consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 3, 2);
+                                            let tk = consume_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, et, cnt);
                                             if tk > 0 {
-                                                slot_add_e(&mut board[cur][s], 3, tk);
+                                                slot_add_e(&mut board[cur][s], et, tk);
                                                 cure_status_immunity_team(&mut board, cur, stadium, turn);
                                             }
                                             break;
@@ -4726,20 +4813,40 @@ fn simulate_i32_impl<const RECORD: bool>(
                         }
                         8 => {
                             let dmg_s = (ab_val & 0xff) as i16;
-                            let active_only = ((ab_val >> 8) & 0xff) != 0;
-                            let mut ts = 0usize;
-                            if !active_only {
-                                for s in 1..4 {
-                                    if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, false, stadium, turn)
-                                        && (!board[foe][ts].occ || board[foe][s].hp < board[foe][ts].hp) { ts = s; }
+                            let mode = (ab_val >> 8) & 0xff;
+                            if mode == 2 {
+                                let mut hit_slots = [false; 4];
+                                for k in 0..4 {
+                                    if board[foe][k].occ && board[foe][k].hp < board[foe][k].max_hp
+                                        && (k == 0 || !bench_dmg_blocked(&board, foe, k, false, stadium, turn)) {
+                                        board[foe][k].hp -= dmg_s;
+                                        hit_slots[k] = true;
+                                    }
                                 }
-                            }
-                            if board[foe][ts].occ && !bench_dmg_blocked(&board, foe, ts, false, stadium, turn) {
-                                board[foe][ts].hp -= dmg_s;
-                                if ts == 0 {
+                                for k in 1..4 {
+                                    if hit_slots[k] {
+                                        handle_bench_ko(foe, cur, k, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                    }
+                                }
+                                if hit_slots[0] {
                                     handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
-                                } else {
-                                    handle_bench_ko(foe, cur, ts, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                }
+                            } else {
+                                let active_only = mode != 0;
+                                let mut ts = 0usize;
+                                if !active_only {
+                                    for s in 1..4 {
+                                        if board[foe][s].occ && !bench_dmg_blocked(&board, foe, s, false, stadium, turn)
+                                            && (!board[foe][ts].occ || board[foe][s].hp < board[foe][ts].hp) { ts = s; }
+                                    }
+                                }
+                                if board[foe][ts].occ && !bench_dmg_blocked(&board, foe, ts, false, stadium, turn) {
+                                    board[foe][ts].hp -= dmg_s;
+                                    if ts == 0 {
+                                        handle_active_ko(foe, cur, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                    } else {
+                                        handle_bench_ko(foe, cur, ts, false, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);
+                                    }
                                 }
                             }
                         }
@@ -5016,6 +5123,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 12 => { let mut mc = 0; for pp in 0..2 { for ss in 0..4 { if board[pp][ss].occ && board[pp][ss].card.is_mega() { mc += 1; } } } for _ in 0..mc { draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur); } }
                                                 13 => { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 7, 0, 0, &mut rng); }
                                                 18 => { for _ in 0..(sc.trn_val.clamp(1, 2)) { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 10, sc.trn_h1, sc.trn_h2, &mut rng); } }
+                                                24 => { let tf = sc.trn_cond.saturating_sub(1) as i32; let cnt = (sc.trn_val.max(1) as usize).min(4); for _ in 0..cnt { search_deck_to_hand(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur, 15, tf, 0, &mut rng); } }
                                                 _ => {}
                                             },
                                             2 => if !heal_blocked {
@@ -5041,8 +5149,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 1 => { dmg_boost += sc.trn_val as i16; }
                                                 2 => { dmg_boost_ex += sc.trn_val as i16; }
                                                 3 => { dmg_boost_ex_f += sc.trn_val as i16; }
-                                                6 => { team_shield[cur] += sc.trn_val as i16; team_shield_type[cur] = if sc.trn_cond > 0 { (sc.trn_cond - 1) as u8 } else { 255 }; }
+                                                6 => { team_shield[cur] += sc.trn_val as i16; team_shield_type[cur] = if sc.trn_cond == 253 { 253 } else if sc.trn_cond > 0 { (sc.trn_cond - 1) as u8 } else { 255 }; }
                                                 10 => { guaranteed_heads = true; }
+                                                14 => { let mut dh = false; if rng.flip_one_reroll(&mut guaranteed_heads, &mut dh) { named_boost += sc.trn_val as i16; named_boost_h1 = sc.trn_h1; named_boost_h2 = sc.trn_h2; } }
                                                 _ => {}
                                             },
                                             6 => match sc.trn_sub {
@@ -5345,6 +5454,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     }
 
                     let mut active_took_dmg = false;
+                    let mut active_hit_dmg = 0i16;
                     let mut any_foe_ko = false;
                     let extra_pt: u8 = if iris_active && atk_c.matches_trn_hashes(iris_h1, 0) { 1 } else { 0 };
 
@@ -5549,7 +5659,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if ts == 0 {
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 total_dmg = dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg = dealt; }
                                             } else {
                                                 let bd = (b1 as i16) + bench_named_add;
                                                 let bd = bench_hit!(ts, bd);
@@ -5567,7 +5677,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if s == 0 {
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, per, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 total_dmg = dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg = dealt; }
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
                                                 bench_hit!(s, per + bench_named_add);
@@ -5593,7 +5703,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if pick == 0 {
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 thit += dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg += dealt; }
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, pick, true, stadium, turn) { continue; }
                                                 let bd = (b1 as i16) + bench_named_add;
@@ -5618,7 +5728,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if tp == foe && ts == 0 {
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 thit += dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg += dealt; }
                                             } else {
                                                 if tp == foe && ts > 0 && bench_dmg_blocked(&board, foe, ts, true, stadium, turn) { continue; }
                                                 let bd = (b1 as i16) + if tp == foe { bench_named_add } else { 0 };
@@ -5648,7 +5758,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                             if ts == 0 {
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, sd, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 total_dmg = dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg = dealt; }
                                             } else {
                                                 let bd = sd + bench_named_add;
                                                 let bd = bench_hit!(ts, bd); eff_tag = 6; eff_num = bd as i32;
@@ -5657,10 +5767,10 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                     }
                                     12 => {
-                                        // Delayed damage/KO at end of opponent's next turn (Meowscarada ex 70, Mismagius 90, Armaldo KO)
+                                        // Delayed damage/KO at end of opponent's next turn (Meowscarada ex 70, Mismagius 90, Armaldo/Jirachi KO)
                                         direct_active = false;
                                         delayed_slot[foe] = 0; // target opponent's Active spot
-                                        delayed_dmg[foe] = if b2 == 1 { 9999 } else { b1 as i16 };
+                                        delayed_dmg[foe] = if b2 == 1 || b2 == 3 { 9999 } else { b1 as i16 };
                                         eff_tag = 25;
                                     }
                                     14 => {
@@ -5674,7 +5784,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 if active_ex_blocked && !ign_eff { continue; }
                                                 let (dealt, took) = apply_active_snipe_hit(&mut board, cur, foe, b1 as i16, ign_eff, active_ex_blocked, bench_named_add, stadium, team_shield[foe], team_shield_type[foe], turn, &mut rng);
                                                 total_dmg = dealt;
-                                                if took { active_took_dmg = true; }
+                                                if took { active_took_dmg = true; active_hit_dmg = dealt; }
                                                 hits += 1;
                                             } else {
                                                 if bench_dmg_blocked(&board, foe, s, true, stadium, turn) { continue; }
@@ -5798,6 +5908,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                     board[foe][0].hp -= total_dmg;
                                     board[foe][0].status |= ST_DAMAGED_LAST;
                                     active_took_dmg = true;
+                                    active_hit_dmg = total_dmg;
                                 }
                             }
                         }
@@ -5806,6 +5917,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                         if active_took_dmg && board[foe][0].occ {
                             if board[foe][0].has_tool(5) { board[cur][0].hp -= 20; if eff_tag == 0 { eff_tag = 26; eff_num = 20; } } // Rocky Helmet
                             if board[foe][0].has_tool(6) { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); } // Poison Barb
+                            if board[foe][0].has_tool(29) && active_hit_dmg >= 120 { board[cur][0].hp -= 80; if eff_tag == 0 { eff_tag = 26; eff_num = 80; } } // Giant Bomb
                             if board[foe][0].has_tool(26) && board[foe][0].card.has_type(6) && hand_len[cur] > 0 {
                                 // Dark Pendant: attacker shuffles random card into deck!
                                 let ri = (rng.next_u32() as usize) % hand_len[cur];
@@ -5860,6 +5972,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         total_dmg += d2;
                                         if board[foe][0].has_tool(5) { board[cur][0].hp -= 20; }
                                         if board[foe][0].has_tool(6) { apply_status(&mut board, cur, 0, ST_POISON, stadium, turn, false); }
+                                        if board[foe][0].has_tool(29) && d2 >= 120 { board[cur][0].hp -= 80; }
                                         if board[foe][0].has_tool(26) && board[foe][0].card.has_type(6) && hand_len[cur] > 0 {
                                             let ri = (rng.next_u32() as usize) % hand_len[cur];
                                             let rb = hands[cur][ri]; hand_len[cur] -= 1; hands[cur][ri] = hands[cur][hand_len[cur]];
@@ -5928,6 +6041,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         6 => { do_st = op1_heads >= 2; }
                                         7 => { do_st = op1_heads >= 1; }
                                         8 => { do_st = false; if !blocks_attack_effects(&board, foe, 0, stadium, turn) { board[foe][0].status |= ST_ATTACH_SLEEP; } }
+                                        9 => { do_st = (board[cur][0].status & ST_SWITCHED_IN) != 0; }
                                         _ => {}
                                     }
                                     if do_st && board[foe][0].occ {
@@ -6689,6 +6803,19 @@ fn simulate_i32_impl<const RECORD: bool>(
                                                 }
                                             }
                                         }
+                                        10 => {
+                                            draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, cur);
+                                            draw_one(&mut libs, &mut lib_len, &mut hands, &mut hand_len, foe);
+                                            eff_tag = 20; eff_num = 1;
+                                        }
+                                        11 => {
+                                            if rng.flip_one_reroll(&mut guaranteed_heads, &mut has_victini) && hand_len[cur] < 12 {
+                                                if let Some(rc) = recover_discard_card(&mut ds, cur, 6, 0, &mut rng) {
+                                                    hands[cur][hand_len[cur]] = rc; hand_len[cur] += 1;
+                                                    eff_tag = 20; eff_num = 1;
+                                                }
+                                            }
+                                        }
                                         _ => {}
                                     }
                                 }
@@ -6705,6 +6832,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                                         }
                                         6 => { board[cur][0].stack_boost = (board[cur][0].stack_boost + p1 as i16).min(180); }
                                         7 => { board[cur][0].next_atk_mod = -(p1 as i16); }
+                                        9 => { ds.no_points_turn[foe] = turn.saturating_add(1); eff_tag = 21; }
                                         _ => {}
                                     }
                                 }
@@ -6765,8 +6893,8 @@ fn simulate_i32_impl<const RECORD: bool>(
         // Metal Core Barrier (tool 13) on foe's board discards at end of opponent's (cur's) turn!
         for s in 0..4 {
             if board[foe][s].occ {
-                if board[foe][s].tool == 13 { let tc = board[foe][s].tool_card; board[foe][s].tool = 0; record_discard_card(&tc, foe, &mut ds); }
-                if board[foe][s].tool2 == 13 { let tc2 = board[foe][s].tool2_card; board[foe][s].tool2 = 0; record_discard_card(&tc2, foe, &mut ds); }
+                if board[foe][s].tool == 13 || board[foe][s].tool == 29 { let tc = board[foe][s].tool_card; board[foe][s].tool = 0; record_discard_card(&tc, foe, &mut ds); }
+                if board[foe][s].tool2 == 13 || board[foe][s].tool2 == 29 { let tc2 = board[foe][s].tool2_card; board[foe][s].tool2 = 0; record_discard_card(&tc2, foe, &mut ds); }
                 // Expire active Espathra vuln_foe on foe at end of cur's turn (keep any newly applied pending in high 16 bits!)
                 board[foe][s].vuln_foe &= 0xffff0000;
             }
@@ -6864,12 +6992,13 @@ fn simulate_i32_impl<const RECORD: bool>(
             }
         }
         item_lock[cur] = 0;
+        ds.no_points_turn[cur] = 0;
         trainer_lock[cur] = false;
         supp_lock[cur] = 0;
         evo_lock[cur] = 0;
         ko_last_turn[cur] = 0;
 
-        // === POKÉMON CHECKUP (Poison / Toxic20 / Toxic40 / Burn / Sleep / DeepSleep / Darkrai / Glaceon / Flygon / Garganacl) ===
+        // === POKÉMON CHECKUP (Poison / Toxic20 / Toxic30 / Toxic40 / Burn / Sleep / DeepSleep / Darkrai / Glaceon / Flygon / Garganacl) ===
         for p in 0..2 {
             let opp = 1 - p;
             // Garganacl (ab_op=9, val=6): heal 10 ALL own Pokémon
@@ -6881,9 +7010,9 @@ fn simulate_i32_impl<const RECORD: bool>(
                 }
             }
             if !board[p][0].occ { continue; }
-            // 1. Poison / Toxic20 / Toxic40 (+ Nihilego ab_op=17, val=3)
+            // 1. Poison / Toxic20 / Toxic30 / Toxic40 (+ Nihilego ab_op=17, val=3)
             if (board[p][0].status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) != 0 {
-                let mut pdmg: i16 = if (board[p][0].status & ST_TOXIC40) != 0 { 40 } else if (board[p][0].status & ST_TOXIC20) != 0 { 20 } else { 10 };
+                let mut pdmg: i16 = if (board[p][0].status & ST_TOXIC40) != 0 { 40 } else if (board[p][0].status & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20) { 30 } else if (board[p][0].status & ST_TOXIC20) != 0 { 20 } else { 10 };
                 for s in 0..4 { if ab_active(&board, opp, s, stadium, turn) && board[opp][s].card.ab_op == 17 && board[opp][s].card.ab_val == 3 { pdmg += 10; } }
                 let st_card = board[p][0].card.slot_id as i32;
                 board[p][0].hp -= pdmg;

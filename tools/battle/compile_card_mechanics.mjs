@@ -199,7 +199,7 @@ function baseStripEx(nameEn) {
 // 1. ATTACK COMPILER (589 / 589 unique English effects -> op1/val1 + op2/val2 + flags)
 // =========================================================================
 function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
-  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').trim();
+  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').replace(/[\u2212\u2013]/g, '-').trim();
   const { total: cost, ecost } = Array.isArray(energyRequired)
     ? packEnergyCost(energyRequired)
     : { total: Math.max(0, Math.min(6, Number(energyRequired || 0))), ecost: 0 };
@@ -336,8 +336,9 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     if (/Discard all Energy from this Pokémon/i.test(eff)) pushOp(10, 99);
     return { cost, ecost, effEtype, flags, dmg: 0, op1, val1, op2, val2, aux };
   }
-  if (/At the end of your opponent's next turn, Knock Out the Pokémon in the spot you chose/i.test(eff)) {
-    pushOp(8, 12 | (0 << 8) | (1 << 16)); // delayed KO
+  if (/At the end of your opponent's next turn, Knock Out (?:the Pokémon in the spot you chose|the Defending Pokémon)/i.test(eff)) {
+    const mode = /spot you chose/i.test(eff) ? 1 : 3;
+    pushOp(8, 12 | (0 << 8) | (mode << 16)); // delayed KO
     if (/Discard all Energy from this Pokémon/i.test(eff)) pushOp(10, 99);
     return { cost, ecost, effEtype, flags, dmg: 0, op1, val1, op2, val2, aux };
   }
@@ -542,6 +543,10 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(6, 21 | (Number(m[1]) << 8));
   } else if ((m = eff.match(/This attack does (\d+) more damage for each type of Energy attached to this Pokémon/i))) {
     pushOp(6, 25 | (Number(m[1]) << 8));
+  } else if ((m = eff.match(/Look at your opponent's hand, and this attack does (\d+) damage for each Trainer card you find there/i))) {
+    pushOp(6, 34 | (Number(m[1]) << 8));
+    pushOp(17, 18); // Show the opponent’s hand to the attacking player.
+    dmg = 0;
   }
 
   // C4. Conditional bonus/penalty damage (op=7)
@@ -766,6 +771,7 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
       const t = infM[1];
       if (/Poisoned/i.test(t)) {
         if (/Do 40 damage to this Pokémon instead/i.test(eff)) sm |= SM_TOXIC40;
+        else if (/Do 30 damage to this Pokémon instead/i.test(eff)) sm |= (SM_TOXIC20 | SM_POISON);
         else if (/Do 20 damage to this Pokémon instead/i.test(eff)) sm |= SM_TOXIC20;
         else sm |= SM_POISON;
       }
@@ -779,6 +785,7 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
         if (/If at least 2 of them are heads/i.test(eff)) mode = 6;
         else if (/If at least 1 of them is heads/i.test(eff)) mode = 7;
         else if (/Flip a coin\. If heads, your opponent's Active Pokémon is now/i.test(eff)) mode = 1;
+        else if (/During this turn, if this Pokémon moved from your Bench to the Active Spot/i.test(eff)) mode = 9;
         if (/If a Stadium is in play, your opponent's Active Pokémon is now/i.test(eff)) flags |= AF.ONLY_IF_STADIUM_EFF;
         if (/If any of your Pokémon were Knocked Out.*is now Paralyzed/i.test(eff)) flags |= AF.ONLY_IF_KO_LAST_TURN_EFF;
         pushOp(1, sm | (mode << 8));
@@ -1001,6 +1008,10 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(18, 5);
   } else if (/Draw a card for each Poochyena you have in play/i.test(eff)) {
     pushOp(18, 6);
+  } else if (/Each player draws a card\./i.test(eff)) {
+    pushOp(18, 10);
+  } else if (/Flip a coin\. If heads, put a random card from your discard pile into your hand/i.test(eff)) {
+    pushOp(18, 11);
   } else if (/Draw a card\./i.test(eff)) {
     pushOp(18, 1 | (1 << 8));
   } else if (/Put a random card from your deck that evolves from this Pokémon onto this Pokémon to evolve it/i.test(eff)) {
@@ -1061,6 +1072,8 @@ function compileAttack(enRaw, fixedDamage, energyRequired, title = '') {
     pushOp(19, 7 | (Number(m[1]) << 8));
   } else if ((m = eff.match(/During your next turn, this Pokémon's .*? attack does \+(\d+) damage/i))) {
     pushOp(19, 4 | (Number(m[1]) << 8));
+  } else if (/During your opponent's next turn, they can't get any points/i.test(eff)) {
+    pushOp(19, 9);
   }
 
   if (op1 === 0 && op2 === 0 && flags === 0) {
@@ -1125,7 +1138,7 @@ function resolveAbilityEtype(res, eff) {
 }
 
 function compileAbility(enRaw, title = '') {
-  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').trim();
+  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').replace(/[\u2212\u2013]/g, '-').trim();
   if (!eff) return { abOp: 0, abCond: 0, abVal: 0, abAux: 0, abEtype: 255 };
   const res = compileAbilityCore(eff, title);
   res.abEtype = resolveAbilityEtype(res, eff);
@@ -1194,7 +1207,7 @@ function compileAbilityCore(eff, title = '') {
     if (/heal 60 damage from 1 of your \[W\] Pokémon/i.test(eff)) return { abOp: 5, abCond: 0, abVal: 12, abAux: 0 };
     if (/make your opponent's Active Pokémon Poisoned and Burned/i.test(eff)) return { abOp: 5, abCond: 0, abVal: 13, abAux: 0 };
     if (/move a random Energy from your opponent's Active Pokémon to this Pokémon/i.test(eff)) return { abOp: 5, abCond: 0, abVal: 14, abAux: 0 };
-    if (/prevent all damage from—and effects of—attacks/i.test(eff)) return { abOp: 5, abCond: 0, abVal: 15, abAux: 0 };
+    if (/prevent all damage from[-—]and effects of[-—]attacks/i.test(eff)) return { abOp: 5, abCond: 0, abVal: 15, abAux: 0 };
   }
   // 6. On-Bench triggers
   if (/when you put this Pokémon from your hand onto your Bench/i.test(eff)) {
@@ -1249,6 +1262,9 @@ function compileAbilityCore(eff, title = '') {
   }
 
   // 8. Once/turn snipe damage
+  if ((m = eff.match(/Once during your turn, you may use this Ability\. Do (\d+) damage to each of your opponent's Pokémon that has damage on it/i))) {
+    return { abOp: 8, abCond, abVal: Number(m[1]) | (2 << 8), abAux: 0 };
+  }
   if ((m = eff.match(/Once during your turn, (?:if you have Arceus or Arceus ex in play, )?you may do (\d+) damage to (1 of your opponent's Pokémon|your opponent's Active Pokémon)/i))) {
     const activeOnly = /Active/i.test(m[2]) ? 1 : 0;
     return { abOp: 8, abCond, abVal: Number(m[1]) | (activeOnly << 8), abAux: 0 };
@@ -1323,6 +1339,9 @@ function compileAbilityCore(eff, title = '') {
   if ((m = eff.match(/Attacks used by your \[P\] Pokémon and \[M\] Pokémon do \+(\d+) damage/i))) {
     return { abOp: 12, abCond, abVal: Number(m[1]) | (3 << 8), abAux: 0 }; // Aegislash P+M
   }
+  if ((m = eff.match(/Attacks used by your Basic Pokémon do \+(\d+) damage/i))) {
+    return { abOp: 12, abCond, abVal: Number(m[1]) | (4 << 8), abAux: 0 };
+  }
   if ((m = eff.match(/Attacks used by your (?:\[([A-Z])\] )?Pokémon(?: that evolve from Poliwhirl)? do \+(\d+) damage/i))) {
     const tf = m[1] ? parseEnergyTypeLetter(m[1]) : 255;
     return { abOp: 12, abCond, abVal: Number(m[2]) | (0 << 8) | (tf << 16), abAux }; // Lucario / Unown POWER / Politoed
@@ -1396,6 +1415,7 @@ function compileAbilityCore(eff, title = '') {
   if (/your opponent can't play any Stadium cards from their hand/i.test(eff)) return { abOp: 17, abCond: 1, abVal: 5, abAux: 0 };
   if (/can't be healed/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 6, abAux: 0 };
   if (/Basic Pokémon in play.*have no Abilities/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 7, abAux: 0 };
+  if (/each player can't attach any Pokémon Tools from their hand/i.test(eff)) return { abOp: 17, abCond: 0, abVal: 9, abAux: 0 };
 
   // 18. Max HP Boosts
   if (/gets \+30 HP for each \[[A-Z]\] Energy attached to it/i.test(eff)) return { abOp: 18, abCond: 0, abVal: 99, abAux: 0 };
@@ -1411,6 +1431,7 @@ function compileAbilityCore(eff, title = '') {
   if (/put a random Pokémon from your deck into your hand/i.test(eff)) return { abOp: 19, abCond, abVal: 6, abAux: 0 };
   if (/You must discard a card from your hand in order to use this Ability\. Once during your turn, you may draw a card/i.test(eff)) return { abOp: 19, abCond: 0, abVal: 9, abAux: 0 };
   if (/if this Pokémon is in the Active Spot, you may draw a card/i.test(eff)) return { abOp: 19, abCond: 1, abVal: 8, abAux: 0 };
+  if (/Once during your turn, you may use this Ability\. Draw a card\./i.test(eff)) return { abOp: 19, abCond, abVal: 8, abAux: 0 };
   if (/Put a Sweet Honey rental card into your hand/i.test(eff)) return { abOp: 19, abCond: 0, abVal: 10, abAux: 0 };
   if (/1 Special Condition from among Burned, Confused, and Poisoned is chosen at random/i.test(eff)) return { abOp: 19, abCond: 0, abVal: 16, abAux: 0 };
   if (/flip a coin\. If heads, your opponent's Active Pokémon is now Asleep/i.test(eff)) return { abOp: 19, abCond: 0, abVal: 13, abAux: 0 };
@@ -1450,13 +1471,14 @@ function resolveTrainerEtype(nameEn, res) {
     case 'elemental switch': return 250; // [R]/[W]/[L]
     case 'lt. surge': return TYPE_CODE.l;
     case 'genome converter y': return TYPE_CODE.p;
+    case 'silver feather': return TYPE_CODE.w;
     default: return 255;
   }
 }
 
 function compileTrainer(nameEnRaw, subtype, enRaw) {
   const nameEn = normKey(nameEnRaw);
-  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').trim();
+  const eff = String(enRaw || '').replace(/\u00a0/g, ' ').replace(/[\u2212\u2013]/g, '-').trim();
   const res = compileTrainerCore(nameEnRaw, nameEn, subtype, eff);
   res.trnEtype = resolveTrainerEtype(nameEn, res);
   return res;
@@ -1498,7 +1520,8 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
       'electrical cord': [25, 2, 0],
       'dark pendant': [26, 1, 0],
       'rescue scarf': [27, 1, 0],
-      'memory light': [28, 1, 0]
+      'memory light': [28, 1, 0],
+      'giant bomb': [29, 80, 0]
     };
     const t = TOOL_MAP[nameEn];
     if (!t) throw Error(`UNCOMPILED TOOL: ${nameEnRaw} => ${eff}`);
@@ -1521,7 +1544,8 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
       'abandoned station': 11,
       'arcade': 12,
       'area zero': 13,
-      "kid's room": 14
+      "kid's room": 14,
+      'sunken temple': 15
     };
     const sid = STADIUM_MAP[nameEn];
     if (!sid) throw Error(`UNCOMPILED STADIUM: ${nameEnRaw} => ${eff}`);
@@ -1572,6 +1596,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case "team rocket's thieving machine": return mk(1, 21, 1); // random Item from opp discard
     case 'maintenance': return mk(1, 22, 1); // shuffle 2 hand -> draw 1
     case 'penny': return mk(1, 23, 1); // copy random opp deck Supporter
+    case 'canari': return mk(1, 24, 2, [], TYPE_CODE.l + 1); // 2 random Basic [L] from deck
 
     // --- KIND 2: HEAL / CURE / DAMAGE TRANSFER ---
     case 'potion': return mk(2, 1, 20);
@@ -1635,6 +1660,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'lorelei': return mk(4, 4, 30, ['Dewgong', 'Cloyster', 'Lapras'], 1); // cond=1: Active & Bench
     case 'blue': return mk(4, 6, 10); // all own -10 next turn
     case 'adaman': return mk(4, 6, 20, [], TYPE_CODE.m + 1); // all own [M] -20
+    case 'young expeditioner': return mk(4, 6, 20, [], 253); // all own Basic -20
     case 'beast wall': return mk(4, 7, 20); // if opp 0 pts -> all own UB -20
     case 'jasmine': return mk(4, 8, 50, ['Steelix', 'Skarmory ex']); // named -50
     case 'cheren': return mk(4, 9, 100, ['Watchog', 'Stoutland']); // named -100 vs ex
@@ -1642,6 +1668,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'iris': return mk(4, 11, 1, ['Haxorus']); // +1 point if Haxorus KOs opp Active
     case 'hala': return mk(4, 12, 10, ['Hariyama', 'Crabominable']); // survive KO at 10 HP
     case 'drayden': return mk(4, 13, 1); // Draco Meteor +1 hit this turn
+    case 'grimsley': return mk(4, 14, 100, ['Liepard', 'Bisharp']); // coin heads: named +100 damage
 
     // --- KIND 6: ENERGY / RETREAT / SWITCH / EVO / COST REDUCTION ---
     case 'rare candy': return mk(6, 1, 99); // Basic -> Stage 2
@@ -1658,6 +1685,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'flame patch': return mk(6, 8, 1, [], TYPE_CODE.r + 1); // 1 [R] from discard to Active [R]
     case 'lusamine': return mk(6, 9, 2); // if opp >=1 pt -> 2 from discard to UB
     case 'volkner': return mk(6, 10, 2, ['Electivire', 'Luxray']); // 2 [L] from discard to named
+    case 'silver feather': return mk(6, 10, 2, ['Lugia ex'], 1); // 2 [W] from discard to Active Lugia ex
     case 'professor sada': return mk(6, 11, 3); // 3 from discard to Ancient
     case 'brock': return mk(6, 12, 1, ['Golem', 'Onix']); // +1 [F] from Zone to named
     case 'kiawe': return mk(6, 13, 2, ['Alolan Marowak', 'Turtonator']); // +2 [R] AND END TURN!
@@ -1669,6 +1697,7 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
     case 'juggler': return mk(6, 15, 2); // if 3+ energy types -> move all Bench -> Active
     case 'genome converter y': return mk(6, 15, 1, ['Mega Mewtwo Y ex']); // move all [P] 1 Bench -> Active Mega Mewtwo Y ex
     case 'barry': return mk(6, 16, 2, ['Snorlax', 'Heracross', 'Staraptor']); // attacks cost 2 less [C] this turn!
+    case 'alder': return mk(6, 16, 2, ['Bouffalant', 'Volcarona']); // attacks cost 2 less [C] this turn!
 
     // --- KIND 8: PURE INFO / DECK PEEK (DOES NOT DRAW FREE CARDS!) ---
     case 'hand scope':
@@ -1688,7 +1717,11 @@ function compileTrainerCore(nameEnRaw, nameEn, subtype, eff) {
 // MAIN BUILD PIPELINE
 // =========================================================================
 const cards = JSON.parse(fs.readFileSync(CARDS_PATH, 'utf8'));
-const dbArr = JSON.parse(fs.readFileSync(DB_PATH, 'utf8'));
+const SUPP_DB_PATH = path.join(ROOT, 'data/card-sources/supplement-db.json');
+const dbArr = [
+  ...JSON.parse(fs.readFileSync(DB_PATH, 'utf8')),
+  ...JSON.parse(fs.readFileSync(SUPP_DB_PATH, 'utf8'))
+];
 const dbById = new Map();
 for (const entry of dbArr) {
   const kind = Object.keys(entry)[0];
@@ -1711,7 +1744,7 @@ for (const k of [...preRegNames].sort()) {
   registerNameHash(k);
 }
 
-// Build evolution parent map across all 4,577 cards for strict evo_group resolution
+// Build evolution parent map across the entire catalog for strict evo_group resolution
 const evoParent = new Map();
 for (const c of cards) {
   if (c.type !== 'pokemon' && c.subtype !== 'fossil') continue;

@@ -1097,6 +1097,7 @@ fn search_deck_to_hand(p: u32, mode: i32, h1: i32, h2: i32) -> bool {
       case 12: { ok = c.r0 == 1 && !c_is_fossil(c) && c_has_type(c, 4); }
       case 13: { ok = c.r0 == 1 && !c_is_fossil(c) && c_has_type(c, h1); }
       case 14: { ok = c.r0 == 1 && !c_is_fossil(c) && c_evfrom_hash(c) == h1; }
+      case 15: { ok = c.r0 == 1 && c_stage(c) == 0 && !c_is_fossil(c) && c_has_type(c, h1); }
       default: { ok = false; }
     }
     if (ok) {
@@ -1215,9 +1216,21 @@ fn apply_status(p: u32, s: u32, mask: u32, turn: i32, by_atk: bool) {
   if ((m & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE)) != 0u) {
     cur_st = cur_st & (~(ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CONFUSE));
   }
+  let is_t30 = (m & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20);
   if ((m & ST_TOXIC40) != 0u) { cur_st = cur_st & (~(ST_POISON | ST_TOXIC20)); }
-  else if ((m & ST_TOXIC20) != 0u && (cur_st & ST_TOXIC40) == 0u) { cur_st = cur_st & (~ST_POISON); }
-  else if ((m & ST_POISON) != 0u && (cur_st & (ST_TOXIC20 | ST_TOXIC40)) != 0u) {
+  else if (is_t30) {
+    if ((cur_st & ST_TOXIC40) != 0u) {
+      m = m & (~(ST_POISON | ST_TOXIC20));
+      if (m == 0u) { return; }
+    }
+  } else if ((m & ST_TOXIC20) != 0u) {
+    if ((cur_st & ST_TOXIC40) != 0u || ((cur_st & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20))) {
+      m = m & (~ST_TOXIC20);
+      if (m == 0u) { return; }
+    } else {
+      cur_st = cur_st & (~ST_POISON);
+    }
+  } else if ((m & ST_POISON) != 0u && (cur_st & (ST_TOXIC20 | ST_TOXIC40)) != 0u) {
     m = m & (~ST_POISON);
     if (m == 0u) { return; }
   }
@@ -1226,10 +1239,23 @@ fn apply_status(p: u32, s: u32, mask: u32, turn: i32, by_atk: bool) {
 
 fn bench_dmg_blocked(p: u32, s: u32, by_atk: bool, turn: i32) -> bool {
   if (s == 0u) { return false; }
+  if (g.stadium == 15) { return true; }
   if (s_has_tool(g.board[p][s], 14)) { return true; }
   if (by_atk && ab_active(p, s, turn)) {
     let c = wg_cards[g.board[p][s].ci];
     if (c_ab_op(c) == 11 && ((c.r18 >> 8u) & 255) == 6) { return true; }
+  }
+  return false;
+}
+
+fn tool_attach_blocked(turn: i32) -> bool {
+  for (var p = 0u; p < 2u; p = p + 1u) {
+    for (var s = 0u; s < 4u; s = s + 1u) {
+      if (ab_active(p, s, turn)) {
+        let c = wg_cards[g.board[p][s].ci];
+        if (c_ab_op(c) == 17 && c.r18 == 9) { return true; }
+      }
+    }
   }
   return false;
 }
@@ -1307,6 +1333,7 @@ fn has_discard_match(p: u32, mode: i32, excl_h: i32) -> bool {
     else if (mode == 3) { ok = c.r0 == 0 && c_is_item(c) && (excl_h == 0 || c_name_hash(c) != excl_h); }
     else if (mode == 4) { ok = c.r0 == 0 && c_is_tool(c); }
     else if (mode == 5) { ok = c.r0 == 0 && c_is_supporter(c); }
+    else if (mode == 6) { ok = true; }
     if (ok) { return true; }
   }
   return false;
@@ -1325,6 +1352,7 @@ fn recover_discard_card(p: u32, mode: i32, excl_h: i32) -> u32 {
     else if (mode == 3) { ok = c.r0 == 0 && c_is_item(c) && (excl_h == 0 || c_name_hash(c) != excl_h); }
     else if (mode == 4) { ok = c.r0 == 0 && c_is_tool(c); }
     else if (mode == 5) { ok = c.r0 == 0 && c_is_supporter(c); }
+    else if (mode == 6) { ok = true; }
     if (ok) {
       matches = matches + 1u;
       if ((rng_next() % matches) == 0u) { match_pos = i; }
@@ -1361,6 +1389,7 @@ fn ko_active_passive(victim: u32, winner: u32, turn: i32) -> bool {
   if (ab_active(victim, 0u, turn) && c_ab_op(v_card) == 13 && ((v_card.r18 >> 8u) & 255) == 6) {
     if (flip_coin_plain()) { zero_pts = true; }
   }
+  if ((g.item_lock[winner] >> 1u) == turn) { zero_pts = true; }
   record_disc_slot_all_e(victim, v_slot);
   let gained = select(c_prize(v_card), 0, zero_pts);
   g.points[winner] = g.points[winner] + gained;
@@ -1390,6 +1419,7 @@ fn handle_bench_ko(victim: u32, winner: u32, s: u32, by_atk: bool, turn: i32) ->
   if (ab_active(victim, s, turn) && c_ab_op(v_card) == 13 && ((v_card.r18 >> 8u) & 255) == 6) {
     if (flip_coin_plain()) { zero_pts = true; }
   }
+  if ((g.item_lock[winner] >> 1u) == turn) { zero_pts = true; }
   let gained = select(c_prize(v_card), 0, zero_pts);
   g.points[winner] = g.points[winner] + gained;
   g.pts_last_turn[winner] = g.pts_last_turn[winner] + gained;
@@ -1492,6 +1522,7 @@ fn handle_active_ko(victim: u32, winner: u32, by_atk: bool, extra_pt: i32, turn:
   let had_rescue_scarf = by_atk && s_has_tool(v_slot, 27);
   record_disc_slot_all_e(victim, g.board[victim][0]);
 
+  if ((g.item_lock[winner] >> 1u) == turn) { zero_pts = true; }
   let gained = select(c_prize(v_card) + extra_pt, 0, zero_pts);
   g.points[winner] = g.points[winner] + gained;
   g.pts_last_turn[winner] = g.pts_last_turn[winner] + gained;
@@ -1644,7 +1675,7 @@ fn target_reduction(foe: u32, spot: u32, atk_c: Card, turn_i: i32) -> i32 {
   if (c_is_ex(atk_c)) { red = red + def_sl.shield_ex; }
   if (g.team_shield[foe] > 0) {
     let tst = g.team_shield_type[foe];
-    if (tst == 255 || (tst == 254 && c_is_ub(def_c)) || c_has_type(def_c, tst)) { red = red + g.team_shield[foe]; }
+    if (tst == 255 || (tst == 254 && c_is_ub(def_c)) || (tst == 253 && c_stage(def_c) == 0) || (tst < 10 && c_has_type(def_c, tst))) { red = red + g.team_shield[foe]; }
   }
   if (s_has_tool(def_sl, 10) && s_stage(def_sl) == 0) { red = red + 20; }
   if (s_has_tool(def_sl, 11) && c_retreat(def_c) >= 3) { red = red + 20; }
@@ -1729,7 +1760,7 @@ fn apply_active_snipe_hit(cur: u32, foe: u32, base_d: i32, ign_eff: bool, active
 // random pools after each hit, preserving own-bench-first order for mode 10.
 // Returns damage credited to the attack, active damage flag and bench KO flag.
 fn primary_snipe(cur: u32, mode: i32, base: i32, times: i32, named: i32,
-                 ign_eff: bool, active_ex_blocked: bool, turn: i32) -> vec3<i32> {
+                 ign_eff: bool, active_ex_blocked: bool, turn: i32) -> vec4<i32> {
   let foe = 1u - cur;
   let random_hit = mode == 8 || mode == 10;
   let spread = mode == 6 || mode == 14;
@@ -1748,11 +1779,11 @@ fn primary_snipe(cur: u32, mode: i32, base: i32, times: i32, named: i32,
         if (chosen == 4u || sl.hp < g.board[foe][chosen].hp) { chosen = s; }
       }
     }
-    if (chosen == 4u) { return vec3<i32>(0); }
+    if (chosen == 4u) { return vec4<i32>(0); }
     if (mode == 11) { amount *= eff_energy(foe, chosen, turn); }
   }
 
-  var result = vec3<i32>(0);
+  var result = vec4<i32>(0);
   var hits = 0;
   for (var i = 0; i < times; i++) {
     var spot = chosen;
@@ -1778,6 +1809,7 @@ fn primary_snipe(cur: u32, mode: i32, base: i32, times: i32, named: i32,
       let active_hit = apply_active_snipe_hit(cur, foe, amount, ign_eff, active_ex_blocked, named, turn);
       result.x += active_hit.x;
       result.y |= active_hit.y;
+      result.w += active_hit.x;
     } else if (spot >= 4u) {
       g.board[cur][spot - 4u].hp -= amount;
       _ = handle_bench_ko(cur, foe, spot - 4u, false, turn);
@@ -1869,6 +1901,8 @@ fn calc_passive_dmg_mods(
       } else if (mode == 1 && k == 0u) {
         add = add + amt;
       } else if (mode == 3 && (c_has_type(atk_c, 4) || c_has_type(atk_c, 7))) {
+        add = add + amt;
+      } else if (mode == 4 && s_stage(atk_sl) == 0) {
         add = add + amt;
       }
     } else if (k == 0u && op == 11 && ((ac.r18 >> 8u) & 255) == 8) {
@@ -2205,6 +2239,14 @@ fn eval_count_op6(
     case 31: { return max(0, g.board[cur][0].max_hp - g.board[cur][0].hp); }
     case 32: { return max(0, g.board[cur][0].hp); }
     case 33: { return -max(0, g.board[cur][0].max_hp - g.board[cur][0].hp); }
+    case 34: {
+      var n = 0;
+      for (var hi = 0u; hi < g.hand_len[foe]; hi = hi + 1u) {
+        let hc = wg_cards[g.hands[foe][hi]];
+        if (hc.r0 == 0 || c_is_fossil(hc)) { n = n + 1; }
+      }
+      return n;
+    }
     default: { return 0; }
   }
 }
@@ -2272,7 +2314,7 @@ fn eval_live_dmg_v3(
           var me = 0;
           for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[foe][s].occ == 1 && g.board[foe][s].energy > me) { me = g.board[foe][s].energy; } }
           est = me * b1;
-        } else if (b0 == 12) { est = select(b1, 140, b2 == 1); }
+        } else if (b0 == 12) { est = select(b1, 140, b2 == 1 || b2 == 3); }
         else if (b0 == 14) { est = b1 * 2; }
         return vec2<i32>(est, 1);
       }
@@ -2660,7 +2702,7 @@ fn main(
       // 1. Place Basics (incl. Fossils onto bench)
       for (var hi = 0u; hi < g.hand_len[cur]; hi = hi + 1u) {
         let c = wg_cards[g.hands[cur][hi]];
-        if (c_is_fossil(c) && (g.trainer_lock[cur] == 1 || g.item_lock[cur] == 1)) { continue; }
+        if (c_is_fossil(c) && (g.trainer_lock[cur] == 1 || (g.item_lock[cur] & 1) != 0)) { continue; }
         if (c.r0 == 1 && c_stage(c) == 0) {
           for (var s = 1u; s < 4u; s = s + 1u) {
             if (g.board[cur][s].occ == 0) {
@@ -2735,7 +2777,15 @@ fn main(
               extra_sc = get_w(cur, 14u) >> 1u;
             }
           }
-          case 8: { if (g.board[foe][0].occ == 1) { valid = true; extra_sc = (get_w(cur, 21u) * 35) / 100; } }
+          case 8: {
+            let mode = (ab_val >> 8u) & 255;
+            if (mode == 2) {
+              for (var k = 0u; k < 4u; k = k + 1u) {
+                if (g.board[foe][k].occ == 1 && g.board[foe][k].hp < g.board[foe][k].max_hp && (k == 0u || !bench_dmg_blocked(foe, k, false, turn_i))) { valid = true; break; }
+              }
+              if (valid) { extra_sc = (get_w(cur, 21u) * 35) / 100; }
+            } else if (g.board[foe][0].occ == 1) { valid = true; extra_sc = (get_w(cur, 21u) * 35) / 100; }
+          }
           case 12: { if (((ab_val >> 8u) & 255) == 2 && e_cnt(g.board[cur][s].e_pack, 1u) > 0 && turn >= 2u) { valid = true; extra_sc = get_w(cur, 10u) >> 1u; } }
           case 14: {
             let mode = (ab_val >> 8u) & 255;
@@ -2819,7 +2869,7 @@ fn main(
         let tk = c_trn_kind(c);
         if (c.r0 != 0 || tk == 0 || tk == 8 || g.trainer_lock[cur] == 1) { continue; }
         if (c_is_supporter(c) && (supporter_used || g.supp_lock[cur] == 1 || opp_gengar_lock)) { continue; }
-        if (c_is_item(c) && g.item_lock[cur] == 1) { continue; }
+        if (c_is_item(c) && (g.item_lock[cur] & 1) != 0) { continue; }
         if (c_is_stadium(c) && opp_stad_lock) { continue; }
 
         let sub = c_trn_sub(c);
@@ -2865,6 +2915,10 @@ fn main(
             else if (sub == 23) {
               var hs = false; for (var k = 0u; k < g.lib_len[foe]; k = k + 1u) { let lc = wg_cards[g.libs[foe][k]]; if (c_is_supporter(lc) && !(c_trn_kind(lc) == 1 && c_trn_sub(lc) == 23)) { hs = true; break; } }
               playable = hs;
+            } else if (sub == 24) {
+              var ok = false; let tf = max(0, tcond - 1);
+              for (var k = 0u; k < g.lib_len[cur]; k = k + 1u) { let lc = wg_cards[g.libs[cur][k]]; if (lc.r0 == 1 && c_stage(lc) == 0 && !c_is_fossil(lc) && c_has_type(lc, tf)) { ok = true; break; } }
+              playable = ok;
             }
             else { playable = g.lib_len[cur] > 0u; }
             let inv = 5120 / (5 + i32(g.hand_len[cur]));
@@ -2977,36 +3031,40 @@ fn main(
             } else if (sub == 10) { playable = !guar_heads && turn >= 2u; }
             else if (sub == 11) { playable = turn >= 2u && g.board[cur][0].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][0].ci], c.r21, c.r22); }
             else if (sub == 13) { playable = turn >= 2u && g.board[cur][0].occ == 1 && c_has_draco(wg_cards[g.board[cur][0].ci]); }
+            else if (sub == 14) { playable = turn >= 2u && g.board[cur][0].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][0].ci], c.r21, c.r22) && g.board[foe][0].occ == 1; }
             else { playable = false; }
             sc = sc + ((get_w(cur, 10u) * 35) + (get_w(cur, 11u) * 25)) / 100;
           }
           case 5: {
-            var tgt_s = 4u;
-            for (var s = 0u; s < 4u; s = s + 1u) {
-              if (g.board[cur][s].occ == 0) { continue; }
-              let scard = wg_cards[g.board[cur][s].ci];
-              let max_t = select(1, 2, ab_active(cur, s, turn_i) && c_ab_op(scard) == 15 && scard.r18 == 9);
-              if (s_tool_cnt(g.board[cur][s]) >= max_t) { continue; }
-              var ok = true;
-              if (tv == 2) { ok = c_has_type(scard, 0); }
-              else if (tv == 3) { ok = s_stage(g.board[cur][s]) == 1; }
-              else if (tv == 4) { ok = c_is_ancient(scard); }
-              else if (tv == 7 || tv == 10) { ok = s_stage(g.board[cur][s]) == 0; }
-              else if (tv == 8) { ok = c_has_type(scard, 2); }
-              else if (tv == 9) { ok = s_stage(g.board[cur][s]) == 2; }
-              else if (tv == 11) { ok = c_retreat(scard) >= 3; }
-              else if (tv == 12 || tv == 13) { ok = c_has_type(scard, 7); }
-              else if (tv == 14) { ok = s > 0u; }
-              else if (tv == 16) { ok = c_is_future(scard); }
-              else if (tv == 17) { ok = c_name_hash(scard) == i32(u32(c.r21) & 65535u); }
-              else if (tv == 18) { ok = c_is_ub(scard); }
-              else if (tv == 19 || tv == 26) { ok = c_has_type(scard, 6); }
-              else if (tv == 25) { ok = c_has_type(scard, 3); }
-              else if (tv == 28) { ok = s_stage(g.board[cur][s]) > 0 && g.board[cur][s].prev_ci < 41u; }
-              if (ok) { tgt_s = s; break; }
+            if (tool_attach_blocked(turn_i)) { playable = false; }
+            else {
+              var tgt_s = 4u;
+              for (var s = 0u; s < 4u; s = s + 1u) {
+                if (g.board[cur][s].occ == 0) { continue; }
+                let scard = wg_cards[g.board[cur][s].ci];
+                let max_t = select(1, 2, ab_active(cur, s, turn_i) && c_ab_op(scard) == 15 && scard.r18 == 9);
+                if (s_tool_cnt(g.board[cur][s]) >= max_t) { continue; }
+                var ok = true;
+                if (tv == 2) { ok = c_has_type(scard, 0); }
+                else if (tv == 3) { ok = s_stage(g.board[cur][s]) == 1; }
+                else if (tv == 4) { ok = c_is_ancient(scard); }
+                else if (tv == 7 || tv == 10) { ok = s_stage(g.board[cur][s]) == 0; }
+                else if (tv == 8) { ok = c_has_type(scard, 2); }
+                else if (tv == 9) { ok = s_stage(g.board[cur][s]) == 2; }
+                else if (tv == 11) { ok = c_retreat(scard) >= 3; }
+                else if (tv == 12 || tv == 13) { ok = c_has_type(scard, 7); }
+                else if (tv == 14) { ok = s > 0u; }
+                else if (tv == 16) { ok = c_is_future(scard); }
+                else if (tv == 17) { ok = c_name_hash(scard) == i32(u32(c.r21) & 65535u); }
+                else if (tv == 18) { ok = c_is_ub(scard); }
+                else if (tv == 19 || tv == 26) { ok = c_has_type(scard, 6); }
+                else if (tv == 25) { ok = c_has_type(scard, 3); }
+                else if (tv == 28) { ok = s_stage(g.board[cur][s]) > 0 && g.board[cur][s].prev_ci < 41u; }
+                if (ok) { tgt_s = s; break; }
+              }
+              if (tgt_s >= 4u) { playable = false; }
+              else { sc = sc + select(get_w(cur, 20u) >> 1u, get_w(cur, 20u), tgt_s == 0u); }
             }
-            if (tgt_s >= 4u) { playable = false; }
-            else { sc = sc + select(get_w(cur, 20u) >> 1u, get_w(cur, 20u), tgt_s == 0u); }
           }
           case 6: {
             if (sub == 1) {
@@ -3083,8 +3141,10 @@ fn main(
               var hub = false; for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_is_ub(wg_cards[g.board[cur][s].ci])) { hub = true; break; } }
               playable = g.points[foe] >= 1 && hub && disc_e_total(cur) > 0; sc = sc + get_w(cur, 15u);
             } else if (sub == 10) {
-              var hn = false; for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) { hn = true; break; } }
-              playable = hn && e_cnt(g.disc_e_pack[cur], 3u) > 0; sc = sc + get_w(cur, 15u);
+              let et = select(c_ab_trn_etype(c), 3u, c_ab_trn_etype(c) >= 8u);
+              let max_s = select(4u, 1u, tcond == 1);
+              var hn = false; for (var s = 0u; s < max_s; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) { hn = true; break; } }
+              playable = hn && e_cnt(g.disc_e_pack[cur], et) > 0; sc = sc + get_w(cur, 15u);
             } else if (sub == 11) {
               var ha = false; for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_is_ancient(wg_cards[g.board[cur][s].ci])) { ha = true; break; } }
               playable = ha && disc_e_total(cur) > 0; sc = sc + get_w(cur, 15u);
@@ -3441,6 +3501,7 @@ fn main(
                     else if (ss == 12) { var mc = 0; for (var pp = 0u; pp < 2u; pp = pp + 1u) { for (var ks = 0u; ks < 4u; ks = ks + 1u) { if (g.board[pp][ks].occ == 1 && c_is_mega(wg_cards[g.board[pp][ks].ci])) { mc = mc + 1; } } } for (var l = 0; l < mc; l = l + 1) { draw_one(cur); } }
                     else if (ss == 13) { search_deck_to_hand(cur, 7, 0, 0); }
                     else if (ss == 18) { for (var l = 0; l < clamp(sc.r20, 1, 2); l = l + 1) { search_deck_to_hand(cur, 10, sc.r21, sc.r22); } }
+                    else if (ss == 24) { let tf = max(0, c_trn_cond(sc) - 1); for (var l = 0; l < clamp(sc.r20, 1, 4); l = l + 1) { search_deck_to_hand(cur, 15, tf, 0); } }
                   } else if (sk == 2 && !heal_blocked) {
                     for (var s = 0u; s < 4u; s = s + 1u) {
                       if (g.board[cur][s].occ == 1 && g.board[cur][s].hp < g.board[cur][s].max_hp) {
@@ -3457,13 +3518,18 @@ fn main(
                     if (ss == 1) { dmg_boost = dmg_boost + sc.r20; }
                     else if (ss == 2) { dmg_boost_ex = dmg_boost_ex + sc.r20; }
                     else if (ss == 3) { dmg_boost_ex_f = dmg_boost_ex_f + sc.r20; }
-                    else if (ss == 6) { g.team_shield[cur] = g.team_shield[cur] + sc.r20; g.team_shield_type[cur] = select(255, c_trn_cond(sc) - 1, c_trn_cond(sc) > 0); }
+                    else if (ss == 6) { g.team_shield[cur] = g.team_shield[cur] + sc.r20; g.team_shield_type[cur] = select(select(255, c_trn_cond(sc) - 1, c_trn_cond(sc) > 0), 253, c_trn_cond(sc) == 253); }
                     else if (ss == 10) { guar_heads = true; }
+                    else if (ss == 14) { if (flip_one_reroll(&guar_heads, &has_ghold)) { named_boost = named_boost + sc.r20; named_h1 = sc.r21; named_h2 = sc.r22; } }
                   } else if (sk == 6) {
                     if (ss == 3) { retreat_disc = retreat_disc + sc.r20; }
                     else if (ss == 5) { let h = flip_until_tails_reroll(8, &guar_heads, &has_ghold); if (h > 0) { for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_has_type(wg_cards[g.board[cur][s].ci], 2)) { slot_add_e(cur, s, 2u, h); break; } } } }
                   }
                 }
+              }
+              case 24: {
+                let tf = max(0, tcond - 1);
+                for (var l = 0; l < clamp(tv, 1, 4); l = l + 1) { search_deck_to_hand(cur, 15, tf, 0); }
               }
               default: {}
             }
@@ -3724,7 +3790,7 @@ fn main(
               case 3: { dmg_boost_ex_f = dmg_boost_ex_f + tv; }
               case 4: { named_boost = named_boost + tv; named_h1 = c.r21; named_h2 = c.r22; if (tcond == 1) { named_flags = named_flags | 1u; } }
               case 5: { named_boost = named_boost + tv; named_h1 = c.r21; named_h2 = c.r22; named_flags = named_flags | 2u; }
-              case 6: { g.team_shield[cur] = g.team_shield[cur] + tv; g.team_shield_type[cur] = select(255, tcond - 1, tcond > 0); }
+              case 6: { g.team_shield[cur] = g.team_shield[cur] + tv; g.team_shield_type[cur] = select(select(255, tcond - 1, tcond > 0), 253, tcond == 253); }
               case 7: { g.team_shield[cur] = g.team_shield[cur] + 20; g.team_shield_type[cur] = 254; }
               case 8: { for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) { g.board[cur][s].shield = g.board[cur][s].shield + 50; } } }
               case 9: { for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) { g.board[cur][s].shield_ex = g.board[cur][s].shield_ex + 100; } } }
@@ -3732,6 +3798,7 @@ fn main(
               case 11: { iris_active = true; iris_h1 = c.r21; }
               case 12: { for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) { g.board[cur][s].status = g.board[cur][s].status | ST_SURVIVE_10; } } }
               case 13: { drayden_bonus = drayden_bonus + 1; }
+              case 14: { if (flip_one_reroll(&guar_heads, &has_ghold)) { named_boost = named_boost + tv; named_h1 = c.r21; named_h2 = c.r22; } }
               default: {}
             }
           }
@@ -3867,10 +3934,13 @@ fn main(
                 }
               }
               case 10: {
-                for (var s = 0u; s < 4u; s = s + 1u) {
+                let et = select(c_ab_trn_etype(c), 3u, c_ab_trn_etype(c) >= 8u);
+                let max_s = select(4u, 1u, tcond == 1);
+                let cnt = max(1, tv);
+                for (var s = 0u; s < max_s; s = s + 1u) {
                   if (g.board[cur][s].occ == 1 && c_matches_hashes(wg_cards[g.board[cur][s].ci], c.r21, c.r22)) {
-                    let tk = consume_disc_e(cur, 3u, 2);
-                    if (tk > 0) { slot_add_e(cur, s, 3u, tk); cure_status_immunity_team(cur, turn_i); }
+                    let tk = consume_disc_e(cur, et, cnt);
+                    if (tk > 0) { slot_add_e(cur, s, et, tk); cure_status_immunity_team(cur, turn_i); }
                     break;
                   }
                 }
@@ -3986,17 +4056,32 @@ fn main(
           }
           case 8: {
             let ds = ab_val & 255;
-            let ao = ((ab_val >> 8u) & 255) != 0;
-            var ts = 0u;
-            if (!ao) {
-              for (var s = 1u; s < 4u; s = s + 1u) {
-                if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, false, turn_i) && (g.board[foe][ts].occ == 0 || g.board[foe][s].hp < g.board[foe][ts].hp)) { ts = s; }
+            let mode = (ab_val >> 8u) & 255;
+            if (mode == 2) {
+              var hmask = 0u;
+              for (var k = 0u; k < 4u; k = k + 1u) {
+                if (g.board[foe][k].occ == 1 && g.board[foe][k].hp < g.board[foe][k].max_hp && (k == 0u || !bench_dmg_blocked(foe, k, false, turn_i))) {
+                  g.board[foe][k].hp = g.board[foe][k].hp - ds;
+                  hmask = hmask | (1u << k);
+                }
               }
-            }
-            if (g.board[foe][ts].occ == 1 && !bench_dmg_blocked(foe, ts, false, turn_i)) {
-              g.board[foe][ts].hp = g.board[foe][ts].hp - ds;
-              if (ts == 0u) { ko_active_passive(foe, cur, turn_i); }
-              else { handle_bench_ko(foe, cur, ts, false, turn_i); }
+              for (var k = 1u; k < 4u; k = k + 1u) {
+                if ((hmask & (1u << k)) != 0u) { handle_bench_ko(foe, cur, k, false, turn_i); }
+              }
+              if ((hmask & 1u) != 0u && ko_active_passive(foe, cur, turn_i)) { sync_ab(turn_i); }
+            } else {
+              let ao = mode != 0;
+              var ts = 0u;
+              if (!ao) {
+                for (var s = 1u; s < 4u; s = s + 1u) {
+                  if (g.board[foe][s].occ == 1 && !bench_dmg_blocked(foe, s, false, turn_i) && (g.board[foe][ts].occ == 0 || g.board[foe][s].hp < g.board[foe][ts].hp)) { ts = s; }
+                }
+              }
+              if (g.board[foe][ts].occ == 1 && !bench_dmg_blocked(foe, ts, false, turn_i)) {
+                g.board[foe][ts].hp = g.board[foe][ts].hp - ds;
+                if (ts == 0u) { ko_active_passive(foe, cur, turn_i); }
+                else { handle_bench_ko(foe, cur, ts, false, turn_i); }
+              }
             }
           }
           case 12: { if (slot_rem_typed_e_disc(cur, best_a, 1u, 1) > 0) { dmg_boost_fire = dmg_boost_fire + 50; } }
@@ -4138,6 +4223,7 @@ fn main(
                   else if (ss == 12) { var mc = 0; for (var pp = 0u; pp < 2u; pp = pp + 1u) { for (var ks = 0u; ks < 4u; ks = ks + 1u) { if (g.board[pp][ks].occ == 1 && c_is_mega(wg_cards[g.board[pp][ks].ci])) { mc = mc + 1; } } } for (var l = 0; l < mc; l = l + 1) { draw_one(cur); } }
                   else if (ss == 13) { search_deck_to_hand(cur, 7, 0, 0); }
                   else if (ss == 18) { for (var l = 0; l < clamp(sc.r20, 1, 2); l = l + 1) { search_deck_to_hand(cur, 10, sc.r21, sc.r22); } }
+                  else if (ss == 24) { let tf = max(0, c_trn_cond(sc) - 1); for (var l = 0; l < clamp(sc.r20, 1, 4); l = l + 1) { search_deck_to_hand(cur, 15, tf, 0); } }
                 } else if (sk == 2 && !heal_blocked) {
                   for (var s = 0u; s < 4u; s = s + 1u) {
                     if (g.board[cur][s].occ == 1 && g.board[cur][s].hp < g.board[cur][s].max_hp) {
@@ -4154,8 +4240,9 @@ fn main(
                   if (ss == 1) { dmg_boost = dmg_boost + sc.r20; }
                   else if (ss == 2) { dmg_boost_ex = dmg_boost_ex + sc.r20; }
                   else if (ss == 3) { dmg_boost_ex_f = dmg_boost_ex_f + sc.r20; }
-                  else if (ss == 6) { g.team_shield[cur] = g.team_shield[cur] + sc.r20; g.team_shield_type[cur] = select(255, c_trn_cond(sc) - 1, c_trn_cond(sc) > 0); }
+                  else if (ss == 6) { g.team_shield[cur] = g.team_shield[cur] + sc.r20; g.team_shield_type[cur] = select(select(255, c_trn_cond(sc) - 1, c_trn_cond(sc) > 0), 253, c_trn_cond(sc) == 253); }
                   else if (ss == 10) { guar_heads = true; }
+                  else if (ss == 14) { if (flip_one_reroll(&guar_heads, &dh)) { named_boost = named_boost + sc.r20; named_h1 = sc.r21; named_h2 = sc.r22; } }
                 } else if (sk == 6) {
                   if (ss == 3) { retreat_disc = retreat_disc + sc.r20; }
                   else if (ss == 5) { let h = flip_until_tails_reroll(8, &guar_heads, &dh); if (h > 0) { for (var s = 0u; s < 4u; s = s + 1u) { if (g.board[cur][s].occ == 1 && c_has_type(wg_cards[g.board[cur][s].ci], 2)) { slot_add_e(cur, s, 2u, h); break; } } } }
@@ -4460,6 +4547,7 @@ fn main(
         }
 
         var active_took_dmg = false;
+        var active_hit_dmg = 0;
         var any_foe_ko = false;
         let extra_pt = select(0, 1, iris_active && c_matches_hashes(atk_c, iris_h1, 0));
 
@@ -4605,7 +4693,7 @@ fn main(
             case 8: {
               if (b0 == 12) {
                 direct_active = false;
-                g.delayed_slot[foe] = 0u; g.delayed_dmg[foe] = select(b1, 9999, b2 == 1);
+                g.delayed_slot[foe] = 0u; g.delayed_dmg[foe] = select(b1, 9999, b2 == 1 || b2 == 3);
               } else if (b0 == 2 || b0 == 3 || b0 == 4 || b0 == 6 || b0 == 8 || b0 == 10 || b0 == 11 || b0 == 14) {
                 direct_active = false;
                 var times = select(1, 4, b0 == 6 || b0 == 14);
@@ -4621,6 +4709,7 @@ fn main(
                 total_dmg = hit.x;
                 active_took_dmg = hit.y != 0;
                 any_foe_ko = hit.z != 0;
+                active_hit_dmg = hit.w;
               }
             }
             case 11: {
@@ -4708,6 +4797,7 @@ fn main(
                 g.board[foe][0].hp = g.board[foe][0].hp - total_dmg;
                 g.board[foe][0].status = g.board[foe][0].status | ST_DAMAGED_LAST;
                 active_took_dmg = true;
+                active_hit_dmg = total_dmg;
               }
             }
           }
@@ -4743,6 +4833,7 @@ fn main(
                   g.board[foe][0].status = g.board[foe][0].status | ST_DAMAGED_LAST;
                   total_dmg = total_dmg + d2;
                   active_took_dmg = true;
+                  active_hit_dmg = max(active_hit_dmg, d2);
                 }
               }
             }
@@ -4752,6 +4843,7 @@ fn main(
           if (active_took_dmg && g.board[foe][0].occ == 1) {
             if (s_has_tool(g.board[foe][0], 5)) { g.board[cur][0].hp = g.board[cur][0].hp - 20; }
             if (s_has_tool(g.board[foe][0], 6)) { apply_status(cur, 0u, ST_POISON, turn_i, false); }
+            if (s_has_tool(g.board[foe][0], 29) && active_hit_dmg >= 120) { g.board[cur][0].hp = g.board[cur][0].hp - 80; }
             if (s_has_tool(g.board[foe][0], 26) && c_has_type(wg_cards[g.board[foe][0].ci], 6) && g.hand_len[cur] > 0u) {
               let ri = rng_next() % g.hand_len[cur];
               let rb = g.hands[cur][ri]; g.hand_len[cur] = g.hand_len[cur] - 1u; g.hands[cur][ri] = g.hands[cur][g.hand_len[cur]];
@@ -4820,6 +4912,7 @@ fn main(
                 } else if (p1 == 6) { do_st = op1_heads >= 2; }
                 else if (p1 == 7) { do_st = op1_heads >= 1; }
                 else if (p1 == 8) { do_st = false; if (!blocks_attack_effects(foe, 0u, turn_i)) { g.board[foe][0].status = g.board[foe][0].status | ST_ATTACH_SLEEP; } }
+                else if (p1 == 9) { do_st = (g.board[cur][0].status & ST_SWITCHED_IN) != 0u; }
                 if (do_st && g.board[foe][0].occ == 1) { apply_status(foe, 0u, mask, turn_i, true); }
               }
               case 2: {
@@ -5121,7 +5214,7 @@ fn main(
                 else if (p0 == 2 || (p0 == 3 && p1 == 1 && flip_one_reroll(&guar_heads, &has_victini))) {
                   let pk = best_bench_promote(foe);
                   if (pk < 4u) { g.board[foe][0].status = g.board[foe][0].status & (~ST_LEAVE_ACTIVE_CLEAR); g.board[foe][0].stack_boost = 0; g.board[foe][0].vuln_foe = 0u; let t = g.board[foe][0]; g.board[foe][0] = g.board[foe][pk]; g.board[foe][pk] = t; g.board[foe][0].status = g.board[foe][0].status & (~ST_HAS_ATTACKED); }
-                } else if (p0 == 4) { g.item_lock[foe] = 1; }
+                } else if (p0 == 4) { g.item_lock[foe] = g.item_lock[foe] | 1; }
                 else if (p0 == 5) { g.supp_lock[foe] = 1; }
                 else if (p0 == 6) { g.trainer_lock[foe] = 1; }
                 else if (p0 == 7) { g.evo_lock[foe] = 1; }
@@ -5259,6 +5352,14 @@ fn main(
                       shuffle_deck(cur); sync_ab(turn_i); sync_team_hp(cur, turn_i); cure_status_immunity_team(cur, turn_i); break;
                     }
                   }
+                } else if (p0 == 10) {
+                  draw_one(cur);
+                  draw_one(foe);
+                } else if (p0 == 11) {
+                  if (flip_one_reroll(&guar_heads, &has_victini) && g.hand_len[cur] < 12u) {
+                    let rci = recover_discard_card(cur, 6, 0);
+                    if (rci < 41u) { g.hands[cur][g.hand_len[cur]] = rci; g.hand_len[cur] = g.hand_len[cur] + 1u; }
+                  }
                 }
               }
               case 19: {
@@ -5269,6 +5370,7 @@ fn main(
                 else if (p0 == 5) { g.next_team_boost[cur] = p1; g.next_team_boost_type[cur] = select(255, 5, p2 == 1); }
                 else if (p0 == 6) { g.board[cur][0].stack_boost = min(180, g.board[cur][0].stack_boost + p1); }
                 else if (p0 == 7) { g.board[cur][0].next_atk_mod = -p1; }
+                else if (p0 == 9) { g.item_lock[foe] = (g.item_lock[foe] & 1) | ((turn_i + 1) << 1u); }
               }
               default: {}
             }
@@ -5302,8 +5404,8 @@ fn main(
     for (var s = 0u; s < 4u; s = s + 1u) {
       if (g.board[foe][s].occ == 1) {
         g.board[foe][s].vuln_foe = g.board[foe][s].vuln_foe & 0xffff0000u;
-        if (g.board[foe][s].tool == 13) { let tci = g.board[foe][s].tool_ci; g.board[foe][s].tool = 0; g.board[foe][s].tool_ci = 255u; if (tci < 41u) { record_discard_card(foe, tci); } }
-        if (g.board[foe][s].tool2 == 13) { let tci2 = g.board[foe][s].tool2_ci; g.board[foe][s].tool2 = 0; g.board[foe][s].tool2_ci = 255u; if (tci2 < 41u) { record_discard_card(foe, tci2); } }
+        if (g.board[foe][s].tool == 13 || g.board[foe][s].tool == 29) { let tci = g.board[foe][s].tool_ci; g.board[foe][s].tool = 0; g.board[foe][s].tool_ci = 255u; if (tci < 41u) { record_discard_card(foe, tci); } }
+        if (g.board[foe][s].tool2 == 13 || g.board[foe][s].tool2 == 29) { let tci2 = g.board[foe][s].tool2_ci; g.board[foe][s].tool2 = 0; g.board[foe][s].tool2_ci = 255u; if (tci2 < 41u) { record_discard_card(foe, tci2); } }
       }
     }
     if (g.board[foe][0].occ == 1 && ab_active(foe, 0u, turn_i) && c_ab_op(wg_cards[g.board[foe][0].ci]) == 9 && wg_cards[g.board[foe][0].ci].r18 == 7) {
@@ -5380,7 +5482,7 @@ fn main(
       }
       if (g.board[p][0].occ == 0) { continue; }
       if ((g.board[p][0].status & (ST_POISON | ST_TOXIC20 | ST_TOXIC40)) != 0u) {
-        var pd = select(select(10, 20, (g.board[p][0].status & ST_TOXIC20) != 0u), 40, (g.board[p][0].status & ST_TOXIC40) != 0u);
+        var pd = select(select(select(10, 20, (g.board[p][0].status & ST_TOXIC20) != 0u), 30, (g.board[p][0].status & (ST_POISON | ST_TOXIC20)) == (ST_POISON | ST_TOXIC20)), 40, (g.board[p][0].status & ST_TOXIC40) != 0u);
         for (var s = 0u; s < 4u; s = s + 1u) { if (ab_active(opp, s, turn_i) && c_ab_op(wg_cards[g.board[opp][s].ci]) == 17 && wg_cards[g.board[opp][s].ci].r18 == 3) { pd = pd + 10; } }
         g.board[p][0].hp = g.board[p][0].hp - pd;
         if (ko_active_passive(p, opp, turn_i)) { sync_ab(turn_i); };

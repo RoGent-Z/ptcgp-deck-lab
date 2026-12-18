@@ -36,14 +36,14 @@ Project_03_ptcgp-deck-lab/
 - **Android APK** 在 [GitHub 最新 Release](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/latest) 下载安装包和 SHA-256 校验文件。
 - **接手与架构文档**：[docs/00_接手指南.md](docs/00_接手指南.md)
 - **前端设计规范**：[docs/03_前端艺术设计规范.md](docs/03_前端艺术设计规范.md)
-- **本地预览**：运行 `node tmp/serve.mjs` 后浏览器打开 `http://127.0.0.1:4157/`（完整 4,577 张繁中卡牌与 61 场赛事环境已可正常交互；若要预览 M3 完成前的 500 格演示点阵可访问 `?fixture=1#battle`）。
+- **本地预览**：运行 `node tmp/serve.mjs` 后浏览器打开 `http://127.0.0.1:4157/`（完整 4,723 张繁中卡牌与赛事环境已可正常交互；若要预览 M3 完成前的 500 格演示点阵可访问 `?fixture=1#battle`）。
 - **测试命令**：`npm test`（或 `node --test tests/*.test.mjs`）
 
 ## 当前状态
 
 - **已完成（M0 + M1 + M2 + M4 + 赛事管线）**：
   - `tools/meta/*` 已抓取 C1「Dual Fusion」赛季真实快照（61 场赛事 / 7,099 人次 / 19,412 场对局 / 537 原型，含 `meta.top.json`）；
-  - `tools/cards/*` 已生成完整 **4,577 张**繁中卡牌 `cards.json` 与 27 系列 `catalog.json`（52Poké 精准匹配 4,562 张 + 15 张官译兜底）；
+  - `tools/cards/*` 已生成**4,723 张**繁中卡牌 `cards.json` 与 28 系列 `catalog.json`，包含「銀海傳說」132 张及 P-C 系列特典 27 张；
   - 前端 6 大页面、数据卡面组件与 50 格点阵界面已完成真卡库实机验收，14 项单元测试全部通过；
   - `.github/workflows/test.yml` 与 `deploy.yml` 已按分层定时和 Pages Artifact 发布就位。
 - **对战版本** [v0.1.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.1.0) 加入胜率估计，[v0.2.0](https://github.com/RoGent-Z/ptcgp-deck-lab/releases/tag/v0.2.0) 加入玩家模拟对战测试。每版的对应关系见 [版本沿革](docs/release-versions.md)。

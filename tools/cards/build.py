@@ -64,11 +64,13 @@ SET_META = {
     "P-B": ("B系列特典卡", "Promo-B", 103),
     "SP1": ("最初的夥伴", "Special Pack: First Partners", 30),
     "C1": ("雙元融合", "Dual Fusion", 217),
-    "P-C": ("C系列特典卡", "Promo-C", 13),
+    "C2": ("銀海傳說", "Legend of the Silver Ocean", 132),
+    "P-C": ("C系列特典卡", "Promo-C", 27),
 }
 
 # 52Poké wiki set list pages for cross-referencing reprints & dual-types
 LIVE_SET_PAGES = [
+    ("C2", "銀海傳說（TCGP）"),
     ("C1", "雙元融合（TCGP）"),
     ("B4b", "高级补充包MEGA（TCGP）"),
     ("P-B", "B系列特典卡（TCGP）"),
@@ -125,6 +127,7 @@ PACK_ZH = {
     "First Partners": "最初的夥伴",
     "Dual Fusion Pikachu": "雙元融合 皮卡丘",
     "Dual Fusion Mega Mewtwo X": "雙元融合 超級超夢X",
+    "Legend of the Silver Ocean": "銀海傳說",
     "Promo-C": "C系列特典卡",
 }
 
@@ -174,6 +177,26 @@ FALLBACK_NAMES_ZH = {
     "Mega Mewtwo Y ex": "超級超夢Y ex",
     "Genome Converter Y": "基因轉換器Y",
     "Mega Dragonite ex": "超級快龍ex",
+    "Mega Victreebel ex": "超級大食花ex",
+    "Mega Delphox ex": "超級妖火紅狐ex",
+    "Mega Starmie ex": "超級寶石海星ex",
+    "Mega Eelektross ex": "超級麻麻鰻魚王ex",
+    "Galarian Perrserker ex": "伽勒爾 喵頭目ex",
+    "Piplup ex": "波加曼ex",
+    "Lugia ex": "洛奇亞ex",
+    "Alolan Exeggutor ex": "阿羅拉 椰蛋樹ex",
+    "Wailord ex": "吼鯨王ex",
+    "Rotom ex": "洛托姆ex",
+    "Silver Feather": "銀色之羽",
+    "Giant Bomb": "巨型炸彈",
+    "Canari": "卡娜莉",
+    "Grimsley": "越橘",
+    "Young Expeditioner": "年輕調查員",
+    "Sunken Temple": "沉沒的神殿",
+    "Alder": "阿戴克",
+    "Dreepy": "多龍梅西亞",
+    "Drakloak": "多龍奇",
+    "Dragapult": "多龍巴魯托",
 }
 
 
@@ -219,6 +242,8 @@ class ZhConverter:
             "梦幻": "夢幻",
             "超级": "超級",
             "双元": "雙元",
+            "多龙巴鲁托": "多龍巴魯托",
+            "多龍巴魯托": "多龍巴魯托",
             "只": "隻",
         })
         self.max_len = max((len(k) for k in self.st_phrase), default=1)
@@ -723,11 +748,27 @@ def main() -> int:
         for code, meta in SET_META.items()
     }
 
+    # The daily roster cache can lag behind the incremental release. Keep its
+    # verified translations and matching mechanics together across rebuilds.
+    supplement = PROJECT_ROOT / "data" / "card-sources" / "supplement-db.json"
+    supplement_ids = {next(iter(entry.values()))["id"] for entry in json.loads(supplement.read_text("utf8"))}
+    released = json.loads((PUBLIC_DATA / "cards.json").read_text("utf8"))
+    for card in released:
+        if card["id"] in supplement_ids:
+            cards.append(card)
+            stats = set_stats[card["set"]]
+            stats["count"] += 1
+            stats["wikiMatched"] += int(card.get("source", {}).get("site") == "52Poké")
+    if len(cards) != len(supplement_ids):
+        raise RuntimeError("Missing released translations for the supplemental card database")
+
     for row in extra:
         set_code = norm_set(row["set"])
         raw_num = int(row["number"])
         num = 31 + raw_num if (set_code == "SP1" and raw_num < 0) else raw_num
         cid = canon_id(set_code, raw_num)
+        if cid in supplement_ids:
+            continue
         en_name = row["name"].strip()
 
         wiki = by_id.get(cid)
@@ -829,6 +870,9 @@ def main() -> int:
         set_stats[set_code]["count"] += 1
 
     cards.sort(key=lambda c: (set_order.get(c["set"], 999), c["number"], c["id"]))
+
+    if {card["id"] for card in released} - {card["id"] for card in cards}:
+        raise RuntimeError("Roster would drop existing cards. Refresh the source archive first.")
 
     # Compact missing list for sets with many unbuilt pages
     sets_out = []

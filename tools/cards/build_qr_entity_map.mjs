@@ -3,6 +3,7 @@
 // Source: flibustier/pokemon-tcg-pocket-database (community game asset index cPK_/cTR_).
 import fs from 'node:fs';
 import path from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -11,9 +12,20 @@ const OUT_PATH = path.join(ROOT, 'public/data/qr-entity-map.json');
 const DB_URL = 'https://raw.githubusercontent.com/flibustier/pokemon-tcg-pocket-database/main/dist/cards.json';
 
 const cards = JSON.parse(fs.readFileSync(CARDS_PATH, 'utf8'));
-const resp = await fetch(DB_URL, { headers: { 'User-Agent': 'PocketLabBuilder' } });
-if (!resp.ok) throw Error(`Failed to fetch flibustier database: ${resp.status}`);
-const flib = await resp.json();
+let flib;
+try {
+  const resp = await fetch(DB_URL, { headers: { 'User-Agent': 'PocketLabBuilder' }, signal: AbortSignal.timeout(15000) });
+  if (!resp.ok) throw Error(`Failed to fetch flibustier database: ${resp.status}`);
+  flib = await resp.json();
+} catch (err) {
+  const cached = path.join(ROOT, 'data/card-sources/raw/flibustier-cards.json');
+  if (fs.existsSync(cached)) {
+    flib = JSON.parse(fs.readFileSync(cached, 'utf8'));
+  } else {
+    const raw = execFileSync('curl', ['-fsSL', '--compressed', '--retry', '3', '--max-time', '25', '-A', 'PocketLabBuilder', DB_URL], { maxBuffer: 30 * 1024 * 1024 }).toString('utf8');
+    flib = JSON.parse(raw);
+  }
+}
 
 // Map (SET-NUM) -> { kind: 'pk'|'tr', entityId: number, isBaseArt: boolean }
 const flibById = new Map();
@@ -85,10 +97,7 @@ const payload = {
   tr: serializeGroups(trGroups)
 };
 
+if (missing.length) throw Error('Missing QR entries: ' + missing.join(', '));
 fs.writeFileSync(OUT_PATH, JSON.stringify(payload), 'utf8');
 const bytes = fs.statSync(OUT_PATH).size;
 console.log(`Wrote ${OUT_PATH}: ${matched}/${cards.length} cards (${Object.keys(payload.pk).length} pk entities, ${Object.keys(payload.tr).length} tr entities, ${(bytes / 1024).toFixed(1)} KB)`);
-if (missing.length) {
-  console.error('Missing cards:', missing);
-  process.exit(1);
-}

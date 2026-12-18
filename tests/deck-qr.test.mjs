@@ -18,7 +18,7 @@ const entityMap = JSON.parse(await readFile(new URL("../public/data/qr-entity-ma
 const metaTop = JSON.parse(await readFile(new URL("../public/data/meta.top.json", import.meta.url), "utf8"));
 const cardsById = new Map(cards.map((c) => [c.id, c]));
 
-test("QR entity map covers all 4,577 cards including promos, fossils, and SP1 Mew", () => {
+test("QR entity map covers all 4,723 cards including promos, fossils, and SP1 Mew", () => {
   assert.equal(entityMap.totalCards, cards.length);
   const covered = new Set();
   for (const bucket of [entityMap.pk, entityMap.tr]) {

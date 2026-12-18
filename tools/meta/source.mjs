@@ -6,7 +6,7 @@ import {setTimeout as delay} from 'node:timers/promises';
 export const projectRoot=fileURLToPath(new URL('../../',import.meta.url));
 export const cacheRoot=join(projectRoot,'data/meta/cache-v1');
 export const source='https://play.limitlesstcg.com';
-const knownStarts={C1:'2026-10-29T01:00:00.000Z'};
+const knownStarts={C1:'2026-10-29T01:00:00.000Z',C2:'2026-12-16T01:00:00.000Z'};
 let nextApiRequest=0;
 
 export async function save(path,text) {

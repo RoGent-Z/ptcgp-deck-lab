@@ -1,0 +1,3663 @@
+[
+  {
+    "Pokemon": {
+      "id": "P-C-014",
+      "name": "Venomoth",
+      "hp": 80,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Venonat",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": {
+        "title": "Stinging Scales",
+        "effect": "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it."
+      },
+      "attacks": [
+        {
+          "title": "Flap",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-015",
+      "name": "Bellsprout",
+      "hp": 60,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Trip Over",
+          "energy_required": [
+            "G"
+          ],
+          "fixed_damage": 10,
+          "effect": "Flip a coin. If heads, this attack does 20 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-016",
+      "name": "Weepinbell",
+      "hp": 90,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Bellsprout",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Blot",
+          "energy_required": [
+            "G",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": "Heal 10 damage from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-017",
+      "name": "Mega Victreebel ex",
+      "hp": 230,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Weepinbell",
+      "weakness": "fire",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Noxious Acid",
+          "energy_required": [
+            "G",
+            "G"
+          ],
+          "fixed_damage": 80,
+          "effect": "Your opponent's Active Pokémon is now Poisoned. Do 30 damage to this Pokémon instead of the usual amount for this Special Condition."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-018",
+      "name": "Heracross",
+      "hp": 100,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Megahorn",
+          "energy_required": [
+            "G",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 130,
+          "effect": "Flip a coin. If tails, this attack does nothing."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-019",
+      "name": "Volcarona",
+      "hp": 120,
+      "types": [
+        "fire"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Larvesta",
+      "weakness": "water",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Flare Shot",
+          "energy_required": [
+            "R",
+            "R",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 180,
+          "effect": "Discard all Energy from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-020",
+      "name": "Fennekin",
+      "hp": 60,
+      "types": [
+        "fire"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scratch",
+          "energy_required": [
+            "R"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-021",
+      "name": "Bouffalant",
+      "hp": 100,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Rising Lunge",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": "Flip a coin. If heads, this attack does 40 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-022",
+      "name": "Lechonk",
+      "hp": 60,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Follow the Scent",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Flip a coin. If heads, put a random card from your discard pile into your hand."
+        }
+      ]
+    }
+  },
+  {
+    "Trainer": {
+      "id": "P-C-023",
+      "name": "Alder",
+      "subtype": "supporter",
+      "effect": "During this turn, attacks used by your Bouffalant and Volcarona cost 2 less [C] Energy."
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-024",
+      "name": "Togepi",
+      "hp": 60,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "metal",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Fairy Wind",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-025",
+      "name": "Mareep",
+      "hp": 70,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Rear Kick",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 10,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-026",
+      "name": "Flaaffy",
+      "hp": 90,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Mareep",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Electric Punch",
+          "energy_required": [
+            "L",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "P-C-027",
+      "name": "Ampharos",
+      "hp": 140,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Flaaffy",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Zapping Bullet",
+          "energy_required": [
+            "L",
+            "L",
+            "C"
+          ],
+          "fixed_damage": 90,
+          "effect": "1 of your opponent's Benched Pokémon is chosen at random. This attack also does 20 damage to it."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-001",
+      "name": "Oddish",
+      "hp": 60,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Stampede",
+          "energy_required": [
+            "G"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-002",
+      "name": "Gloom",
+      "hp": 70,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Oddish",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Slap",
+          "energy_required": [
+            "G"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-003",
+      "name": "Bellossom",
+      "hp": 130,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Gloom",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Petal Blizzard",
+          "energy_required": [
+            "G",
+            "G"
+          ],
+          "fixed_damage": null,
+          "effect": "This attack does 40 damage to each of your opponent's Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-004",
+      "name": "Venonat",
+      "hp": 60,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Beam",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-005",
+      "name": "Venomoth",
+      "hp": 80,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Venonat",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": {
+        "title": "Stinging Scales",
+        "effect": "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it."
+      },
+      "attacks": [
+        {
+          "title": "Flap",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-006",
+      "name": "Shuckle",
+      "hp": 80,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Double Whip",
+          "energy_required": [
+            "G"
+          ],
+          "fixed_damage": 30,
+          "effect": "Flip 2 coins. This attack does 30 damage for each heads."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-007",
+      "name": "Wimpod",
+      "hp": 70,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Ram",
+          "energy_required": [
+            "G",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-008",
+      "name": "Golisopod",
+      "hp": 120,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Wimpod",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Armor Press",
+          "energy_required": [
+            "G",
+            "G",
+            "C"
+          ],
+          "fixed_damage": 60,
+          "effect": "During your opponent's next turn, this Pokémon takes −30 damage from attacks."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-009",
+      "name": "Dhelmise",
+      "hp": 100,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Push Down",
+          "energy_required": [
+            "G",
+            "G"
+          ],
+          "fixed_damage": 50,
+          "effect": "Switch out your opponent's Active Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)"
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-010",
+      "name": "Larvesta",
+      "hp": 70,
+      "types": [
+        "fire"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "water",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Ram",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-011",
+      "name": "Volcarona",
+      "hp": 120,
+      "types": [
+        "fire"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Larvesta",
+      "weakness": "water",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Heat Wave",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": "Your opponent's Active Pokémon is now Burned."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-012",
+      "name": "Fennekin",
+      "hp": 60,
+      "types": [
+        "fire"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scratch",
+          "energy_required": [
+            "R"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-013",
+      "name": "Braixen",
+      "hp": 90,
+      "types": [
+        "fire"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Fennekin",
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Alluring Fireball",
+          "energy_required": [
+            "R",
+            "R"
+          ],
+          "fixed_damage": null,
+          "effect": "Switch in 1 of your opponent's Benched Pokémon to the Active Spot. If you do, this attack does 40 damage to the new Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-014",
+      "name": "Mega Delphox ex",
+      "hp": 210,
+      "types": [
+        "fire",
+        "psychic"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Braixen",
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Mystic Flare",
+          "energy_required": [
+            "R",
+            "R",
+            "C"
+          ],
+          "fixed_damage": 110,
+          "effect": "Your opponent's Active Pokémon is now Burned and Confused."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-015",
+      "name": "Sizzlipede",
+      "hp": 70,
+      "types": [
+        "fire"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "water",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Flare",
+          "energy_required": [
+            "R",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-016",
+      "name": "Centiskorch",
+      "hp": 120,
+      "types": [
+        "fire"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Sizzlipede",
+      "weakness": "water",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Heat Crawler",
+          "energy_required": [
+            "R",
+            "R",
+            "R",
+            "C"
+          ],
+          "fixed_damage": 120,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-017",
+      "name": "Horsea",
+      "hp": 60,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Razor Fin",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-018",
+      "name": "Seadra",
+      "hp": 80,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Horsea",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Sharp Fin",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-019",
+      "name": "Kingdra",
+      "hp": 150,
+      "types": [
+        "water"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Seadra",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Aqua Burst",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 30,
+          "effect": "This attack does 30 damage for each [W] Energy attached to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-020",
+      "name": "Staryu",
+      "hp": 60,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spinning Attack",
+          "energy_required": [
+            "W",
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-021",
+      "name": "Mega Starmie ex",
+      "hp": 190,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Staryu",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Galaxy Knuckle",
+          "energy_required": [
+            "W",
+            "W",
+            "W"
+          ],
+          "fixed_damage": 150,
+          "effect": "This Pokémon also does 20 damage to itself."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-022",
+      "name": "Lapras",
+      "hp": 100,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Tornado Shot",
+          "energy_required": [
+            "W",
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Discard a [W] Energy from this Pokémon, and this attack also does 30 damage to 1 of your opponent's Benched Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-023",
+      "name": "Wailmer",
+      "hp": 100,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Hold Still",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Heal 30 damage from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-024",
+      "name": "Wailord",
+      "hp": 200,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Wailmer",
+      "weakness": "lightning",
+      "retreat": 4,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Heavy Impact",
+          "energy_required": [
+            "W",
+            "W",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 100,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-025",
+      "name": "Piplup ex",
+      "hp": 120,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Bratty Bubble",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-026",
+      "name": "Wishiwashi",
+      "hp": 30,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dive",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Flip a coin. If heads, during your opponent's next turn, prevent all damage from—and effects of—attacks done to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-027",
+      "name": "Mareanie",
+      "hp": 60,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Peck",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-028",
+      "name": "Toxapex",
+      "hp": 110,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Mareanie",
+      "weakness": "lightning",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Pin Missile",
+          "energy_required": [
+            "W",
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Flip 4 coins. This attack does 40 damage for each heads."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-029",
+      "name": "Pikachu",
+      "hp": 60,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Volt Switch",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 20,
+          "effect": "Switch this Pokémon with 1 of your Benched [L] Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-030",
+      "name": "Alolan Raichu",
+      "hp": 110,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Pikachu",
+      "weakness": "fighting",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Zip-Zap Surfing",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 80,
+          "effect": "During this turn, if this Pokémon moved from your Bench to the Active Spot, your opponent's Active Pokémon is now Paralyzed."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-031",
+      "name": "Chinchou",
+      "hp": 70,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Gentle Slap",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-032",
+      "name": "Lanturn",
+      "hp": 120,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Chinchou",
+      "weakness": "fighting",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Aqua Spark",
+          "energy_required": [
+            "L",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 60,
+          "effect": "If this Pokémon has any [W] Energy attached, this attack does 60 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-033",
+      "name": "Rotom",
+      "hp": 70,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Junk Spark",
+          "energy_required": [
+            "L",
+            "L"
+          ],
+          "fixed_damage": 10,
+          "effect": "This attack does 10 more damage for each Item card in your discard pile."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-034",
+      "name": "Tynamo",
+      "hp": 40,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunder Wave",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 10,
+          "effect": "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-035",
+      "name": "Eelektrik",
+      "hp": 80,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Tynamo",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Static Shock",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-036",
+      "name": "Mega Eelektross ex",
+      "hp": 220,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Eelektrik",
+      "weakness": "fighting",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunderstrike Cannon",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 120,
+          "effect": "If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-037",
+      "name": "Stunfisk",
+      "hp": 90,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 2,
+      "ability": {
+        "title": "Body Trap",
+        "effect": "If this Pokémon is in the Active Spot and is damaged by an attack from your opponent's Pokémon, do 20 damage to the Attacking Pokémon."
+      },
+      "attacks": [
+        {
+          "title": "Flop",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-038",
+      "name": "Morpeko",
+      "hp": 60,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Electro Ball",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-039",
+      "name": "Togepi",
+      "hp": 60,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "metal",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Fairy Wind",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-040",
+      "name": "Togetic",
+      "hp": 90,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Togepi",
+      "weakness": "metal",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Flap",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-041",
+      "name": "Togekiss",
+      "hp": 140,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Togetic",
+      "weakness": "metal",
+      "retreat": 1,
+      "ability": {
+        "title": "Cheering Tailwind",
+        "effect": "As long as this Pokémon is in play, attacks used by your Basic Pokémon do +30 damage to your opponent's Active Pokémon."
+      },
+      "attacks": [
+        {
+          "title": "Speed Wing",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 60,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-042",
+      "name": "Natu",
+      "hp": 60,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Triple Strike",
+          "energy_required": [
+            "P"
+          ],
+          "fixed_damage": 10,
+          "effect": "Flip 3 coins. This attack does 10 damage for each heads."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-043",
+      "name": "Xatu",
+      "hp": 80,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Natu",
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Psychic",
+          "energy_required": [
+            "P",
+            "P"
+          ],
+          "fixed_damage": 10,
+          "effect": "This attack does 40 more damage for each Energy attached to your opponent's Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-044",
+      "name": "Sigilyph",
+      "hp": 80,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Powerjack",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": "If your opponent's Active Pokémon has an Ability, this attack does 40 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-045",
+      "name": "Frillish",
+      "hp": 60,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Rain Splash",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-046",
+      "name": "Jellicent",
+      "hp": 120,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Frillish",
+      "weakness": "darkness",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Wave Splash",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 70,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-047",
+      "name": "Hoopa",
+      "hp": 120,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Devilish Hands",
+          "energy_required": [
+            "P",
+            "P",
+            "P"
+          ],
+          "fixed_damage": null,
+          "effect": "1 of your opponent's Pokémon is chosen at random 6 times. For each time a Pokémon was chosen, do 20 damage to it."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-048",
+      "name": "Sinistea",
+      "hp": 30,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dual Draw",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Each player draws a card."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-049",
+      "name": "Polteageist",
+      "hp": 80,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Sinistea",
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Poltergeist",
+          "energy_required": [
+            "P"
+          ],
+          "fixed_damage": 40,
+          "effect": "Look at your opponent's hand, and this attack does 40 damage for each Trainer card you find there."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-050",
+      "name": "Machop",
+      "hp": 70,
+      "types": [
+        "fighting"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "psychic",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Training",
+          "energy_required": [
+            "F"
+          ],
+          "fixed_damage": null,
+          "effect": "Take a [F] Energy from your Energy Zone and attach it to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-051",
+      "name": "Machoke",
+      "hp": 100,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Machop",
+      "weakness": "psychic",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Beatdown",
+          "energy_required": [
+            "F",
+            "F",
+            "F"
+          ],
+          "fixed_damage": 70,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-052",
+      "name": "Machamp",
+      "hp": 150,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Machoke",
+      "weakness": "psychic",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Goal-Saving Chop",
+          "energy_required": [
+            "F",
+            "F",
+            "F",
+            "C"
+          ],
+          "fixed_damage": 100,
+          "effect": "During your opponent's next turn, they can't get any points."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-053",
+      "name": "Barboach",
+      "hp": 70,
+      "types": [
+        "fighting"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Slight Intrusion",
+          "energy_required": [
+            "F"
+          ],
+          "fixed_damage": 30,
+          "effect": "This Pokémon also does 10 damage to itself."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-054",
+      "name": "Whiscash",
+      "hp": 120,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Barboach",
+      "weakness": "grass",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Fight Back",
+          "energy_required": [
+            "F",
+            "F"
+          ],
+          "fixed_damage": 40,
+          "effect": "If this Pokémon has damage on it, this attack does 60 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-055",
+      "name": "Baltoy",
+      "hp": 60,
+      "types": [
+        "fighting"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Sand Spray",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-056",
+      "name": "Claydol",
+      "hp": 100,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Baltoy",
+      "weakness": "grass",
+      "retreat": 2,
+      "ability": {
+        "title": "Seal in Clay",
+        "effect": "As long as this Pokémon is in play, each player can't attach any Pokémon Tools from their hand."
+      },
+      "attacks": [
+        {
+          "title": "Spinning Attack",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-057",
+      "name": "Relicanth",
+      "hp": 90,
+      "types": [
+        "fighting"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dive",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": "Flip a coin. If heads, during your opponent's next turn, prevent all damage from—and effects of—attacks done to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-058",
+      "name": "Sandygast",
+      "hp": 80,
+      "types": [
+        "fighting"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Hook",
+          "energy_required": [
+            "F",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-059",
+      "name": "Palossand",
+      "hp": 140,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Sandygast",
+      "weakness": "grass",
+      "retreat": 4,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spooky Sand",
+          "energy_required": [
+            "F",
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 100,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-060",
+      "name": "Carvanha",
+      "hp": 60,
+      "types": [
+        "darkness"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Darkness Fang",
+          "energy_required": [
+            "D",
+            "D"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-061",
+      "name": "Sharpedo",
+      "hp": 100,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Carvanha",
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Crunch",
+          "energy_required": [
+            "D",
+            "D",
+            "D"
+          ],
+          "fixed_damage": 70,
+          "effect": "Discard a random Energy from your opponent's Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-062",
+      "name": "Purrloin",
+      "hp": 50,
+      "types": [
+        "darkness"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cat Kick",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-063",
+      "name": "Liepard",
+      "hp": 90,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Purrloin",
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spike Draw",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": 30,
+          "effect": "Draw a card."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-064",
+      "name": "Pawniard",
+      "hp": 60,
+      "types": [
+        "darkness"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cut",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-065",
+      "name": "Bisharp",
+      "hp": 90,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Pawniard",
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Slashing Strike",
+          "energy_required": [
+            "D",
+            "C"
+          ],
+          "fixed_damage": 90,
+          "effect": "During your next turn, this Pokémon can't use Slashing Strike."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-066",
+      "name": "Kingambit",
+      "hp": 150,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Bisharp",
+      "weakness": "grass",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Slashing Strike",
+          "energy_required": [
+            "D",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 130,
+          "effect": "During your next turn, this Pokémon can't use Slashing Strike."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-067",
+      "name": "Skrelp",
+      "hp": 60,
+      "types": [
+        "darkness"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spit Poison",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": null,
+          "effect": "Your opponent's Active Pokémon is now Poisoned."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-068",
+      "name": "Dragalge",
+      "hp": 90,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Skrelp",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Smokescreen",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": 40,
+          "effect": "During your opponent's next turn, if the Defending Pokémon tries to use an attack, your opponent flips a coin. If tails, that attack doesn't happen."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-069",
+      "name": "Galarian Meowth",
+      "hp": 70,
+      "types": [
+        "metal"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Metal Claw",
+          "energy_required": [
+            "M"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-070",
+      "name": "Galarian Perrserker ex",
+      "hp": 150,
+      "types": [
+        "metal"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Galarian Meowth",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scritch-Scratch Nails",
+          "energy_required": [
+            "M",
+            "C"
+          ],
+          "fixed_damage": 70,
+          "effect": "Flip 2 coins. For each heads, discard a random Energy from your opponent's Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-071",
+      "name": "Mawile",
+      "hp": 70,
+      "types": [
+        "metal"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Surprise Attack",
+          "energy_required": [
+            "M"
+          ],
+          "fixed_damage": 60,
+          "effect": "Flip a coin. If tails, this attack does nothing."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-072",
+      "name": "Jirachi",
+      "hp": 60,
+      "types": [
+        "metal"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Doom Desire",
+          "energy_required": [
+            "M",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Discard all Energy from this Pokémon. At the end of your opponent's next turn, Knock Out the Defending Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-073",
+      "name": "Dreepy",
+      "hp": 60,
+      "types": [
+        "dragon"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": null,
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Bite",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-074",
+      "name": "Drakloak",
+      "hp": 90,
+      "types": [
+        "dragon"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Dreepy",
+      "weakness": null,
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dragon Headbutt",
+          "energy_required": [
+            "R",
+            "P"
+          ],
+          "fixed_damage": 60,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-075",
+      "name": "Dragapult",
+      "hp": 150,
+      "types": [
+        "dragon"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Drakloak",
+      "weakness": null,
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dragon Darts",
+          "energy_required": [
+            "R",
+            "P",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "This attack does 60 damage to 2 of your opponent's Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-076",
+      "name": "Pidgey",
+      "hp": 50,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Quick Attack",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": "Flip a coin. If heads, this attack does 20 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-077",
+      "name": "Pidgeotto",
+      "hp": 80,
+      "types": [
+        "colorless"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Pidgey",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Peck Bugs",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": "If your opponent's Active Pokémon is a [G] Pokémon, this attack does 40 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-078",
+      "name": "Pidgeot",
+      "hp": 130,
+      "types": [
+        "colorless"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Pidgeotto",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": {
+        "title": "Mach Draw",
+        "effect": "Once during your turn, you may use this Ability. Draw a card."
+      },
+      "attacks": [
+        {
+          "title": "Wing Attack",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 70,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-079",
+      "name": "Lugia ex",
+      "hp": 150,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cutting Wind",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        },
+        {
+          "title": "Sea Guardian’s Storm",
+          "energy_required": [
+            "C",
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 200,
+          "effect": "Discard all Energy from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-080",
+      "name": "Oranguru",
+      "hp": 100,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Whap Down",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-081",
+      "name": "Shroodle",
+      "hp": 60,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spray Fluid",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-082",
+      "name": "Grafaiai",
+      "hp": 90,
+      "types": [
+        "colorless"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Shroodle",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Venomous Hit",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": "Your opponent's Active Pokémon is now Poisoned."
+        }
+      ]
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-083",
+      "name": "Silver Feather",
+      "subtype": "item",
+      "effect": "Attach 2 [W] Energy from your discard pile to your Active Lugia ex."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-084",
+      "name": "Giant Bomb",
+      "subtype": "tool",
+      "effect": "If this card is attached to a Pokémon, discard it at the end of your opponent's turn. If the Pokémon this card is attached to is in the Active Spot and takes 120 or more damage from an attack from your opponent's Pokémon, do 80 damage to the Attacking Pokémon."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-085",
+      "name": "Canari",
+      "subtype": "supporter",
+      "effect": "Put 2 random Basic [L] Pokémon from your deck into your hand."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-086",
+      "name": "Grimsley",
+      "subtype": "supporter",
+      "effect": "Flip a coin. If heads, during this turn, attacks used by your Liepard or Bisharp do +100 damage to your opponent's Active Pokémon."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-087",
+      "name": "Young Expeditioner",
+      "subtype": "supporter",
+      "effect": "During your opponent's next turn, all of your Basic Pokémon take −20 damage from attacks from your opponent's Pokémon."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-088",
+      "name": "Sunken Temple",
+      "subtype": "stadium",
+      "effect": "Prevent all damage done to Benched Pokémon (both yours and your opponent's) by the opponent's attacks and Abilities."
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-089",
+      "name": "Bellossom",
+      "hp": 130,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Gloom",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Petal Blizzard",
+          "energy_required": [
+            "G",
+            "G"
+          ],
+          "fixed_damage": null,
+          "effect": "This attack does 40 damage to each of your opponent's Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-090",
+      "name": "Fennekin",
+      "hp": 60,
+      "types": [
+        "fire"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scratch",
+          "energy_required": [
+            "R"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-091",
+      "name": "Braixen",
+      "hp": 90,
+      "types": [
+        "fire"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Fennekin",
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Alluring Fireball",
+          "energy_required": [
+            "R",
+            "R"
+          ],
+          "fixed_damage": null,
+          "effect": "Switch in 1 of your opponent's Benched Pokémon to the Active Spot. If you do, this attack does 40 damage to the new Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-092",
+      "name": "Wishiwashi",
+      "hp": 30,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dive",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Flip a coin. If heads, during your opponent's next turn, prevent all damage from—and effects of—attacks done to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-093",
+      "name": "Togekiss",
+      "hp": 140,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Togetic",
+      "weakness": "metal",
+      "retreat": 1,
+      "ability": {
+        "title": "Cheering Tailwind",
+        "effect": "As long as this Pokémon is in play, attacks used by your Basic Pokémon do +30 damage to your opponent's Active Pokémon."
+      },
+      "attacks": [
+        {
+          "title": "Speed Wing",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 60,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-094",
+      "name": "Polteageist",
+      "hp": 80,
+      "types": [
+        "psychic"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Sinistea",
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Poltergeist",
+          "energy_required": [
+            "P"
+          ],
+          "fixed_damage": 40,
+          "effect": "Look at your opponent's hand, and this attack does 40 damage for each Trainer card you find there."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-095",
+      "name": "Machamp",
+      "hp": 150,
+      "types": [
+        "fighting"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Machoke",
+      "weakness": "psychic",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Goal-Saving Chop",
+          "energy_required": [
+            "F",
+            "F",
+            "F",
+            "C"
+          ],
+          "fixed_damage": 100,
+          "effect": "During your opponent's next turn, they can't get any points."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-096",
+      "name": "Liepard",
+      "hp": 90,
+      "types": [
+        "darkness"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Purrloin",
+      "weakness": "grass",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spike Draw",
+          "energy_required": [
+            "D"
+          ],
+          "fixed_damage": 30,
+          "effect": "Draw a card."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-097",
+      "name": "Dragapult",
+      "hp": 150,
+      "types": [
+        "dragon"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Drakloak",
+      "weakness": null,
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Dragon Darts",
+          "energy_required": [
+            "R",
+            "P",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "This attack does 60 damage to 2 of your opponent's Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-098",
+      "name": "Shroodle",
+      "hp": 60,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Spray Fluid",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 20,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-099",
+      "name": "Silver Feather",
+      "subtype": "item",
+      "effect": "Attach 2 [W] Energy from your discard pile to your Active Lugia ex."
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-100",
+      "name": "Mega Delphox ex",
+      "hp": 210,
+      "types": [
+        "fire",
+        "psychic"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Braixen",
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Mystic Flare",
+          "energy_required": [
+            "R",
+            "R",
+            "C"
+          ],
+          "fixed_damage": 110,
+          "effect": "Your opponent's Active Pokémon is now Burned and Confused."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-101",
+      "name": "Mega Starmie ex",
+      "hp": 190,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Staryu",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Galaxy Knuckle",
+          "energy_required": [
+            "W",
+            "W",
+            "W"
+          ],
+          "fixed_damage": 150,
+          "effect": "This Pokémon also does 20 damage to itself."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-102",
+      "name": "Piplup ex",
+      "hp": 120,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Bratty Bubble",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-103",
+      "name": "Mega Eelektross ex",
+      "hp": 220,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Eelektrik",
+      "weakness": "fighting",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunderstrike Cannon",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 120,
+          "effect": "If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-104",
+      "name": "Galarian Perrserker ex",
+      "hp": 150,
+      "types": [
+        "metal"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Galarian Meowth",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scritch-Scratch Nails",
+          "energy_required": [
+            "M",
+            "C"
+          ],
+          "fixed_damage": 70,
+          "effect": "Flip 2 coins. For each heads, discard a random Energy from your opponent's Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-105",
+      "name": "Lugia ex",
+      "hp": 150,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cutting Wind",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        },
+        {
+          "title": "Sea Guardian’s Storm",
+          "energy_required": [
+            "C",
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 200,
+          "effect": "Discard all Energy from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-106",
+      "name": "Canari",
+      "subtype": "supporter",
+      "effect": "Put 2 random Basic [L] Pokémon from your deck into your hand."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-107",
+      "name": "Grimsley",
+      "subtype": "supporter",
+      "effect": "Flip a coin. If heads, during this turn, attacks used by your Liepard or Bisharp do +100 damage to your opponent's Active Pokémon."
+    }
+  },
+  {
+    "Trainer": {
+      "id": "C2-108",
+      "name": "Young Expeditioner",
+      "subtype": "supporter",
+      "effect": "During your opponent's next turn, all of your Basic Pokémon take −20 damage from attacks from your opponent's Pokémon."
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-109",
+      "name": "Mega Delphox ex",
+      "hp": 210,
+      "types": [
+        "fire",
+        "psychic"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Braixen",
+      "weakness": "water",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Mystic Flare",
+          "energy_required": [
+            "R",
+            "R",
+            "C"
+          ],
+          "fixed_damage": 110,
+          "effect": "Your opponent's Active Pokémon is now Burned and Confused."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-110",
+      "name": "Mega Starmie ex",
+      "hp": 190,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Staryu",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Galaxy Knuckle",
+          "energy_required": [
+            "W",
+            "W",
+            "W"
+          ],
+          "fixed_damage": 150,
+          "effect": "This Pokémon also does 20 damage to itself."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-111",
+      "name": "Piplup ex",
+      "hp": 120,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Bratty Bubble",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-112",
+      "name": "Mega Eelektross ex",
+      "hp": 220,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Eelektrik",
+      "weakness": "fighting",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunderstrike Cannon",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 120,
+          "effect": "If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-113",
+      "name": "Galarian Perrserker ex",
+      "hp": 150,
+      "types": [
+        "metal"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Galarian Meowth",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Scritch-Scratch Nails",
+          "energy_required": [
+            "M",
+            "C"
+          ],
+          "fixed_damage": 70,
+          "effect": "Flip 2 coins. For each heads, discard a random Energy from your opponent's Active Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-114",
+      "name": "Lugia ex",
+      "hp": 150,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cutting Wind",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        },
+        {
+          "title": "Sea Guardian’s Storm",
+          "energy_required": [
+            "C",
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 200,
+          "effect": "Discard all Energy from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-115",
+      "name": "Alolan Raichu",
+      "hp": 110,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Pikachu",
+      "weakness": "fighting",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Zip-Zap Surfing",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 80,
+          "effect": "During this turn, if this Pokémon moved from your Bench to the Active Spot, your opponent's Active Pokémon is now Paralyzed."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-116",
+      "name": "Lugia ex",
+      "hp": 150,
+      "types": [
+        "colorless"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Cutting Wind",
+          "energy_required": [
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        },
+        {
+          "title": "Sea Guardian’s Storm",
+          "energy_required": [
+            "C",
+            "C",
+            "C",
+            "C"
+          ],
+          "fixed_damage": 200,
+          "effect": "Discard all Energy from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-117",
+      "name": "Venonat",
+      "hp": 60,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Beam",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-118",
+      "name": "Venomoth",
+      "hp": 80,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Venonat",
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": {
+        "title": "Stinging Scales",
+        "effect": "Once during your turn, you may use this Ability. Do 10 damage to each of your opponent's Pokémon that has damage on it."
+      },
+      "attacks": [
+        {
+          "title": "Flap",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": 50,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-119",
+      "name": "Wimpod",
+      "hp": 70,
+      "types": [
+        "grass"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Ram",
+          "energy_required": [
+            "G",
+            "C"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-120",
+      "name": "Golisopod",
+      "hp": 120,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Wimpod",
+      "weakness": "fire",
+      "retreat": 2,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Armor Press",
+          "energy_required": [
+            "G",
+            "G",
+            "C"
+          ],
+          "fixed_damage": 60,
+          "effect": "During your opponent's next turn, this Pokémon takes −30 damage from attacks."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-121",
+      "name": "Kingdra",
+      "hp": 150,
+      "types": [
+        "water"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Seadra",
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Aqua Burst",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 30,
+          "effect": "This attack does 30 damage for each [W] Energy attached to this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-122",
+      "name": "Wailmer",
+      "hp": 100,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Hold Still",
+          "energy_required": [
+            "C",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Heal 30 damage from this Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-123",
+      "name": "Tynamo",
+      "hp": 40,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunder Wave",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 10,
+          "effect": "Flip a coin. If heads, your opponent's Active Pokémon is now Paralyzed."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-124",
+      "name": "Eelektrik",
+      "hp": 80,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Tynamo",
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Static Shock",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 30,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-125",
+      "name": "Morpeko",
+      "hp": 60,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Electro Ball",
+          "energy_required": [
+            "L"
+          ],
+          "fixed_damage": 40,
+          "effect": ""
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-126",
+      "name": "Sigilyph",
+      "hp": 80,
+      "types": [
+        "psychic"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "darkness",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Powerjack",
+          "energy_required": [
+            "C"
+          ],
+          "fixed_damage": 10,
+          "effect": "If your opponent's Active Pokémon has an Ability, this attack does 40 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-127",
+      "name": "Alolan Exeggutor ex",
+      "hp": 180,
+      "types": [
+        "grass"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Exeggcute",
+      "weakness": "fire",
+      "retreat": 4,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Long-Neck Hammering",
+          "energy_required": [
+            "G",
+            "G",
+            "G"
+          ],
+          "fixed_damage": 100,
+          "effect": "1 of your opponent's Benched Pokémon is chosen at random. This attack also does 50 damage to it."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-128",
+      "name": "Wailord ex",
+      "hp": 250,
+      "types": [
+        "water"
+      ],
+      "stage": "stage1",
+      "evolvesFrom": "Wailmer",
+      "weakness": "lightning",
+      "retreat": 4,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Wondrous Waves",
+          "energy_required": [
+            "W",
+            "W",
+            "W",
+            "W"
+          ],
+          "fixed_damage": 100,
+          "effect": "This Pokémon recovers from all Special Conditions."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-129",
+      "name": "Rotom ex",
+      "hp": 120,
+      "types": [
+        "lightning"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fighting",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Junk Spark",
+          "energy_required": [
+            "L",
+            "L"
+          ],
+          "fixed_damage": 30,
+          "effect": "This attack does 10 more damage for each Item card in your discard pile."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-130",
+      "name": "Mega Eelektross ex",
+      "hp": 220,
+      "types": [
+        "lightning"
+      ],
+      "stage": "stage2",
+      "evolvesFrom": "Eelektrik",
+      "weakness": "fighting",
+      "retreat": 3,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Thunderstrike Cannon",
+          "energy_required": [
+            "L",
+            "L",
+            "L"
+          ],
+          "fixed_damage": 120,
+          "effect": "If this Pokémon has at least 2 extra [L] Energy attached, this attack does 80 more damage."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-131",
+      "name": "Piplup ex",
+      "hp": 120,
+      "types": [
+        "water"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "lightning",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Bratty Bubble",
+          "energy_required": [
+            "W"
+          ],
+          "fixed_damage": 40,
+          "effect": "Take a [W] Energy from your Energy Zone and attach it to 1 of your Benched Pokémon."
+        }
+      ]
+    }
+  },
+  {
+    "Pokemon": {
+      "id": "C2-132",
+      "name": "Jirachi",
+      "hp": 60,
+      "types": [
+        "metal"
+      ],
+      "stage": "basic",
+      "evolvesFrom": null,
+      "weakness": "fire",
+      "retreat": 1,
+      "ability": null,
+      "attacks": [
+        {
+          "title": "Doom Desire",
+          "energy_required": [
+            "M",
+            "C"
+          ],
+          "fixed_damage": null,
+          "effect": "Discard all Energy from this Pokémon. At the end of your opponent's next turn, Knock Out the Defending Pokémon."
+        }
+      ]
+    }
+  }
+]

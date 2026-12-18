@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
-  "count": 4577,
-  "expectedTotal": 4577,
-  "asOf": "2026-11-19T09:19:13.658250Z",
+  "count": 4723,
+  "expectedTotal": 4723,
+  "asOf": "2026-12-18T07:21:20.814278Z",
   "source": "52Poké 神奇寶貝百科 (CC BY-NC-SA 3.0) + pokemon-tcg-pocket-database (MIT)",
   "sets": [
     {
@@ -219,17 +219,7 @@
       "expected": 103,
       "count": 103,
       "wikiMatched": 90,
-      "missing": [
-        "P-B-024 (Mega Latios ex)",
-        "P-B-029 (Mega Medicham ex)",
-        "P-B-051 (Zygarde)",
-        "P-B-052 (Zygarde)",
-        "P-B-053 (Zygarde ex)",
-        "P-B-055 (Zygarde ex)",
-        "P-B-056 (Mega Heracross ex)",
-        "P-B-066 (Ceruledge ex)",
-        "…等共 13 張待 52Poké 補錄"
-      ]
+      "missing": []
     },
     {
       "id": "SP1",
@@ -250,16 +240,22 @@
       "missing": []
     },
     {
+      "id": "C2",
+      "name": "銀海傳說",
+      "nameEn": "Legend of the Silver Ocean",
+      "expected": 132,
+      "count": 132,
+      "wikiMatched": 132,
+      "missing": []
+    },
+    {
       "id": "P-C",
       "name": "C系列特典卡",
       "nameEn": "Promo-C",
-      "expected": 13,
-      "count": 13,
-      "wikiMatched": 11,
-      "missing": [
-        "P-C-002 (Mega Mewtwo Y ex)",
-        "P-C-009 (Genome Converter Y)"
-      ]
+      "expected": 27,
+      "count": 27,
+      "wikiMatched": 14,
+      "missing": []
     }
   ]
 }

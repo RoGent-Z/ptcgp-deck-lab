@@ -20,7 +20,8 @@ const SEASON_ZH = {
   B2b: '終極對決',
   B3b: '火箭隊的野心',
   B4: '天空主宰',
-  C1: '雙元融合'
+  C1: '雙元融合',
+  C2: '銀海傳說'
 };
 
 export function buildCardTranslator(cards = [], catalogSets = []) {
