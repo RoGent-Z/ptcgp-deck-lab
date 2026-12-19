@@ -22,9 +22,17 @@ export const STADIUM_VENUES = [
   [13, 'crater', '第零區', '#36669d', '#55dede'],
   [14, 'nursery', '兒童房', '#b64639', '#ffbc43'],
   [15, 'temple', '沉沒的神殿', '#165f79', '#45c9bd']
-].map(([stadium,id,label,ink,accent]) => ({stadium,id,label,ink,accent}));
+].map(([stadium,id,label,ink,accent]) => ({stadium,scene:stadium,id,label,ink,accent}));
 
-export const ARENA_3D_THEMES = [...CLASSIC_VENUES, ...STADIUM_VENUES];
+// Scenic venues can only be selected by the player. They have no rules code.
+export const SCENIC_VENUES = [
+  ['fjord', '雪光峽灣', '#325885', '#77eac9'],
+  ['forge', '熔岩工坊', '#a84028', '#f59a34'],
+  ['festival', '海上燈祭', '#77396b', '#fd9573'],
+  ['skyport', '雲端空港', '#28678e', '#fbcc78']
+].map(([id,label,ink,accent]) => ({scene:id,id,label,ink,accent}));
+
+export const ARENA_3D_THEMES = [...CLASSIC_VENUES, ...SCENIC_VENUES, ...STADIUM_VENUES];
 
 export function isVenuePreference(value) {
   return value === 'auto' || ARENA_3D_THEMES.some(t => t.id === value);
@@ -46,14 +54,21 @@ export function renderVenuePicker(preference) {
     <button type="button" class="venue-follow" data-action="play-set-3d-theme" data-theme="auto" aria-pressed="${preference === 'auto'}">
       <span aria-hidden="true">↻</span>跟隨競技場卡
     </button>
+    <h3>主題場地</h3>
+    <div class="venue-grid" role="group" aria-label="主題場地">${SCENIC_VENUES.map(button).join('')}</div>
+    <h3>經典場地</h3>
     <div class="venue-grid" role="group" aria-label="經典場地">${CLASSIC_VENUES.map(button).join('')}</div>
     <h3>競技場卡</h3>
-    <div class="venue-grid" role="group" aria-label="競技場卡">${STADIUM_VENUES.map(button).join('')}</div>
+    <div class="venue-grid venue-stadiums" role="group" aria-label="競技場卡">${STADIUM_VENUES.map(button).join('')}</div>
   </section>`;
 }
 
 // Court emblems share the same 40-unit grid and stroke weight.
 const emblems = {
+  fjord: 'M20 3V37 M5 11 35 29 M5 29 35 11 M14 7 20 13 26 7 M14 33 20 27 26 33 M5 18 12 15 11 8 M29 32 28 25 35 22 M11 32 12 25 5 22 M35 18 28 15 29 8',
+  forge: 'M5 36 15 17H25L35 36Z M10 27 17 24 21 28 24 21 31 29 M18 12 12 6 M22 12 28 6 M20 7V2 M4 12H9 M31 12H36',
+  festival: 'M13 6H27V10H13Z M13 28H27V32H13Z M13 10C4 12 4 26 13 28 M27 10C36 12 36 26 27 28 M18 10Q11 19 18 28 M22 10Q29 19 22 28 M20 1V6 M17 32V37 M20 32V39 M23 32V37',
+  skyport: 'M5 16Q8 5 22 6Q35 6 38 16Q35 26 22 26Q8 25 5 16Z M5 16H38 M5 16 2 9 9 10 M5 16 2 23 9 22 M20 6Q10 16 20 26 M26 6Q33 16 26 26 M16 26 19 33H27L30 25',
   prism: 'M20 3 30 14 26 31 20 37 14 31 10 14Z M10 14H30 M20 3V37 M10 20 3 16 7 30 15 34 M30 20 37 16 33 30 25 34',
   training: 'M33 20A13 13 0 1 1 20 7 M27 20A7 7 0 1 1 20 13 M20 20 35 5 M28 12V6L33 2V8H39L34 12Z M12 31 8 37 M28 31 32 37',
   plains: 'M12 36H28L24 18H16Z M20 17 6 8 3 14 20 17 29 3 23 1 20 17 34 26 37 20 20 17 11 31 17 33Z',
@@ -72,7 +87,7 @@ const emblems = {
 };
 
 export function venueMark(venue) {
-  if (!venue.stadium) return '';
+  if (!venue.scene) return '';
   const mark = `<svg viewBox="0 0 40 40" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round"><path d="${emblems[venue.id]}"/></svg>`;
   return `<div class="venue-marks" aria-hidden="true">${mark}${mark}</div>`;
 }

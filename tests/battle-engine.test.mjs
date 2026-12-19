@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { access, readFile } from "node:fs/promises";
 import test from "node:test";
+import { resolveOpponentLineup } from "../public/app/battle.mjs";
 import { instantiateBattle } from "../public/battle/runtime.mjs";
 import { instantiateFastSim } from "../public/battle/fastsim-runtime.mjs";
 import {
@@ -9,6 +10,7 @@ import {
   createEmptyExploreStats,
   encodeCardForFastSim,
   encodeDeckEnergyMask,
+  getCardV3Template,
   matchDeckStrategies,
   mergeExploreChunkStats,
   replaceDeckCardOnce,
@@ -130,9 +132,13 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
     assert.ok(info.ev >= 1000, `${cid} expected >= 1000 decisions, got ${info.ev}`);
   }
 
-  const metaTop = JSON.parse(await readFile(new URL("../public/data/meta.top.json", import.meta.url), "utf8"));
-  const top10 = metaTop.entries.slice(0, 10);
-  const distinctIds = [...new Set(top10.flatMap((e) => e.representative.cards.map((c) => c.id)))];
+  // DeckGym ships a frozen card list. Replay its original C1 opponents from the V3 evaluation.
+  const lineup = JSON.parse(await readFile(new URL("../reports/battle-ml-c1-v3/lineup.json", import.meta.url), "utf8"));
+  assert.equal(lineup.source.season, "C1");
+  const gymDecks = lineup.decks.slice(0, 10).map(({ id, cards, energy }) => ({ id, cards, energy }));
+  assert.equal(gymDecks.length, 10);
+  const [gymPlayer, gymOpponent] = gymDecks;
+  const distinctIds = [...new Set(gymDecks.flatMap((e) => e.cards.map((c) => c.id)))];
 
   const engine = await instantiateBattle(await readFile(wasm));
   const cov = engine({ op: "coverage", ids: distinctIds });
@@ -142,10 +148,10 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
 
   const batch = engine({
     op: "batch",
-    games: top10.slice(0, 4).map((opp, i) => ({
+    games: gymDecks.slice(0, 4).map((opp, i) => ({
       op: "game",
-      deck: { cards: top10[0].representative.cards, energy: top10[0].representative.energy },
-      enemy: { cards: opp.representative.cards, energy: opp.representative.energy },
+      deck: gymPlayer,
+      enemy: opp,
       weights: v3.weights,
       seed: 100 + i,
       first: i % 2,
@@ -160,8 +166,8 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
 
   const fullFlow = engine({
     op: "game",
-    deck: { cards: top10[0].representative.cards, energy: top10[0].representative.energy },
-    enemy: { cards: top10[1].representative.cards, energy: top10[1].representative.energy },
+    deck: gymPlayer,
+    enemy: gymOpponent,
     weights: v3.weights,
     seed: 2026,
     first: 0,
@@ -174,10 +180,8 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   const cands = buildExplorationCandidates(v3.weights, "engine-test-100k", 20);
   const expChunk = engine({
     op: "explore_chunk",
-    deck: { cards: top10[0].representative.cards, energy: top10[0].representative.energy },
-    enemies: [
-      { id: top10[1].id, cards: top10[1].representative.cards, energy: top10[1].representative.energy }
-    ],
+    deck: gymPlayer,
+    enemies: [gymOpponent],
     candidates: cands,
     enemy_weights: v3.weights,
     seed_prefix: "ut-exp",
@@ -189,16 +193,16 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.equal(expChunk.wins + expChunk.draws + expChunk.losses, 40);
   assert.equal(expChunk.byCandidate.length, 20);
 
-  const acc = createEmptyExploreStats([top10[1].id], 20);
+  const acc = createEmptyExploreStats([gymOpponent.id], 20);
   mergeExploreChunkStats(acc, expChunk);
   const strategy = synthesizeWinningStrategyFromStats(acc, v3.weights, cands);
   assert.equal(strategy.weights.length, 22);
 
   const testChunk = engine({
     op: "test_chunk",
-    deck: { cards: top10[0].representative.cards, energy: top10[0].representative.energy },
-    enemy: { cards: top10[1].representative.cards, energy: top10[1].representative.energy },
-    opponent_id: top10[1].id,
+    deck: gymPlayer,
+    enemy: gymOpponent,
+    opponent_id: gymOpponent.id,
     weights: strategy.weights,
     enemy_weights: v3.weights,
     seed_prefix: "ut-test",
@@ -217,11 +221,11 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   };
   const replay0 = engine({
     op: "game",
-    deck: { cards: top10[0].representative.cards, energy: top10[0].representative.energy },
-    enemy: { cards: top10[1].representative.cards, energy: top10[1].representative.energy },
+    deck: gymPlayer,
+    enemy: gymOpponent,
     weights: strategy.weights,
     enemy_weights: v3.weights,
-    seed: fnv1a32(`ut-test:${top10[1].id}:0`),
+    seed: fnv1a32(`ut-test:${gymOpponent.id}:0`),
     first: 0,
     replay: true
   });
@@ -234,7 +238,21 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   setCardMechanicsDb(cardMechanicsV3);
   const cardsAll = JSON.parse(await readFile(new URL("../public/data/cards.json", import.meta.url), "utf8"));
   const cardById = new Map(cardsAll.map((c) => [c.id, c]));
-  const matched = matchDeckStrategies(top10[0].representative, top10.map((e, i) => ({ rank: i + 1, entry: e })), lexDoc, v3.weights);
+  // Exercise the current top ten through the same coverage gate as the desktop app.
+  const metaTop = JSON.parse(await readFile(new URL("../public/data/meta.top.json", import.meta.url), "utf8"));
+  const top10 = metaTop.entries.slice(0, 10);
+  assert.equal(top10.length, 10);
+  const currentIds = [...new Set(top10.flatMap(e => e.representative.cards.map(c => c.id)))];
+  const { coverage } = engine({ op: "coverage", ids: currentIds });
+  for (const id of currentIds) {
+    assert.ok(coverage[id], id);
+    assert.equal(getCardV3Template(id)?.length, 26, id);
+  }
+  for (const e of top10) assert.deepEqual(validateDeck(e.representative, cardById), [], e.id);
+  const { selected, skipped } = resolveOpponentLineup(metaTop, coverage);
+  assert.deepEqual(skipped, []);
+  assert.deepEqual(selected.map(o => o.entry.id), top10.map(e => e.id));
+  const matched = matchDeckStrategies(top10[0].representative, selected, lexDoc, v3.weights);
   assert.ok(matched.matchedCount >= 100, `Expected >= 100 matched strategies, got ${matched.matchedCount}`);
   const expand = (rep, bonusMap = {}) => {
     const out = [];
@@ -376,18 +394,29 @@ test("deployed models (1B5M全量模型, 1M5Q轻量模型, GTG精英轻量模型
   assert.equal(optPrep.candidates[0].isOriginal, true);
   assert.equal(optPrep.candidates[0].card.id, targetId);
 
+  // A type-specific regression needs a Fire deck regardless of which deck currently ranks first.
+  const fireDeck = lineup.decks.find(d => d.id === "mega-charizard-y-ex-b1a-entei-ex-a4a");
+  assert.deepEqual(fireDeck.energy, ["Fire"]);
+  const firePrep = buildLegalReplacementCandidates({
+    deck: fireDeck,
+    targetCardId: fireDeck.cards[0].id,
+    allCards: cardsAll,
+    cardsById: cardById,
+    collection: {},
+    cardBonusById: {}
+  });
   // Regression: Psychic-only Diantha (B2-149 [超]), Grass-only Erika (A1-219 [草]), Water-only Misty/Irida MUST be rejected in a pure Fire deck!
   for (const offTypeId of ["B2-149", "A1-219", "A1-220", "A2a-072", "A2a-075", "B2-148"]) {
     const offCard = cardById.get(offTypeId);
-    assert.equal(isCardCompatibleWithDeck(offCard, optPrep.optCtx), false, `${offTypeId} (${offCard?.name}) must be incompatible in Fire deck`);
-    const encOff = encodeCardForOptimizer(offCard, 0, optPrep.optCtx);
+    assert.equal(isCardCompatibleWithDeck(offCard, firePrep.optCtx), false, `${offTypeId} (${offCard?.name}) must be incompatible in Fire deck`);
+    const encOff = encodeCardForOptimizer(offCard, 0, firePrep.optCtx);
     assert.equal(encOff.trainerKind, 0, `${offTypeId} must encode as trainerKind=0`);
-    assert.ok(!optPrep.candidates.some((x) => x.card.id === offTypeId), `${offTypeId} must not appear in compatible candidates`);
+    assert.ok(!firePrep.candidates.some((x) => x.card.id === offTypeId), `${offTypeId} must not appear in compatible candidates`);
   }
   // Regression: Universal staples (Sabrina/Cyrus/Leaf/Cape/Helmet) MUST stay compatible (no '戰鬥寶可夢' false-match on 鬥!)
   for (const stapleId of ["A1-225", "A2-150", "A1a-068", "A2-147", "A2-148", "B1-217"]) {
     const sc = cardById.get(stapleId);
-    assert.equal(isCardCompatibleWithDeck(sc, optPrep.optCtx), true, `${stapleId} (${sc?.name}) must be compatible in Fire deck`);
+    assert.equal(isCardCompatibleWithDeck(sc, firePrep.optCtx), true, `${stapleId} (${sc?.name}) must be compatible in Fire deck`);
   }
   // Regression: Exact-Mechanics v3 encoding checks for staples, attacks, abilities, tools, stadiums & trainers
   const encLeaf = encodeCardForFastSim(cardById.get("A1a-068"), 0, cardById);

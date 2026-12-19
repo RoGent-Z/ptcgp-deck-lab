@@ -3227,7 +3227,7 @@ function createArenaController(initialShellEl, opts = {}) {
     if (!state.envCtx || !state.envCanvas || state.w < 2 || state.h < 2) return;
     const ctx = state.envCtx;
     const venue = resolveVenue(state.theme);
-    if (state.theme === 'swiss' || venue.stadium) {
+    if (state.theme === 'swiss' || venue.scene) {
       if (!state.envDirty) return;
       if (!state.stadiumRequested) {
         state.stadiumRequested = true;
@@ -3245,7 +3245,7 @@ function createArenaController(initialShellEl, opts = {}) {
       if (state.stadium) {
         measureMat();
         try {
-          if (state.stadium.draw(ctx, state.w, state.h, state.matRect, venue.stadium)) {
+          if (state.stadium.draw(ctx, state.w, state.h, state.matRect, venue.scene)) {
             state.envCanvas.dataset.rendered = venue.id;
             state.envDirty = false;
             return;
@@ -3258,7 +3258,7 @@ function createArenaController(initialShellEl, opts = {}) {
     }
     delete state.envCanvas.dataset.rendered;
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
-    if (venue.stadium) {
+    if (venue.scene) {
       ctx.clearRect(0,0,state.w,state.h);
       state.envDirty = false;
       return;

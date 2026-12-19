@@ -6,7 +6,8 @@ const TAU = Math.PI * 2;
 export function buildVenue(THREE, id, painter, mobile = false) {
   const vertices = [], colors = [];
   const palette = new Map();
-  let seed = id * 2917;
+  const seedId = typeof id === 'number' ? id : [...id].reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 0);
+  let seed = Math.imul(seedId, 2917);
   function rand() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;

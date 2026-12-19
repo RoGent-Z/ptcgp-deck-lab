@@ -5,8 +5,8 @@ import { heritageVenue } from './venues-heritage.mjs';
 
 const painters = new Map([
   ...[1,2,6,12,14].map(id => [id, fantasyVenue]),
-  ...[3,7,8,9,13].map(id => [id, natureVenue]),
-  ...[4,5,10,11,15].map(id => [id, heritageVenue])
+  ...[3,7,8,9,13,'fjord','forge'].map(id => [id, natureVenue]),
+  ...[4,5,10,11,15,'festival','skyport'].map(id => [id, heritageVenue])
 ]);
 
 // A fixed camera sees the bowl from above the near touchline. Fold the seating,

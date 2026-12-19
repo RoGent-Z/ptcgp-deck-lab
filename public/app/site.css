@@ -6936,9 +6936,10 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   font-size: 1.12rem;
   padding-block: 9px;
 }
-.venue-picker { display: grid; gap: 12px; }
-.venue-picker h3 { font-size: .94rem; margin: 6px 0 -2px; }
+.venue-picker { display: grid; gap: 9px; }
+.venue-picker h3 { font-size: .94rem; margin: 3px 0 0; line-height: 1.2; }
 .venue-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
+.venue-stadiums { grid-template-columns: repeat(5,minmax(0,1fr)); }
 .venue-tile, .venue-follow {
   display: grid;
   font: inherit;

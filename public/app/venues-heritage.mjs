@@ -440,7 +440,203 @@ function temple(g) {
   }
 }
 
-const landmarks = { 4: plaza, 5: colosseum, 10: academy, 11: station, 15: temple };
+// Suspended paper lanterns, reflected light and a vermilion moon bridge.
+function festival(g) {
+  const plum = '#442443', lacquer = '#d33943', glow = '#fff297', gold = '#ffb44e';
+  ground(g, '#443a76');
+  // Flat bands break into glints along the harbour. Keep reflections beneath
+  // the boats and above the darkest band of water.
+  const glint = (x, y, z, width, depth, color) => {
+    g.face([[x - width, y, z], [x + width * 0.2, y + depth, z],
+      [x + width, y, z], [x - width * 0.4, y - depth, z]], color);
+  };
+  const dusk = ['#ff927c', '#f56c81', '#d35a89', '#b94f89', '#a44485', '#834580', '#724683', '#61407e'];
+  for (let j = 0; j < dusk.length; j++) g.box(720, j * 38, 0, 1500, 38, 1, dusk[j]);
+  for (let j = 0; j < 240; j++) {
+    const x = g.rand() * 1440, y = g.rand() * 920;
+    const colors = y < 220 ? ['#ffaa86', '#e480a1'] : ['#6764a9', '#7465ab'];
+    glint(x, y, 1.2, 9 + g.rand() * 44, g.rand() * 4 + 1, colors[j % 2]);
+  }
+  for (let i = 0; i < 17; i++) {
+    const x = i * 92;
+    g.orb(x, 14 + g.rand() * 18, 8, 74, 22, 10 + g.rand() * 20, i % 2 ? '#a7497a' : '#c15c7b');
+  }
+
+  // Sail battens follow a curved leading edge and fan out from the mast.
+  function junk(x, y, scale) {
+    const p = (u, v, h) => [x + u * scale, y + v * scale, 3 + h * scale];
+    for (const side of [-1, 1]) {
+      const a = p(-102, 0, 43), b = p(-62, side * 18, 19), c = p(64, side * 18, 19), d = p(98, 0, 33);
+      g.face([a, b, c, d], '#a85339');
+      g.face([b, c, p(50, side * 13, 0), p(-52, side * 13, 0)], plum);
+      g.face([b, a, p(-52, side * 13, 0)], plum);
+      g.face([c, d, p(50, side * 13, 0)], plum);
+      g.beam(a, b, 2 * scale, gold, 4);
+      g.beam(b, c, 2 * scale, gold, 4);
+      g.beam(c, d, 2 * scale, gold, 4);
+    }
+    for (const [u, h, span] of [[-25, 157, 64], [46, 114, 49]]) {
+      g.beam(p(u, 0, 17), p(u, 0, h + 23), 2.9 * scale, plum);
+      g.face([p(u, 0, h + 22), p(u, 0, h + 8), p(u - 35, 0, h + 11)], glow);
+      const sail = t => p(u - span * (0.73 + 0.32 * Math.sin(PI * t)), 5, 35 + (h - 27) * t);
+      const seam = t => p(u + 9, 5, 28 + (h - 51) * t);
+      for (let i = 0; i < 5; i++) {
+        const t = i / 5, end = (i + 1) / 5;
+        g.face([sail(t), seam(t), seam(end), sail(end)], i % 2 ? '#ff684a' : '#fa4149');
+        g.beam(sail(t), seam(t), 1.2 * scale, gold, 4);
+      }
+      g.beam(sail(1), seam(1), 1.6 * scale, glow, 4);
+    }
+    for (let j = 0; j < 8; j++) glint(x, y + 11 + j * scale * 6, 2, scale * (62 - j * 6), scale * 3, j % 2 ? '#f3676d' : '#cb4868');
+  }
+  junk(1115, 170, 1);
+  junk(278, 626, 0.66);
+  junk(1183, 804, 0.52);
+
+  // Curved corners of the watch pavilion rise above its lit timber frame.
+  function pavilion(x, y, s) {
+    const p = (u, v, h) => [x + s * u, y + s * v, 3 + s * h];
+    g.box(x, y, 2, 136 * s, 84 * s, 13 * s, plum);
+    for (let j = 0; j < 3; j++) {
+      const z = 14 + j * 52, r = 65 - j * 11;
+      g.box(...p(0, 0, z), 1.42 * r * s, 44 * s, 36 * s, j % 2 ? '#ff9366' : '#ffcb76');
+      for (const k of [-2, -1, 0, 1, 2]) g.box(...p(k * r * 0.36, 24, z), 5 * s, 5 * s, 38 * s, lacquer);
+      for (const side of [-1, 1]) {
+        const ridge = p(side * r * 0.42, 0, z + 61);
+        const tip = p(side * r, 38, z + 52);
+        const back = p(side * r, -38, z + 52);
+        const center = p(0, 38, z + 39);
+        g.face([center, tip, ridge, p(0, 0, z + 61)], '#463254');
+        g.face([tip, back, ridge], '#5c365a');
+        g.face([back, p(0, -38, z + 39), p(0, 0, z + 61), ridge], plum);
+        g.beam(center, tip, 2.5 * s, gold, 4);
+        g.orb(...p(side * (r - 7), 33, z + 32), 9 * s, 9 * s, 13 * s, '#ff6252');
+      }
+    }
+    g.tower(...p(0, 0, 170), 7 * s, s, 34 * s, gold, 6);
+  }
+  pavilion(320, 183, 1);
+  pavilion(1290, 446, 0.77);
+  pavilion(148, 841, 0.68);
+
+  const bridge = (i, dy, dz) => [459 + i * 29, 115 + dy, 8 + 49 * Math.sin(i * PI / 18) + dz];
+  for (let i = 0; i <= 18; i++) {
+    if (i < 18) g.face([bridge(i, -18, 0), bridge(i, 18, 0), bridge(i + 1, 18, 0), bridge(i + 1, -18, 0)], '#a93943');
+    for (const dy of [-18, 18]) {
+      g.box(...bridge(i, dy, -4), 5, 5, 32, lacquer);
+      if (i < 18) g.beam(bridge(i, dy, 19), bridge(i + 1, dy, 19), 3, lacquer, 4);
+    }
+    if (i % 2 === 0) {
+      g.orb(...bridge(i, 18, 32), 7, 7, 10, glow);
+      g.box(...bridge(i, 18, 43), 11, 11, 4, plum);
+    }
+  }
+  for (const side of [-1, 1]) {
+    for (let j = 0; j < 17; j++) {
+      const x = 720 + side * (404 + j * 7 + g.rand() * 56), y = 240 + j * 41 + g.rand() * 20;
+      const r = 7 + 8 * g.rand();
+      const tint = j % 3 ? '#ffad53' : '#ff6d8f';
+      for (let k = 1; k <= 4; k++) glint(x + 4 * Math.sin(k), y + r + 6 * k, 2.4, r * (1.4 - k * 0.22), 2.5, tint);
+      g.tower(x, y, 2, r, r + 1, 5, lacquer, 6);
+      g.tower(x, y, 7, r * 0.81, r, r * 1.5, tint, 6);
+      g.tower(x, y, 8 + r * 1.5, r * 0.86, r * 0.86, 1, glow, 6);
+    }
+  }
+  for (let i = 0; i < 16; i++) {
+    const x = 327 + i * 53, y = 855 + 13 * Math.cos(i);
+    g.tower(x, y, 2, 9, 11, 16, i % 2 ? '#ff6a69' : gold, 6);
+    g.tower(x, y, 19, 9, 9, 1, glow, 6);
+    for (let k = 0; k < 3; k++) glint(x, y + 13 + k * 8, 2, 12 - k * 3, 2, '#f8a970');
+  }
+}
+
+// High-altitude mooring terminal with a swept tail and ribbed airship hull.
+function skyport(g) {
+  const pearl = '#fff6dc', navy = '#215175', teal = '#1297ac', brass = '#f4af41', red = '#ee5c36';
+  ground(g, '#53bbf4');
+  for (let j = 0; j < 34; j++) {
+    const x = g.rand() * 1440, y = g.rand() * 975;
+    const s = 0.45 + g.rand() * 1.2;
+    g.orb(x, y, 4, s * 112, s * 30, 8, '#95daf7');
+    for (let i = -2; i <= 2; i++) {
+      const r = 50 - 10 * Math.abs(i);
+      g.orb(x + i * 32 * s, y - 12 * s, 20, r * s, r * 0.66 * s, r * s, i % 2 ? '#ebf9fe' : '#ffffff');
+    }
+  }
+  // The island tapers below its rim. Boulders and access pylons project
+  // beyond the green turf to make the airborne silhouette legible.
+  function island(x, y, r) {
+    g.tower(x, y, 2, r * 0.22, r, r * 1.18, '#4a7193', 8);
+    g.tower(x, y, 2 + r * 1.18, r, r * 0.95, r * 0.17, '#a8d161', 8);
+    for (let j = 0; j < 6; j++) {
+      const a = j * PI / 3;
+      g.orb(x + Math.sin(a) * r * 0.74, y + Math.cos(a) * r * 0.74, r * 0.86,
+        r * 0.22, r * 0.22, r * 0.38, '#6887a5');
+    }
+    return 2 + r * 1.35;
+  }
+  for (const [x,y,r] of [[1108,264,77], [272,810,55], [1177,550,46], [105,310,61]]) {
+    const z = island(x, y, r);
+    const s = r / 77;
+    g.tower(x, y, z, r * 0.64, r * 0.54, s * 14, navy, 10);
+    g.tower(x, y, z + 14 * s, r * 0.37, r * 0.23, 82 * s, pearl, 10);
+    for (const [a,b,h,c] of [[51, 28, 11, red], [93, 52, 10, navy], [103, 45, 34, teal], [137, 54, 8, pearl], [145, 44, 9, brass]]) {
+      g.tower(x, y, z + a * s, b * s, b * s, h * s, c, 10);
+    }
+    for (let i = 0; i < 10; i++) {
+      const a = i * TAU / 10;
+      g.box(x + Math.cos(a) * 45 * s, y + Math.sin(a) * 45 * s, z + 103 * s, 4 * s, 4 * s, 34 * s, navy);
+    }
+    g.tower(x, y, z + 154 * s, 3, 2, 42 * s, navy, 5);
+    g.orb(x, y, z + 196 * s, 6, 6, 6, red);
+    g.beam([x - 27 * s, y, z + 165 * s], [x + 28 * s, y, z + 173 * s], 4 * s, pearl, 6);
+  }
+
+  // High, narrow airbridge with alternating runway marks.
+  g.box(737, 152, 63, 695, 39, 13, navy);
+  g.box(737, 152, 76, 695, 32, 2, '#69869b');
+  for (const dy of [-17, 17]) {
+    g.box(737, 152 + dy, 78, 696, 4, 3, brass);
+    for (let i = 0; i < 14; i++) g.box(420 + i * 49, 152 + dy, 81, 6, 6, 4, '#fff9b9');
+  }
+  for (let i = 0; i < 17; i++) g.box(415 + 40 * i, 152, 78, 23, 4, 1, pearl);
+
+  function airship(x, y, scale, direction) {
+    const p = (u, v, h) => [x + u * direction * scale, y + v * scale, 6 + h * scale];
+    const sections = [[-110, 4], [-84, 22], [-56, 34], [-20, 40], [26, 40], [64, 32], [87, 21], [99, 4]];
+    const skin = (i, j) => {
+      const [u, r] = sections[i], a = j * TAU / 16;
+      return p(u, Math.cos(a) * r, 89 + Math.sin(a) * r);
+    };
+    for (let j = 0; j < 16; j++) {
+      for (let i = 0; i < sections.length - 1; i++) {
+        const c = i === 1 || i === 5 ? brass : j % 4 === 0 ? teal : (j % 2 ? pearl : '#ecdfc0');
+        g.face([skin(i, j), skin(i + 1, j), skin(i + 1, j + 1), skin(i, j + 1)], c);
+      }
+    }
+    for (const sign of [-1, 1]) {
+      g.face([p(-105, 0, 89), p(-65, 0, 89), p(-103, 0, 89 + sign * 50), p(-125, 0, 89 + sign * 50)], red);
+      g.face([p(-105, 0, 89), p(-65, 0, 89), p(-103, sign * 43, 89), p(-125, sign * 43, 89)], teal);
+    }
+    for (const u of [-29, 33]) g.beam(p(u, 17, 59), p(u, 20, 24), 2 * scale, navy, 4);
+    g.box(...p(2, 19, 10), 77 * scale, 24 * scale, 20 * scale, navy);
+    g.box(...p(2, 19, 30), 85 * scale, 27 * scale, 4 * scale, brass);
+    for (let j = -2; j <= 2; j++) g.box(...p(2 + 13 * j, 32, 16), 9 * scale, 3 * scale, 10 * scale, '#bff5fa');
+    g.beam(p(-130, 0, 89), p(-106, 0, 89), 4 * scale, navy);
+    g.beam(p(-128, -12, 68), p(-128, 12, 110), 3 * scale, brass);
+  }
+  airship(353, 138, 0.96, 1);
+  airship(1139, 788, 0.78, -1);
+  airship(300, 372, 0.63, 1);
+  airship(917, 73, 0.43, -1);
+  for (let i = 0; i < 12; i++) {
+    const x = 320 + i * 77, y = 939 + 45 * Math.sin(i * 0.72);
+    g.orb(x, y, 18, 88, 50, 44, '#bcf0ff');
+    g.orb(x + 37, y, 42, 65, 48, 53, '#f9fcff');
+  }
+}
+
+const landmarks = { 4: plaza, 5: colosseum, 10: academy, 11: station, 15: temple, festival, skyport };
 
 export function heritageVenue(id, g) {
   landmarks[id](g);

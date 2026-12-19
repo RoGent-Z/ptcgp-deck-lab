@@ -2113,13 +2113,13 @@ export function renderPlayArenaSection() {
   const is3D = uiState.battle.play3DMode !== false;
   const venue = resolveVenue(uiState.battle.play3DTheme, s.stadium);
   const arenaTheme = venue.id;
-  const venueVars = is3D && venue.stadium
-    ? `data-venue="${venue.stadium}" style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(new URL('../assets/venues/' + venue.id + '.webp', import.meta.url).href)}')"` : '';
+  const venueVars = is3D && venue.scene
+    ? `data-venue="${venue.scene}" style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(new URL('../assets/venues/' + venue.id + '.webp', import.meta.url).href)}')"` : '';
   const topbar3dHtml = is3D
     ? `
       <div class="ptcgp-3d-topbar" role="toolbar" aria-label="3D 戰場控制">
         ${CLASSIC_VENUES.map((t) => `<button class="ptcgp-3d-btn ptcgp-3d-theme-btn ${arenaTheme === t.id ? 'is-active' : ''}" type="button" data-action="play-set-3d-theme" data-theme="${esc(t.id)}" aria-pressed="${arenaTheme === t.id ? 'true' : 'false'}">${esc(t.label)}</button>`).join('')}
-        <button type="button" data-action="play-choose-venue" class="ptcgp-3d-btn venue-trigger ${venue.stadium ? 'is-active' : ''}" aria-haspopup="dialog"><span aria-hidden="true">▦</span> ${venue.stadium ? venue.label : '更多場地'} <span aria-hidden="true">⌄</span></button>
+        <button type="button" data-action="play-choose-venue" class="ptcgp-3d-btn venue-trigger ${venue.scene ? 'is-active' : ''}" aria-haspopup="dialog"><span aria-hidden="true">▦</span> ${venue.scene ? venue.label : '更多場地'} <span aria-hidden="true">⌄</span></button>
       </div>
     `
     : '';

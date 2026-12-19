@@ -395,8 +395,196 @@ function crater(g) {
   }
 }
 
+// Northern inlet. The shelf cuts across the aurora's lower edge, with a few
+// detached floes and warm cabin lights breaking up the cooler water.
+function snowFir(g, x, y, z, s) {
+  g.tower(x,y,z,5*s,4*s,28*s,'#4f3847',6);
+  for (let i=0; i<3; i++) {
+    const r=(24-i*5)*s, base=z+(14+i*20)*s;
+    g.tower(x,y,base,r,1,42*s,'#17566a',7);
+    g.tower(x,y,base+7*s,r*0.91,0.6,39*s,i===2?'#f6ffff':'#c4eff9',7);
+  }
+}
+
+function tugboat(g, x, y) {
+  oval(g,x,y,2,77,29,'#72dee7');
+  oval(g,x,y,2.3,70,26,'#215171');
+  // Faceted pointed bow and an inset wheelhouse.
+  const hull = [[-73,0],[-38,-22],[50,-22],[61,-12],[61,12],[50,22],[-38,22]];
+  const section = (z,s) => hull.map(([dx,dy]) => [x+s*dx,y+s*dy,z]);
+  let bottom = section(1,0.8);
+  for (const [height,scale,color] of [[15,0.96,'#b83d38'],[20,1,'#fff0cc'],[24,1,'#232e4b']]) {
+    const rim = section(height,scale);
+    for (let i=0; i<rim.length; i++) {
+      const j = (i+1)%rim.length;
+      g.face([bottom[i],bottom[j],rim[j],rim[i]],color);
+    }
+    bottom = rim;
+  }
+  g.face(bottom,'#916855');
+  g.box(x-6,y,24,56,32,21,'#fff3da');
+  g.box(x-12,y,45,38,26,19,'#ed813e');
+  g.box(x-12,y,64,47,31,5,'#29425b');
+  for (const dx of [-24,-12,0]) {
+    g.box(x+dx,y+14,49,9,2,11,'#9cf1f5');
+    g.box(x+dx+6,y+17,31,7,2,8,'#274660');
+  }
+  g.tower(x+31,y,24,9,9,32,'#303a55',8);
+  g.tower(x+31,y,49,10,10,5,'#f15d37',8);
+  g.tower(x-13,y,69,1.8,1.5,35,'#ecebd0',5);
+  g.face([[x-12,y,104],[x+14,y,96],[x-12,y,90]],'#fe5041');
+  for (const dx of [-30,10,42]) {
+    g.beam([x+dx,y+21,17],[x+dx,y+26,17],7,'#16243e',8);
+    g.beam([x+dx,y+26,17],[x+dx,y+27,17],3,'#9da6b4',8);
+  }
+}
+
+function fjord(g) {
+  ground(g,'#15376a');
+  g.face([[-400,-200,1],[1840,-200,1],[1840,102,1],[-400,102,1]],'#131b4e');
+  const aurora = x => 30 + 17*Math.sin(x/68) + 13*Math.cos(x/43);
+  const ribbons = ['#293675','#204c8b','#208daa','#42d7b9','#92fdd4'];
+  for (let x=-60; x<1500; x+=12) {
+    const d = 3*g.rand(), thickness = 7+2*Math.cos(x/21)+1.5*Math.sin(x/57);
+    for (let i=0; i<ribbons.length; i++) {
+      const a = (i-4)*thickness-d, b = a+thickness;
+      g.face([[x,aurora(x)+a,1.5],[x+12,aurora(x+12)+a,1.5],
+        [x+12,aurora(x+12)+b,1.5],[x,aurora(x)+b,1.5]],ribbons[i]);
+    }
+  }
+  for (let i=0; i<47; i++) {
+    const x = i*33, y = 81+8*Math.sin(i*0.85), h = 10+36*g.rand();
+    g.tower(x,y,0,32,24,h,i%2?'#4a9ac3':'#4384b7',5);
+    g.tower(x,y,h,24,21,5,'#ade3fa',5);
+  }
+  for (let i=0; i<160; i++) {
+    const x=g.rand()*1440, y=g.rand()*780+110;
+    oval(g,x,y,0.8,5+g.rand()*38,0.5+g.rand()*1.7,i%4?'#296190':'#61cacc',5);
+  }
+  for (const [x,y,r] of [[300,139,124],[228,243,99],[1187,249,75],[256,469,83],
+    [1181,574,105],[245,790,92],[1239,825,113],[625,961,122],[755,981,143]]) {
+    g.tower(x,y,0,r,r*0.95,9,'#59abd1',9);
+    g.tower(x,y,9,r*0.95,r*0.91,4,'#daf7ff',9);
+    for (const side of [-1,1]) snowFir(g,x+side*r*0.45,y+11*side,13,0.58+g.rand()*0.63);
+  }
+  cottage(g,334,134,0.88,'#cb5333','#f2ffff');
+  g.box(334,168,10,25,1,25,'#763c37');
+  g.box(340,169,22,4,1,4,'#ffba4b');
+  g.box(353,125,63,10,10,32,'#905054');
+  g.box(353,125,95,13,13,4,'#edfcff');
+  for (let i=0; i<12; i++) g.box(331,171+i*10,13,29,9,4,'#96614a');
+  for (const x of [317,345]) {
+    for (const y of [178,229,282]) g.tower(x,y,0,3,3,23,'#4a3542',6);
+    g.tower(x,282,23,4,4,10,'#ffcb5f',6);
+  }
+  tugboat(g,1105,146);
+  for (let i=0; i<39; i++) {
+    const x=i%2?220+180*g.rand():1040+192*g.rand(), y=280+g.rand()*650;
+    const r=8+g.rand()*20;
+    g.tower(x,y,0,r,r*0.87,5,'#97dce8',5,i*0.65);
+    if (i%4===0) g.tower(x-2,y,5,r*0.67,r*0.55,4,'#daf5fc',5,i*0.65);
+  }
+  for (let i=0; i<160; i++) {
+    const x=g.rand()*1440,y=g.rand()*1000+98;
+    oval(g,x,y,128,1+g.rand(),1.7,'#f6ffff',5);
+  }
+}
+
+
+// The foundry's wheels face the camera. A recessed axle and a castellated
+// bronze rim share the same angle increments, so both sizes keep their teeth.
+function cog(g, x, y, z, r, teeth, angle) {
+  const point = (a,scale,depth=0) => [x+r*scale*Math.cos(a),y+r*depth,z+r*scale*Math.sin(a)];
+  const hub = (radius, offset, color) => g.beam([x,y-8,z],[x,y+offset,z],r*radius,color,teeth);
+  hub(0.86,1,'#582e2d');
+  hub(0.61,2,'#262334');
+  const step = TAU/teeth;
+  for (let i=0; i<teeth; i++) {
+    const a = i*step+angle;
+    const edge = [point(a,0.64,0.09),point(a,0.87,0.09),point(a+step,0.87,0.09),point(a+step,0.64,0.09)];
+    g.face(edge,'#e8a24d');
+    const tooth = [[0.1,0.82],[0.2,1.05],[0.8,1.05],[0.9,0.82]];
+    const front = tooth.map(([p,s]) => point(a+p*step,s,0.11));
+    const back = tooth.map(([p,s]) => point(a+p*step,s,-0.16));
+    g.face(front,'#ffc16b');
+    for (let j=0; j<3; j++) g.face([front[j],front[j+1],back[j+1],back[j]],'#aa632f');
+    if (i%2===0) g.beam(point(a,0.1,0.11),point(a,0.68,0.11),r*0.065,'#c87a37',5);
+  }
+  hub(0.32,8,'#d68742');
+  hub(0.19,12,'#3d3242');
+  hub(0.1,14,'#fcc765');
+}
+
+function forge(g) {
+  ground(g,'#411e2d');
+  // A hot, braided channel runs from the crater to the casting floor.
+  const flow=[[323,130],[314,234],[246,349],[321,566],[278,760],[499,896],
+    [897,864],[1161,726],[1113,481],[1193,366],[1082,178]];
+  for (const [z,width,color] of [[0.4,144,'#932831'],[0.7,107,'#ee3a16'],[1,78,'#ff711b'],[1.3,44,'#ffb819'],[1.6,14,'#fff26a']]) {
+    path(g,flow,z,width,color);
+  }
+  for (let i=0; i<24; i++) {
+    const x=i*65, h=24+g.rand()*46;
+    g.tower(x,24,0,68,55,h,i%2?'#4a3042':'#753439',7);
+    g.tower(x,24,h,55,53,5,'#a64731',7);
+  }
+  for (let i=0; i<91; i++) {
+    const x=i%2?131+278*g.rand():1031+277*g.rand();
+    const y=229+g.rand()*670;
+    const r=8+g.rand()*31;
+    g.tower(x,y,0,r,r*0.76,8+g.rand()*20,i%2?'#482a3a':'#301e32',6);
+  }
+  // Terraced mountain with bright, broken spillways over its front rim.
+  const x=328, y=138;
+  g.tower(x,y,0,115,49,89,'#533142',9);
+  g.tower(x,y,89,49,34,22,'#95332b',9);
+  g.tower(x,y,111,35,31,5,'#ff6313',9);
+  g.tower(x,y,116,24,25,2,'#ffef71',9);
+  for (const d of [-1,0,1]) {
+    const run=[[x+13*d,y+15,120],[x+21*d-5,y+30,114],[x+28*d+6,y+47,90],
+      [x+53*d-4,y+65,58],[x+57*d+11,y+91,32],[x+66*d-5,y+105,19],[x+81*d-4,y+112,5]];
+    for (let i=1; i<run.length; i++) {
+      const a=run[i-1],b=run[i];
+      const width=d===0?17:6+i%3;
+      g.beam(a,b,width,'#ff5b19',7);
+      g.beam([a[0],a[1]+width*0.6,a[2]+width*0.6],[b[0],b[1]+width*0.6,b[2]+width*0.6],width*0.48,'#ffdc40',6);
+    }
+  }
+  for (let i=0; i<26; i++) {
+    const dx=g.rand()*100-50;
+    g.orb(x+dx,y+g.rand()*40,126+g.rand()*35,2.8,2.8,6,i%2?'#ff8b12':'#fff078');
+  }
+  // Furnace throat, brick stacks, steel tension bands and glowing fire grate.
+  for (const [x,h] of [[1060,127],[1148,103],[1184,132]]) {
+    g.tower(x,127,0,21,14,h,'#9c473d',9);
+    for (const z of [h-30,h-6]) g.tower(x,127,z,18,18,7,'#392f3d',9);
+    g.tower(x,127,h,12,12,3,'#ff8c2e',9);
+  }
+  g.box(1110,147,0,134,84,79,'#814237');
+  g.box(1110,147,79,145,93,8,'#3a3041');
+  g.box(1110,147,87,143,91,4,'#a96042');
+  g.box(1110,190,0,83,9,56,'#2b2131');
+  g.box(1110,196,0,69,4,45,'#ff6319');
+  g.box(1110,199,0,56,3,36,'#ffce35');
+  for(let i=-2;i<=2;i++) g.box(1110+i*12,203,0,4,4,45,'#451f2b');
+  cog(g,1086,205,110,43,14,0.21);
+  cog(g,1151,206,104,24,10,0.07);
+  for (const [x,y] of [[286,449],[1155,369],[1198,692],[421,915],[1050,922]]) {
+    g.box(x,y,12,152,67,12,'#332633');
+    for(let i=-5;i<=5;i++)g.box(x+i*13,y,23,10,65,4,'#745a50');
+    for(const side of [-1,1]) g.box(x,y+31*side,26,150,5,5,'#c99049');
+    cog(g,x,y,61,34,12,0.1);
+  }
+  for(let i=0;i<95;i++) {
+    const x=i%2?191+g.rand()*195:1050+g.rand()*190, y=190+g.rand()*749;
+    g.orb(x,y,36+g.rand()*42,1.3,1.4,3.5,i%3?'#f99d28':'#fff178');
+  }
+}
+
 export function natureVenue(id,g) {
   switch (id) {
+    case 'fjord': return fjord(g);
+    case 'forge': return forge(g);
     case 3: return plains(g);
     case 7: return shore(g);
     case 8: return trail(g);
