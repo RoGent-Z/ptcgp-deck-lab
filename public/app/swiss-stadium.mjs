@@ -1,3 +1,14 @@
+import { buildVenue } from './venue-mesh.mjs';
+import { natureVenue } from './venues-nature.mjs';
+import { fantasyVenue } from './venues-fantasy.mjs';
+import { heritageVenue } from './venues-heritage.mjs';
+
+const painters = new Map([
+  ...[1,2,6,12,14].map(id => [id, fantasyVenue]),
+  ...[3,7,8,9,13].map(id => [id, natureVenue]),
+  ...[4,5,10,11,15].map(id => [id, heritageVenue])
+]);
+
 // A fixed camera sees the bowl from above the near touchline. Fold the seating,
 // aisles, fascia and running track into one indexed mesh, lit at the vertices.
 // The environment owns this static view throughout the match.
@@ -160,35 +171,47 @@ function buildBowl(THREE, width, height, tableWidth, tableTop) {
   const material = new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.DoubleSide, toneMapped: false });
   const scene = new THREE.Scene();
   scene.add(new THREE.Mesh(geometry, material));
-  return { scene, camera, geometry, material };
+  return { scene, camera, dispose() { geometry.dispose(); material.dispose(); } };
 }
 
 // Keep the stadium separate from the animated layer. Preserve the rendered
 // image so a new environment canvas can reuse it after a turn or theme change.
-export function createSwissStadium(THREE, canvas) {
+export function createArenaStage(THREE, canvas, onRestore) {
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
   let previous = null;
-  canvas.addEventListener('webglcontextrestored', () => { previous = null; });
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  canvas.addEventListener('webglcontextrestored', () => { previous = null; onRestore?.(); });
   return {
-    draw(ctx, w, h, mat) {
+    draw(ctx, w, h, mat, stadium = 0) {
       if (!mat || mat.width < 20 || w < 2 || h < 2) return false;
       const width = Math.round(mat.width);
       const top = Math.round(mat.top);
       const { width: pixelWidth, height: pixelHeight } = ctx.canvas;
-      if (!previous || previous.w !== w || previous.h !== h || previous.width !== width || previous.top !== top
+      if (renderer.getContext().isContextLost()) return false;
+      if (!previous || previous.stadium !== stadium || previous.w !== w || previous.h !== h || previous.width !== width || previous.top !== top
           || canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
         renderer.setSize(pixelWidth, pixelHeight, false);
-        const { scene, camera, geometry, material } = buildBowl(THREE, w, h, width, top);
+        renderer.shadowMap.enabled = stadium !== 0;
+        const view = stadium
+          ? buildVenue(THREE, stadium, painters.get(stadium), w < 960)
+          : buildBowl(THREE, w, h, width, top);
         try {
-          renderer.render(scene, camera);
-          previous = { w, h, width, top };
+          renderer.render(view.scene, view.camera);
+          previous = { stadium, w, h, width, top };
         } finally {
-          geometry.dispose();
-          material.dispose();
+          view.dispose();
         }
       }
       ctx.setTransform(1, 0, 0, 1, 0, 0);
-      ctx.drawImage(canvas, 0, 0);
+      if (stadium && w < 960 && h > w) {
+        // Fit the distant scenery in the narrow opening above a portrait table.
+        const rim = Math.round(pixelHeight * .2);
+        const band = Math.max(1, Math.round(Math.min(.2, Math.max(.064, top/h)) * pixelHeight));
+        ctx.drawImage(canvas,0,0,pixelWidth,rim,0,0,pixelWidth,band);
+        ctx.drawImage(canvas,0,rim,pixelWidth,pixelHeight-rim,0,band,pixelWidth,pixelHeight-band);
+      } else {
+        ctx.drawImage(canvas, 0, 0);
+      }
       return true;
     },
     dispose() {

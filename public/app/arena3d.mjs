@@ -1,12 +1,7 @@
 // Pocket Lab 3D Arena Diorama & Elemental Attack VFX Engine
-import { createSwissStadium } from './swiss-stadium.mjs';
 
-export const ARENA_3D_THEMES = [
-  { id: 'swiss', label: '瑞士球場' },
-  { id: 'park', label: '精靈公園' },
-  { id: 'rock', label: '搖滾舞台' },
-  { id: 'lab', label: '天文基地' }
-];
+import { ARENA_3D_THEMES, resolveVenue } from './venues.mjs';
+export { ARENA_3D_THEMES };
 
 const VALID_THEME_IDS = new Set(ARENA_3D_THEMES.map((t) => t.id));
 
@@ -3231,23 +3226,27 @@ function createArenaController(initialShellEl, opts = {}) {
   function drawEnvironment() {
     if (!state.envCtx || !state.envCanvas || state.w < 2 || state.h < 2) return;
     const ctx = state.envCtx;
-    if (state.theme === 'swiss') {
+    const venue = resolveVenue(state.theme);
+    if (state.theme === 'swiss' || venue.stadium) {
+      if (!state.envDirty) return;
       if (!state.stadiumRequested) {
         state.stadiumRequested = true;
-        import('three').then(THREE => {
+        Promise.all([import('three'), import('./swiss-stadium.mjs')]).then(([THREE, {createArenaStage}]) => {
           if (state.destroyed) return;
-          state.stadium = createSwissStadium(THREE, document.createElement('canvas'));
-          if (state.theme === 'swiss' && state.enabled) {
+          const repaint = () => {
+            if (state.destroyed || !state.enabled) return;
             state.envDirty = true;
             drawEnvironment();
-          }
-        }).catch(() => { /* The original canvas stadium remains available. */ });
+          };
+          state.stadium = createArenaStage(THREE, document.createElement('canvas'), repaint);
+          repaint();
+        }).catch(() => { /* Keep the local fallback on devices without WebGL. */ });
       }
       if (state.stadium) {
-        if (!state.envDirty) return;
         measureMat();
         try {
-          if (state.stadium.draw(ctx, state.w, state.h, state.matRect)) {
+          if (state.stadium.draw(ctx, state.w, state.h, state.matRect, venue.stadium)) {
+            state.envCanvas.dataset.rendered = venue.id;
             state.envDirty = false;
             return;
           }
@@ -3257,7 +3256,13 @@ function createArenaController(initialShellEl, opts = {}) {
         }
       }
     }
+    delete state.envCanvas.dataset.rendered;
     ctx.setTransform(state.dpr, 0, 0, state.dpr, 0, 0);
+    if (venue.stadium) {
+      ctx.clearRect(0,0,state.w,state.h);
+      state.envDirty = false;
+      return;
+    }
     const layout = computeStageLayout(state.w, state.h, state.matRect);
     if (state.theme === 'rock') {
       renderRockDiorama(ctx, layout, state.envTime, state.seeds);

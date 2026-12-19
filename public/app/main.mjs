@@ -97,7 +97,8 @@ import {
   resolvePromoteChoice,
   stepAiTurn
 } from './play-engine.mjs';
-import { ARENA_3D_THEMES, attackImpactDelay, syncArena3D } from './arena3d.mjs';
+import { isVenuePreference, renderVenuePicker } from './venues.mjs';
+import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
 import {
   buildAccountModal,
@@ -767,16 +768,9 @@ function loadArena3DPrefs() {
     else if (savedMode === '1') uiState.battle.play3DMode = true;
     else if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
     const savedTheme = localStorage.getItem('pocketlab.play3d.theme');
-    if (savedTheme && ARENA_3D_THEMES.some((t) => t.id === savedTheme)) {
-      uiState.battle.play3DTheme = savedTheme;
-    } else {
-      uiState.battle.play3DTheme = 'swiss';
-    }
+    uiState.battle.play3DTheme = isVenuePreference(savedTheme) ? savedTheme : 'auto';
   } catch {
-    if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
-    if (!uiState.battle.play3DTheme || !ARENA_3D_THEMES.some((t) => t.id === uiState.battle.play3DTheme)) {
-      uiState.battle.play3DTheme = 'swiss';
-    }
+    if (!isVenuePreference(uiState.battle.play3DTheme)) uiState.battle.play3DTheme = 'auto';
   }
 }
 
@@ -789,7 +783,7 @@ function syncPlayArena3D() {
     && Boolean(shell);
   syncArena3D(shell, {
     enabled: isBattle3D,
-    theme: uiState.battle.play3DTheme || 'swiss',
+    theme: shell?.dataset.arenaTheme || 'swiss',
     fxEvents: uiState.battle.playSession?.fxQueue || []
   });
   if (!isBattle3D) {
@@ -801,7 +795,7 @@ function syncPlayArena3D() {
     destroyBattlefield3DModels();
     return;
   }
-  const activeTheme = uiState.battle.play3DTheme || 'swiss';
+  const activeTheme = shell.dataset.arenaTheme || 'swiss';
   if (!battlefield3dModels || battlefield3dCanvas !== modelsCanvas) {
     destroyBattlefield3DModels();
     battlefield3dCanvas = modelsCanvas;
@@ -2644,9 +2638,15 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-choose-venue') {
+    openModal('選擇場地', renderVenuePicker(uiState.battle.play3DTheme), { wide: true });
+    return;
+  }
+
   if (action === 'play-set-3d-theme') {
     const theme = String(el.dataset.theme || '').trim();
-    if (ARENA_3D_THEMES.some((t) => t.id === theme)) {
+    if (isVenuePreference(theme)) {
+      if (dialogEl.open && dialogBodyEl.contains(el)) dialogEl.close();
       uiState.battle.play3DTheme = theme;
       uiState.battle.playMenuOpen = false;
       try { localStorage.setItem('pocketlab.play3d.theme', theme); } catch {}

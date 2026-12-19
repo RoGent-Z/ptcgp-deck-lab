@@ -1170,8 +1170,18 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSession = liveSession;
 
     // 3D Battlefield markup, standing front/back 3D figures, default swiss theme, status binding & 2D classic fallback
-    assert.equal(prevPlay3DTheme, 'swiss', 'Default 3D arena theme must be swiss');
+    assert.equal(prevPlay3DTheme, 'auto', 'Follow stadium cards by default');
     uiState.battle.play3DMode = true;
+    const savedLiveStadium = liveSession.stadium;
+    uiState.battle.play3DTheme = prevPlay3DTheme;
+    liveSession.stadium = 0;
+    assert.match(renderBattle(), /data-arena-theme="swiss"/, 'Default 3D arena theme must be swiss');
+    liveSession.stadium = 15;
+    assert.match(renderBattle(), /data-arena-theme="temple" data-venue="15"/);
+    uiState.battle.play3DTheme = 'shore';
+    assert.match(renderBattle(), /data-arena-theme="shore" data-venue="7"/);
+    assert.equal(liveSession.stadium, 15, 'Changing scenery must not change the rules');
+    liveSession.stadium = savedLiveStadium;
     uiState.battle.play3DTheme = 'invalid-fallback-test';
     const playArena3DHtml = renderBattle();
     assert.match(playArena3DHtml, /class="play-arena ptcgp-stage is-arena-3d"/);
@@ -1332,7 +1342,8 @@ test('legacy 3D files and external GIF/GLB URLs are completely purged from publi
   const appDirFiles = [
     'arena3d.mjs', 'battle.mjs', 'cardface.mjs', 'cloud-config.mjs', 'cloud.mjs',
     'core.mjs', 'data.mjs', 'deck-qr.mjs', 'fixture.mjs', 'icons.mjs',
-    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs'
+    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs',
+    'venues.mjs', 'venue-mesh.mjs', 'venues-nature.mjs', 'venues-heritage.mjs', 'venues-fantasy.mjs'
   ].map((f) => `../public/app/${f}`).concat(['../public/index.html']);
   assert.ok(existsSync(new URL('../public/assets/arena-court.svg', import.meta.url)), 'arena-court.svg must exist');
   const forbidden = /play\.pokemonshowdown\.com|Pokemon-3D-api|pokemon-3d-models|ptcgp-3d-standee|renderPokemon3DFigure|DRACOLoader|GLTFLoader|legacy3d/i;
