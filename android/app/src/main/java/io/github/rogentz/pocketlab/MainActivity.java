@@ -265,6 +265,22 @@ public class MainActivity extends BridgeActivity {
 
     private final class PocketLabNativeBridge {
         @JavascriptInterface
+        public void setSiteFullscreen(boolean enabled) {
+            runOnUiThread(() -> {
+                WindowInsetsControllerCompat controller =
+                    WindowCompat.getInsetsController(getWindow(), getWindow().getDecorView());
+                if (enabled) {
+                    controller.setSystemBarsBehavior(
+                        WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+                    controller.hide(WindowInsetsCompat.Type.systemBars());
+                } else {
+                    controller.setSystemBarsBehavior(WindowInsetsControllerCompat.BEHAVIOR_DEFAULT);
+                    controller.show(WindowInsetsCompat.Type.systemBars());
+                }
+            });
+        }
+
+        @JavascriptInterface
         public boolean exportTextFile(String filename, String content, String mimeType) {
             try {
                 File exportDir = new File(getCacheDir(), "exports");

@@ -2249,6 +2249,7 @@ export function renderPlayArenaSection() {
               </button>
               ${uiState.battle.playMenuOpen ? `
                 <div class="ptcgp-menu-pop" role="menu">
+                  <button class="ptcgp-menu-item" type="button" role="menuitem" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer" role="menuitem">戰報 (${s.logs.length})</button>
                   <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '切換 2D 經典' : '切換 3D 戰場'}</button>
                   ${is3D ? `<button class="ptcgp-menu-item" type="button" data-action="play-choose-venue" role="menuitem" aria-haspopup="dialog">場地 · ${venue.label}</button>` : ''}
@@ -2307,6 +2308,7 @@ export function renderPlayArenaSection() {
               <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
             </div>
             <div class="play-rail-actions" role="group" aria-label="對戰操作">
+              <button class="mini-pill" type="button" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
               <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '2D 經典' : '3D 戰場'}</button>
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">重開</button>

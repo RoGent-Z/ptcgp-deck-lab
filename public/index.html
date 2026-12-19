@@ -11,32 +11,32 @@
   <link rel="icon" href="assets/mark.svg" type="image/svg+xml">
   <link rel="apple-touch-icon" href="assets/icons/icon-192.png">
   <link rel="manifest" href="manifest.webmanifest">
-  <link rel="stylesheet" href="app/site.css?v=0.3.a.6-b61">
+  <link rel="stylesheet" href="app/site.css?v=0.3.a.7-b62">
   <script type="importmap">
   {
     "imports": {
-      "three": "./assets/three-0.170.0/three.module.min.js?v=0.3.a.6-b61",
-      "./app/arena3d.mjs": "./app/arena3d.mjs?v=0.3.a.6-b61",
-      "./app/battle.mjs": "./app/battle.mjs?v=0.3.a.6-b61",
-      "./app/cardface.mjs": "./app/cardface.mjs?v=0.3.a.6-b61",
-      "./app/cloud-config.mjs": "./app/cloud-config.mjs?v=0.3.a.6-b61",
-      "./app/cloud.mjs": "./app/cloud.mjs?v=0.3.a.6-b61",
-      "./app/core.mjs": "./app/core.mjs?v=0.3.a.6-b61",
-      "./app/data.mjs": "./app/data.mjs?v=0.3.a.6-b61",
-      "./app/deck-qr.mjs": "./app/deck-qr.mjs?v=0.3.a.6-b61",
-      "./app/fixture.mjs": "./app/fixture.mjs?v=0.3.a.6-b61",
-      "./app/icons.mjs": "./app/icons.mjs?v=0.3.a.6-b61",
-      "./app/play-engine.mjs": "./app/play-engine.mjs?v=0.3.a.6-b61",
-      "./app/pokemon3d.mjs": "./app/pokemon3d.mjs?v=0.3.a.6-b61",
-      "./app/swiss-stadium.mjs": "./app/swiss-stadium.mjs?v=0.3.a.6-b61",
-      "./app/qr-vendor.mjs": "./app/qr-vendor.mjs?v=0.3.a.6-b61",
-      "./app/storage.mjs": "./app/storage.mjs?v=0.3.a.6-b61",
-      "./app/venue-mesh.mjs": "./app/venue-mesh.mjs?v=0.3.a.6-b61",
-      "./app/venues.mjs": "./app/venues.mjs?v=0.3.a.6-b61",
-      "./app/venues-nature.mjs": "./app/venues-nature.mjs?v=0.3.a.6-b61",
-      "./app/venues-heritage.mjs": "./app/venues-heritage.mjs?v=0.3.a.6-b61",
-      "./app/venues-fantasy.mjs": "./app/venues-fantasy.mjs?v=0.3.a.6-b61",
-      "./app/views.mjs": "./app/views.mjs?v=0.3.a.6-b61"
+      "three": "./assets/three-0.170.0/three.module.min.js?v=0.3.a.7-b62",
+      "./app/arena3d.mjs": "./app/arena3d.mjs?v=0.3.a.7-b62",
+      "./app/battle.mjs": "./app/battle.mjs?v=0.3.a.7-b62",
+      "./app/cardface.mjs": "./app/cardface.mjs?v=0.3.a.7-b62",
+      "./app/cloud-config.mjs": "./app/cloud-config.mjs?v=0.3.a.7-b62",
+      "./app/cloud.mjs": "./app/cloud.mjs?v=0.3.a.7-b62",
+      "./app/core.mjs": "./app/core.mjs?v=0.3.a.7-b62",
+      "./app/data.mjs": "./app/data.mjs?v=0.3.a.7-b62",
+      "./app/deck-qr.mjs": "./app/deck-qr.mjs?v=0.3.a.7-b62",
+      "./app/fixture.mjs": "./app/fixture.mjs?v=0.3.a.7-b62",
+      "./app/icons.mjs": "./app/icons.mjs?v=0.3.a.7-b62",
+      "./app/play-engine.mjs": "./app/play-engine.mjs?v=0.3.a.7-b62",
+      "./app/pokemon3d.mjs": "./app/pokemon3d.mjs?v=0.3.a.7-b62",
+      "./app/swiss-stadium.mjs": "./app/swiss-stadium.mjs?v=0.3.a.7-b62",
+      "./app/qr-vendor.mjs": "./app/qr-vendor.mjs?v=0.3.a.7-b62",
+      "./app/storage.mjs": "./app/storage.mjs?v=0.3.a.7-b62",
+      "./app/venue-mesh.mjs": "./app/venue-mesh.mjs?v=0.3.a.7-b62",
+      "./app/venues.mjs": "./app/venues.mjs?v=0.3.a.7-b62",
+      "./app/venues-nature.mjs": "./app/venues-nature.mjs?v=0.3.a.7-b62",
+      "./app/venues-heritage.mjs": "./app/venues-heritage.mjs?v=0.3.a.7-b62",
+      "./app/venues-fantasy.mjs": "./app/venues-fantasy.mjs?v=0.3.a.7-b62",
+      "./app/views.mjs": "./app/views.mjs?v=0.3.a.7-b62"
     }
   }
   </script>
@@ -67,13 +67,19 @@
           <i class="dot" aria-hidden="true"></i>
           <span class="freshness-text">載入中</span>
         </span>
-        <button class="refresh" id="refresh" type="button" title="從站內最新已發布快照檢查更新">
+        <button class="refresh" aria-label="檢查更新" id="refresh" type="button" title="從站內最新已發布快照檢查更新">
           <span class="spin-glyph" aria-hidden="true">⟳</span>
           <span>檢查更新</span>
         </button>
         <button class="account-btn" id="account-btn" type="button" data-action="open-account-modal" title="帳號登入、註冊與雲端同步">
           <i class="acc-dot" aria-hidden="true"></i>
           <span id="account-btn-text">登入 / 註冊</span>
+        </button>
+        <button id="site-fullscreen" type="button" data-action="toggle-fullscreen" aria-label="全螢幕" title="全螢幕">
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+            <path d="M9 4H4v5m11-5h5v5M4 15v5h5m6 0h5v-5"/>
+            <path d="M4 9h5V4m6 0v5h5M4 15h5v5m6 0v-5h5"/>
+          </svg>
         </button>
       </div>
     </div>
@@ -123,6 +129,6 @@
   <input type="file" accept="application/json,.json" id="import-file" hidden>
   <input type="file" accept="image/*" id="qr-image-file" hidden>
   <div id="notice" role="status" aria-live="polite"></div>
-  <script type="module" src="app/main.mjs?v=0.3.a.6-b61"></script>
+  <script type="module" src="app/main.mjs?v=0.3.a.7-b62"></script>
 </body>
 </html>

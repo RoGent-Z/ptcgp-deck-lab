@@ -859,6 +859,38 @@ function syncPlayArena3D() {
   }
 }
 
+function updateFullscreenButton(enabled) {
+  document.body.classList.toggle('is-site-fullscreen', enabled);
+  const button = document.getElementById('site-fullscreen');
+  button.title = enabled ? '退出全螢幕' : '全螢幕';
+  button.setAttribute('aria-label', button.title);
+}
+
+function syncBrowserFullscreen() {
+  const root = document.fullscreenElement || document.webkitFullscreenElement;
+  updateFullscreenButton(root === document.documentElement);
+}
+
+async function setSiteFullscreen(enable) {
+  try {
+    if (window.PocketLabNative?.setSiteFullscreen) {
+      window.PocketLabNative.setSiteFullscreen(enable);
+      updateFullscreenButton(enable);
+      return;
+    }
+    const target = enable ? document.documentElement : document;
+    const toggle = enable ? target.requestFullscreen || target.webkitRequestFullscreen
+      : target.exitFullscreen || target.webkitExitFullscreen;
+    if (!toggle) return showNotice('此瀏覽器無法全螢幕，可加入主畫面後開啟');
+    await toggle.call(target);
+  } catch {
+    showNotice('無法切換全螢幕');
+  }
+}
+
+document.addEventListener('fullscreenchange', syncBrowserFullscreen);
+document.addEventListener('webkitfullscreenchange', syncBrowserFullscreen);
+
 function syncPtCgpFullscreenClass() {
   const active = currentRoute() === 'battle'
     && uiState.battle.tab === 'play'
@@ -2626,6 +2658,15 @@ async function handleAction(el) {
   if (action === 'play-dismiss-coin') {
     uiState.battle.playCoinDismissedId = Number(el.dataset.coinId || 0);
     refreshPlayView();
+    return;
+  }
+
+  if (action === 'toggle-fullscreen') {
+    setSiteFullscreen(!document.body.classList.contains('is-site-fullscreen'));
+    if (uiState.battle.playMenuOpen) {
+      uiState.battle.playMenuOpen = false;
+      refreshPlayView();
+    }
     return;
   }
 

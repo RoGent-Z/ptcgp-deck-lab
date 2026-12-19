@@ -270,6 +270,39 @@ body:has(dialog[open]) { overflow: hidden; }
 .account-btn[data-state="syncing"] .acc-dot { background: var(--gold); }
 .account-btn[data-state="error"] .acc-dot { background: var(--loss); }
 
+#site-fullscreen {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  color: var(--text);
+  border: 1.5px solid var(--line-strong);
+  border-radius: var(--r-ctrl);
+  background: var(--paper);
+}
+body.is-site-fullscreen #site-fullscreen,
+#site-fullscreen:hover { background: var(--swiss-red); color: white; }
+body.is-site-fullscreen #site-fullscreen path:first-child,
+body:not(.is-site-fullscreen) #site-fullscreen path:last-child { display: none; }
+#account-btn-text { max-width: 8em; overflow: hidden; text-overflow: ellipsis; }
+@media (max-width: 1240px) {
+  .mast-tools .freshness { display: none; }
+  .mast .mast-inner { gap: 12px; }
+  .mast-nav { gap: 12px; }
+}
+@media (max-width: 980px) {
+  .mast-tools { gap: 6px; }
+  .mast-tools .refresh span:last-child { display: none; }
+  .mast-tools .refresh { width: 38px; height: 38px; padding: 0; justify-content: center; font-size: 1.15rem; }
+  .mast .brand { font-size: 1.15rem; }
+  #account-btn-text { max-width: 5.5em; }
+}
+@media (max-width: 370px), (min-width: 768px) and (max-width: 850px) {
+  .mast .brand > span:last-child { display: none; }
+}
+
 /* 主容器 */
 main {
   flex: 1;
@@ -2964,6 +2997,10 @@ dialog::backdrop { background: rgba(20, 20, 20, 0.72); }
 .play-strategy-kpis b { color: var(--text); font-family: var(--font-num); }
 
 /* 實戰試玩 (VS AI) 寶可夢劍盾 × 瑞士紅白精靈球 × 寶可夢像素對戰台（100% 不透明・零模糊硬陰影・黑白反轉像素指令） */
+.play-rail-actions [data-action="toggle-fullscreen"] { grid-column: 1 / -1; }
+body:not(.is-site-fullscreen) [data-action="toggle-fullscreen"] span:last-child,
+body.is-site-fullscreen [data-action="toggle-fullscreen"] span:first-child { display: none; }
+
 body.is-ptcgp-fullscreen {
   background-color: #eaeae6;
   background-image:
@@ -3877,6 +3914,8 @@ body.is-ptcgp-fullscreen .route-stage {
   left: 0;
   bottom: calc(100% + 8px);
   min-width: 186px;
+  max-height: 70dvh;
+  overflow-y: auto;
   padding: 6px;
   border-radius: 0;
   border: 2.5px solid #141414;
