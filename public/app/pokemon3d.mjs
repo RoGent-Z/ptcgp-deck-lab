@@ -1770,35 +1770,46 @@ async function fetchCobblemonBundle(THREE, spec) {
 // 6. Shared Studio Lighting & Ground Contact Shadow Disc
 // ---------------------------------------------------------------------------
 
+const arenaLight = {
+  hemiSky: 0xf5f9ff, hemiGround: 0x566a87, hemiInt: 0.72,
+  keyColor: 0xfff8eb, keyInt: 2.38, keyPos: [4.0, 5.4, 2.8],
+  rimColor: 0x7dd3fc, rimInt: 1.48, rimPos: [-4.0, 3.2, -3.4],
+  bounceColor: 0xffe2d6, bounceInt: 0.46, bouncePos: [0.4, -2.6, 2.5],
+  shadowColor: 0x0f172a, shadowOpacity: 0.36
+};
+const sunlight = {
+  hemiSky: 0xedf8ff, hemiGround: 0x3b7a4c, hemiInt: 0.76,
+  keyColor: 0xfff0c4, keyInt: 2.48, keyPos: [4.2, 5.2, 2.6],
+  rimColor: 0x93c5fd, rimInt: 1.38, rimPos: [-4.0, 3.2, -3.4],
+  bounceColor: 0xbbf7d0, bounceInt: 0.45, bouncePos: [0, -2.8, 2.2],
+  shadowColor: 0x082012, shadowOpacity: 0.38
+};
+const neonLight = {
+  hemiSky: 0xc4b5fd, hemiGround: 0x2e1b4d, hemiInt: 0.58,
+  keyColor: 0xfff2dc, keyInt: 2.30, keyPos: [3.6, 5.4, 2.6],
+  rimColor: 0x00e5ff, rimInt: 1.95, rimPos: [-3.8, 3.0, -3.2],
+  bounceColor: 0xff2e63, bounceInt: 1.05, bouncePos: [2.4, -2.2, 2.0],
+  shadowColor: 0x040610, shadowOpacity: 0.44
+};
+const oceanLight = {
+  hemiSky: 0xbae6fd, hemiGround: 0x1e3554, hemiInt: 0.62,
+  keyColor: 0xeef6ff, keyInt: 2.35, keyPos: [3.8, 5.6, 2.4],
+  rimColor: 0xfbbf24, rimInt: 1.50, rimPos: [-4.0, 3.2, -3.4],
+  bounceColor: 0x38bdf8, bounceInt: 0.85, bouncePos: [0, -2.6, 2.4],
+  shadowColor: 0x030914, shadowOpacity: 0.40
+};
+const lanternLight = {
+  ...arenaLight, keyColor: 0xffedd0, rimColor: 0xffb156, rimInt: 1.72,
+  bounceColor: 0xffb674, bounceInt: 0.62, shadowColor: 0x302031
+};
+
+// Reflect the environment on the pieces, without changing their materials.
 const THEME_LIGHT_PALETTES = {
-  swiss: {
-    hemiSky: 0xf5f9ff, hemiGround: 0x566a87, hemiInt: 0.72,
-    keyColor: 0xfff8eb, keyInt: 2.38, keyPos: [4.0, 5.4, 2.8],
-    rimColor: 0x7dd3fc, rimInt: 1.48, rimPos: [-4.0, 3.2, -3.4],
-    bounceColor: 0xffe2d6, bounceInt: 0.46, bouncePos: [0.4, -2.6, 2.5],
-    shadowColor: 0x0f172a, shadowOpacity: 0.36
-  },
-  park: {
-    hemiSky: 0xedf8ff, hemiGround: 0x3b7a4c, hemiInt: 0.76,
-    keyColor: 0xfff0c4, keyInt: 2.48, keyPos: [4.2, 5.2, 2.6],
-    rimColor: 0x93c5fd, rimInt: 1.38, rimPos: [-4.0, 3.2, -3.4],
-    bounceColor: 0xbbf7d0, bounceInt: 0.45, bouncePos: [0, -2.8, 2.2],
-    shadowColor: 0x082012, shadowOpacity: 0.38
-  },
-  rock: {
-    hemiSky: 0xc4b5fd, hemiGround: 0x2e1b4d, hemiInt: 0.58,
-    keyColor: 0xfff2dc, keyInt: 2.30, keyPos: [3.6, 5.4, 2.6],
-    rimColor: 0x00e5ff, rimInt: 1.95, rimPos: [-3.8, 3.0, -3.2],
-    bounceColor: 0xff2e63, bounceInt: 1.05, bouncePos: [2.4, -2.2, 2.0],
-    shadowColor: 0x040610, shadowOpacity: 0.44
-  },
-  lab: {
-    hemiSky: 0xbae6fd, hemiGround: 0x1e3554, hemiInt: 0.62,
-    keyColor: 0xeef6ff, keyInt: 2.35, keyPos: [3.8, 5.6, 2.4],
-    rimColor: 0xfbbf24, rimInt: 1.50, rimPos: [-4.0, 3.2, -3.4],
-    bounceColor: 0x38bdf8, bounceInt: 0.85, bouncePos: [0, -2.6, 2.4],
-    shadowColor: 0x030914, shadowOpacity: 0.40
-  }
+  swiss: arenaLight, training: arenaLight, city: arenaLight,
+  plains: sunlight, trail: sunlight, forest: sunlight,
+  plaza: lanternLight, antiquity: lanternLight, station: lanternLight, nursery: lanternLight,
+  prism: neonLight, barrier: neonLight, arcade: neonLight,
+  shore: oceanLight, crater: oceanLight, temple: oceanLight
 };
 
 function createStudioEnvMap(THREE, renderer) {
@@ -1959,12 +1970,14 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
 }
 
 function configureRenderer(THREE, canvasEl) {
-  const renderer = new THREE.WebGLRenderer({
-    canvas: canvasEl,
+  const options = {
     alpha: true,
     antialias: true,
     powerPreference: 'high-performance'
-  });
+  };
+  const context = canvasEl.getContext('webgl2', options);
+  if (!context) throw new Error('3D rendering unavailable');
+  const renderer = new THREE.WebGLRenderer({ canvas: canvasEl, context, ...options });
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.outputColorSpace = THREE.SRGBColorSpace;

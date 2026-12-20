@@ -1,4 +1,4 @@
-import { CLASSIC_VENUES, resolveVenue, venueMark } from './venues.mjs';
+import { resolveVenue, venueAir, venueMark, venuePreview } from './venues.mjs';
 import {
   ATTACK_DAMAGE_SPECIAL_GROUPS,
   deckFingerprint,
@@ -196,7 +196,6 @@ export const uiState = {
     playInspectCardId: null,
     playCoinDismissedId: null,
     play3DMode: true,
-    play3DTheme: 'auto',
     playModal3DView: 'front',
     playAbortCtrl: null,
     playAiBusy: false
@@ -2112,23 +2111,15 @@ export function renderPlayArenaSection() {
   const horizonRibbonTone = s.phase === 'setup' ? 'is-setup' : (s.cur === 0 ? 'is-me' : 'is-ai');
 
   const is3D = uiState.battle.play3DMode !== false;
-  const venue = resolveVenue(uiState.battle.play3DTheme, s.stadium);
+  const venue = resolveVenue(s.stadium);
   const arenaTheme = venue.id;
-  const venueVars = is3D && venue.scene
-    ? `data-venue="${venue.scene}" style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(new URL('../assets/venues/' + venue.id + '.webp', import.meta.url).href)}')"` : '';
-  const topbar3dHtml = is3D
-    ? `
-      <div class="ptcgp-3d-topbar" role="toolbar" aria-label="3D 戰場控制">
-        ${CLASSIC_VENUES.map((t) => `<button class="ptcgp-3d-btn ptcgp-3d-theme-btn ${arenaTheme === t.id ? 'is-active' : ''}" type="button" data-action="play-set-3d-theme" data-theme="${esc(t.id)}" aria-pressed="${arenaTheme === t.id ? 'true' : 'false'}">${esc(t.label)}</button>`).join('')}
-        <button type="button" data-action="play-choose-venue" class="ptcgp-3d-btn venue-trigger ${venue.scene ? 'is-active' : ''}" aria-haspopup="dialog"><span aria-hidden="true">▦</span> ${venue.scene ? venue.label : '更多場地'} <span aria-hidden="true">⌄</span></button>
-      </div>
-    `
-    : '';
+  const venueVars = is3D
+    ? `${venue.scene ? 'data-venue="' + venue.scene + '" ' : ''}style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(venuePreview(venue.id))}')"` : '';
 
   return `
     <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-arena-theme="${esc(arenaTheme)}" ${venueVars}>
       ${is3D ? '<canvas id="ptcgp-3d-env-canvas" class="ptcgp-3d-env-canvas" aria-hidden="true"></canvas>' : ''}
-      ${topbar3dHtml}
+      ${is3D ? venueAir(venue) : ''}
       <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
         <aside class="panel play-left-rail">
           <div class="play-inspector" id="play-inspector-body">${renderPlayInspectorBody()}</div>
@@ -2253,7 +2244,6 @@ export function renderPlayArenaSection() {
                   <button class="ptcgp-menu-item" type="button" role="menuitem" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer" role="menuitem">戰報 (${s.logs.length})</button>
                   <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '切換 2D 經典' : '切換 3D 戰場'}</button>
-                  ${is3D ? `<button class="ptcgp-menu-item" type="button" data-action="play-choose-venue" role="menuitem" aria-haspopup="dialog">場地 · ${venue.label}</button>` : ''}
                   <button class="ptcgp-menu-item ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint" role="menuitem">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
                   ${uiState.battle.playShowHint && recommended ? `
                     <button class="ptcgp-menu-item is-accent" type="button" data-action="play-run-recommended" role="menuitem">執行建議：${esc(recommended.label)}</button>

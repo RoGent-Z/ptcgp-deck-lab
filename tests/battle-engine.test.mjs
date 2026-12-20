@@ -2573,10 +2573,10 @@ test("3D arena FX event queue (energy, evolve, heal, attack + bench snipe, ko) &
     "is-ptcgp-3d",
     "is-stage-beam",
     "action === 'play-toggle-3d'",
-    "action === 'play-set-3d-theme'",
+    "session: uiState.battle.playSession",
     "action === 'toggle-modal-3d-view'",
     "pocketlab.play3d.mode",
-    "pocketlab.play3d.theme"
+    "theme: shell?.dataset.arenaTheme"
   ]) {
     assert.ok(mainSrc.includes(needle), `main.mjs must include ${needle}`);
   }

@@ -1,10 +1,5 @@
 // Stadium codes come from the battle templates, shared by alternate prints.
-export const CLASSIC_VENUES = [
-  { id: 'swiss', label: '瑞士球場' },
-  { id: 'park', label: '精靈公園' },
-  { id: 'rock', label: '搖滾舞台' },
-  { id: 'lab', label: '天文基地' }
-];
+const SWISS = { id: 'swiss', label: '瑞士球場', scene: 0, ink: '#c02930', accent: '#ec4146' };
 
 export const STADIUM_VENUES = [
   [1, 'prism', '虹色洞窟', '#275089', '#6deee5'],
@@ -24,51 +19,36 @@ export const STADIUM_VENUES = [
   [15, 'temple', '沉沒的神殿', '#165f79', '#45c9bd']
 ].map(([stadium,id,label,ink,accent]) => ({stadium,scene:stadium,id,label,ink,accent}));
 
-// Scenic venues can only be selected by the player. They have no rules code.
-export const SCENIC_VENUES = [
-  ['fjord', '雪光峽灣', '#325885', '#77eac9'],
-  ['forge', '熔岩工坊', '#a84028', '#f59a34'],
-  ['festival', '海上燈祭', '#77396b', '#fd9573'],
-  ['skyport', '雲端空港', '#28678e', '#fbcc78']
-].map(([id,label,ink,accent]) => ({scene:id,id,label,ink,accent}));
+export const ARENA_3D_THEMES = [SWISS, ...STADIUM_VENUES];
 
-export const ARENA_3D_THEMES = [...CLASSIC_VENUES, ...SCENIC_VENUES, ...STADIUM_VENUES];
-
-export function isVenuePreference(value) {
-  return value === 'auto' || ARENA_3D_THEMES.some(t => t.id === value);
+export function resolveVenue(stadium) {
+  return STADIUM_VENUES.find(t => t.stadium === stadium) || SWISS;
 }
 
-export function resolveVenue(preference, stadium) {
-  const venue = preference === 'auto'
-    ? STADIUM_VENUES.find(t => t.stadium === stadium)
-    : ARENA_3D_THEMES.find(t => t.id === preference);
-  return venue || CLASSIC_VENUES[0];
+export function venuePreview(id) {
+  return new URL('../assets/venues/' + id + '.webp?v=2', import.meta.url).href;
 }
 
-export function renderVenuePicker(preference) {
-  const button = t => `<button class="venue-tile" type="button" data-action="play-set-3d-theme" data-theme="${t.id}" aria-pressed="${preference === t.id}">
-    <img src="assets/venues/${t.id}.webp" alt="" width="400" height="156">
-    <span>${t.label}</span>
-  </button>`;
-  return `<section class="venue-picker">
-    <button type="button" class="venue-follow" data-action="play-set-3d-theme" data-theme="auto" aria-pressed="${preference === 'auto'}">
-      <span aria-hidden="true">↻</span>跟隨競技場卡
-    </button>
-    <h3>主題場地</h3>
-    <div class="venue-grid" role="group" aria-label="主題場地">${SCENIC_VENUES.map(button).join('')}</div>
-    <h3>經典場地</h3>
-    <div class="venue-grid" role="group" aria-label="經典場地">${CLASSIC_VENUES.map(button).join('')}</div>
-    <h3>競技場卡</h3>
-    <div class="venue-grid venue-stadiums" role="group" aria-label="競技場卡">${STADIUM_VENUES.map(button).join('')}</div>
-  </section>`;
+// Fit the skyline into the gap above the board. The bundled panoramas are
+// uncropped, whereas the live renderer already narrows its camera on phones.
+export function paintVenue(ctx, source, w, h, top, stadium, preview = false) {
+  const {width, height} = ctx.canvas;
+  const crop = preview && stadium && w < 960 ? source.width * 150 / 1440 : 0;
+  const span = source.width - 2*crop;
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  if (w < 960 && h > w && (stadium || preview)) {
+    const rim = Math.round(source.height * (stadium ? .2 : .15));
+    const band = Math.max(1, Math.round(Math.min(.2, Math.max(.064, top/h)) * height));
+    ctx.drawImage(source, crop, 0, span, rim, 0, 0, width, band);
+    ctx.drawImage(source, crop, rim, span, source.height-rim, 0, band, width, height-band);
+    return band;
+  }
+  ctx.drawImage(source, crop, 0, span, source.height, 0, 0, width, height);
+  return height * .2;
 }
 
 // Court emblems share the same 40-unit grid and stroke weight.
 const emblems = {
-  fjord: 'M20 3V37 M5 11 35 29 M5 29 35 11 M14 7 20 13 26 7 M14 33 20 27 26 33 M5 18 12 15 11 8 M29 32 28 25 35 22 M11 32 12 25 5 22 M35 18 28 15 29 8',
-  forge: 'M5 36 15 17H25L35 36Z M10 27 17 24 21 28 24 21 31 29 M18 12 12 6 M22 12 28 6 M20 7V2 M4 12H9 M31 12H36',
-  festival: 'M13 6H27V10H13Z M13 28H27V32H13Z M13 10C4 12 4 26 13 28 M27 10C36 12 36 26 27 28 M18 10Q11 19 18 28 M22 10Q29 19 22 28 M20 1V6 M17 32V37 M20 32V39 M23 32V37',
-  skyport: 'M5 16Q8 5 22 6Q35 6 38 16Q35 26 22 26Q8 25 5 16Z M5 16H38 M5 16 2 9 9 10 M5 16 2 23 9 22 M20 6Q10 16 20 26 M26 6Q33 16 26 26 M16 26 19 33H27L30 25',
   prism: 'M20 3 30 14 26 31 20 37 14 31 10 14Z M10 14H30 M20 3V37 M10 20 3 16 7 30 15 34 M30 20 37 16 33 30 25 34',
   training: 'M33 20A13 13 0 1 1 20 7 M27 20A7 7 0 1 1 20 13 M20 20 35 5 M28 12V6L33 2V8H39L34 12Z M12 31 8 37 M28 31 32 37',
   plains: 'M12 36H28L24 18H16Z M20 17 6 8 3 14 20 17 29 3 23 1 20 17 34 26 37 20 20 17 11 31 17 33Z',
@@ -85,6 +65,18 @@ const emblems = {
   nursery: 'M4 35V19H20V35Z M20 35V19H36V35Z M10 18 20 4 30 18Z M12 25V29 M26 25H30V29H26Z',
   temple: 'M4 13 20 4 36 13Z M6 16H34 M9 16V26 M16 16V27 M24 16V27 M31 16V26 M3 29Q8 25 12 29T20 29 28 29 37 29 M3 35Q8 31 12 35T20 35 28 35 37 35'
 };
+
+// Fixed positions prevent the particles from jumping to new places after a move.
+// The play layout sits in front of them, including the table and both hands.
+export function venueAir(venue) {
+  if (!venue.scene) return '';
+  const dots = Array.from({length: 18}, (_, i) => {
+    const x = i < 10 ? 12 + i * 8 : i % 2 ? 81 : 19;
+    const y = i < 10 ? 3 + (i * 5) % 9 : 21 + (i - 10) * 9;
+    return `<i style="left:${x}%;top:${y}%;--delay:-${(i * 83) % 79 / 10}s;--period:${4 + i % 5}s;--drift:${(i % 2 ? 1 : -1) * (8 + i % 6 * 3)}px"></i>`;
+  });
+  return `<div class="venue-air" aria-hidden="true">${dots.join('')}</div>`;
+}
 
 export function venueMark(venue) {
   if (!venue.scene) return '';

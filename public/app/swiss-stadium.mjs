@@ -1,3 +1,4 @@
+import { paintVenue } from './venues.mjs';
 import { buildVenue } from './venue-mesh.mjs';
 import { natureVenue } from './venues-nature.mjs';
 import { fantasyVenue } from './venues-fantasy.mjs';
@@ -5,8 +6,8 @@ import { heritageVenue } from './venues-heritage.mjs';
 
 const painters = new Map([
   ...[1,2,6,12,14].map(id => [id, fantasyVenue]),
-  ...[3,7,8,9,13,'fjord','forge'].map(id => [id, natureVenue]),
-  ...[4,5,10,11,15,'festival','skyport'].map(id => [id, heritageVenue])
+  ...[3,7,8,9,13].map(id => [id, natureVenue]),
+  ...[4,5,10,11,15].map(id => [id, heritageVenue])
 ]);
 
 // A fixed camera sees the bowl from above the near touchline. Fold the seating,
@@ -177,7 +178,10 @@ function buildBowl(THREE, width, height, tableWidth, tableTop) {
 // Keep the stadium separate from the animated layer. Preserve the rendered
 // image so a new environment canvas can reuse it after a turn or theme change.
 export function createArenaStage(THREE, canvas, onRestore) {
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true });
+  const options = { antialias: true, preserveDrawingBuffer: true };
+  const context = canvas.getContext?.('webgl2', options);
+  if (canvas.getContext && !context) return null;
+  const renderer = new THREE.WebGLRenderer({ canvas, context, ...options });
   let previous = null;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   canvas.addEventListener('webglcontextrestored', () => { previous = null; onRestore?.(); });
@@ -197,20 +201,31 @@ export function createArenaStage(THREE, canvas, onRestore) {
           : buildBowl(THREE, w, h, width, top);
         try {
           renderer.render(view.scene, view.camera);
-          previous = { stadium, w, h, width, top };
+          previous = { stadium, w, h, width, top, halos: view.halos };
         } finally {
           view.dispose();
         }
       }
-      ctx.setTransform(1, 0, 0, 1, 0, 0);
-      if (stadium && w < 960 && h > w) {
-        // Fit the distant scenery in the narrow opening above a portrait table.
-        const rim = Math.round(pixelHeight * .2);
-        const band = Math.max(1, Math.round(Math.min(.2, Math.max(.064, top/h)) * pixelHeight));
-        ctx.drawImage(canvas,0,0,pixelWidth,rim,0,0,pixelWidth,band);
-        ctx.drawImage(canvas,0,rim,pixelWidth,pixelHeight-rim,0,band,pixelWidth,pixelHeight-band);
-      } else {
-        ctx.drawImage(canvas, 0, 0);
+      const band = paintVenue(ctx, canvas, w, h, top, stadium);
+      if (previous.halos?.length && ctx.createRadialGradient) {
+        // Only composite the luminous details when the static stage is repainted.
+        const scale = pixelWidth / (w < 960 ? 1140 : 1440);
+        ctx.save();
+        ctx.globalCompositeOperation = 'screen';
+        for (const light of previous.halos) {
+          const x = (light.x - (w < 960 ? 150 : 0)) * scale;
+          const y = light.y < 180 ? light.y * band / 180
+            : band + (light.y - 180) * (pixelHeight - band) / 720;
+          const r = light.r * scale;
+          const glow = ctx.createRadialGradient(x, y, 0, x, y, r);
+          glow.addColorStop(0, light.color);
+          glow.addColorStop(.4, light.color + '66');
+          glow.addColorStop(1, light.color + '00');
+          ctx.fillStyle = glow;
+          ctx.globalAlpha = light.strength;
+          ctx.fillRect(x - r, y - r, 2 * r, 2 * r);
+        }
+        ctx.restore();
       }
       return true;
     },

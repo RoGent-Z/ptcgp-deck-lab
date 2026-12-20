@@ -1,26 +1,94 @@
+import { sculptLandmarks } from './venue-landmarks.mjs';
+
 // Each diorama uses one vertex-coloured mesh and a fixed orthographic camera.
 // Coordinates are the projected ground position (x, y) and the elevation z.
 // A point projects to (x, y - .8 * z) in the 1440 x 900 design.
 const TAU = Math.PI * 2;
 
+// Keep lighting in world space so patterns stay on the model at every resolution.
+function finishMaterial(THREE, id) {
+  const nocturnal = [1,4,6,12,13,15].includes(id);
+  const material = new THREE.MeshPhongMaterial({
+    vertexColors:true, side:THREE.DoubleSide, shininess:28,
+    specular:nocturnal ? 0x48516a : 0x363039
+  });
+  material.onBeforeCompile = shader => {
+    shader.uniforms.place = { value:id };
+    shader.vertexShader = 'varying vec3 terrain;\n' + shader.vertexShader.replace(
+      '#include <begin_vertex>', '#include <begin_vertex>\nterrain=position;');
+    shader.fragmentShader = `
+      uniform float place;
+      varying vec3 terrain;
+      float grain(vec2 p){
+        vec3 q=fract(vec3(p.xyx)*vec3(.1031,.1030,.0973));
+        q+=dot(q,q.yzx+33.33);
+        return fract((q.x+q.y)*q.z);
+      }
+      float noise2(vec2 p){
+        vec2 i=floor(p),f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(mix(grain(i),grain(i+vec2(1.,0.)),f.x),
+                   mix(grain(i+vec2(0.,1.)),grain(i+1.),f.x),f.y);
+      }
+    ` + shader.fragmentShader.replace('#include <color_fragment>',`
+      #include <color_fragment>
+      vec2 uvw=terrain.xz+terrain.y*vec2(.37,.64);
+      float fleck=noise2(uvw*.27);
+      float drift=noise2(uvw*.017);
+      float textureAmount=.89 + .12*fleck + .10*drift;
+      float ground=1.-smoothstep(3.,17.,terrain.y);
+      if(place==3.||place==7.||place==8.||place==9.||place==11.) {
+        // Dappled light and grass/sand clusters.
+        float leaf=noise2(uvw*.040+3.*drift);
+        textureAmount*=.79+.28*smoothstep(.17,.62,leaf)+.11*drift;
+        textureAmount+=ground*(.31*noise2(uvw*vec2(.5,.12))-.17);
+      }
+      if(place==14.||place==11.) {
+        textureAmount+=.08*sin(uvw.y*1.3+12.*noise2(uvw*vec2(.01,.06)));
+      }
+      diffuseColor.rgb*=textureAmount;
+      bool water=place==15.||((place==1.||place==7.||place==8.||place==13.)
+                   && diffuseColor.b>1.27*diffuseColor.r && terrain.y<4.);
+      if(water) {
+        vec2 a=uvw*.066;
+        for (int j=0;j<3;j++) a+=vec2(sin(a.y+float(j)),cos(a.x-.4*float(j)));
+        float ripple=1.-abs(sin(a.x+a.y+.9*drift));
+        float gleam=pow(ripple,5.)*.45+pow(ripple,14.)*.35;
+        float ray=pow(noise2(vec2((terrain.x+.22*terrain.z)*.02,terrain.z*.001)),3.);
+        diffuseColor.rgb*=.68+.41*drift+ray*.44;
+        diffuseColor.rgb+=vec3(.43,.96,1.)*(gleam*(.16+.32*ground)+ray*.13);
+      }
+    `).replace('#include <opaque_fragment>',`
+      float rim=pow(max(0.,1.0-abs(dot(normal,normalize(vViewPosition)))),3.);
+      outgoingLight+=rim*(diffuseColor.rgb+.09)*.44;
+      float dark= (place==1.||place==4.||place==6.||place==12.||place==13.||place==15.) ? 1. : 0.;
+      float brightness=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b);
+      outgoingLight+=dark*diffuseColor.rgb*smoothstep(.65,1.,brightness)*.33;
+      outgoingLight*=1.-.17*smoothstep(410.,735.,abs(terrain.x));
+      #include <opaque_fragment>
+    `);
+  };
+  return material;
+}
+
 export function buildVenue(THREE, id, painter, mobile = false) {
   const vertices = [], colors = [];
   const palette = new Map();
-  const seedId = typeof id === 'number' ? id : [...id].reduce((n, c) => Math.imul(n, 31) + c.charCodeAt(0), 0);
-  let seed = Math.imul(seedId, 2917);
+  let seed = Math.imul(id, 2917);
   function rand() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
     return seed / 4294967296;
   }
-  function face(points, hex) {
+  function vertex([x,y,z], hex) {
     if (!palette.has(hex)) palette.set(hex, new THREE.Color(hex));
     const color = palette.get(hex);
-    for (let i = 2; i < points.length; i++) {
-      for (const [x,y,z] of [points[0], points[i-1], points[i]]) {
-        vertices.push(x - 720, z, (y - 450) / 0.6);
-        colors.push(color.r, color.g, color.b);
-      }
-    }
+    vertices.push(x-720, z, (y-450)/.6);
+    colors.push(color.r,color.g,color.b);
+  }
+  function face(points, hex) {
+    const base=vertices.length/3;
+    for (const point of points) vertex(point,hex);
+    for (let i=2;i<points.length;i++) indices.push(base,base+i-1,base+i);
   }
   function circle(x, y, z, r, sides, yaw = 0) {
     return Array.from({length: sides}, (_, i) => {
@@ -46,17 +114,63 @@ export function buildVenue(THREE, id, painter, mobile = false) {
     solid(a, a.map(([px,py]) => [px,py,z+h]), color);
   }
   function tower(x,y,z,rBottom,rTop,h,color,sides = 12,yaw = 0) {
+    if (sides>=10 && h>3 && Math.min(rBottom,rTop)>4) {
+      const edge=Math.min(1.5,h*.15);
+      lathe(x,y,z,[[rBottom,0],[rBottom,edge],[rTop,h-edge],[rTop-edge,h]],color,Math.max(22,sides),1);
+      face(circle(x,y,z+h,rTop-edge,Math.max(22,sides)),color);
+      face(circle(x,y,z,rBottom,Math.max(22,sides)).reverse(),color);
+      return;
+    }
     solid(circle(x,y,z,rBottom,sides,yaw), circle(x,y,z+h,rTop,sides,yaw), color);
   }
   function ring(x,y,z,inner,outer,color,sides = 48) {
     stitch(circle(x,y,z,inner,sides),circle(x,y,z,outer,sides),color);
   }
-  const spheres = new Map();
-  function orb(x,y,z,rx,ry,rz,color,detail = 0) {
-    if (!spheres.has(detail)) spheres.set(detail, new THREE.IcosahedronGeometry(1, detail));
-    const p = spheres.get(detail).attributes.position;
-    const pt = i => [x + rx*p.getX(i), y + ry*p.getY(i), z + rz*p.getZ(i)];
-    for (let i = 0; i < p.count; i += 3) face([pt(i),pt(i+1),pt(i+2)],color);
+  // Curved surfaces share vertices along both seams. Flat faces keep separate
+  // vertices, giving the carved rims and the crystal cuts crisp silhouettes.
+  const indices = [];
+  function surface(cols,rows,point,color,wrap=true) {
+    const first = vertices.length/3, width = wrap ? cols : cols+1;
+    for(let j=0;j<=rows;j++) {
+      const v=j/rows;
+      for(let i=0;i<width;i++) {
+        vertex(point(i/cols,v),typeof color==='function'?color(i/cols,v):color);
+        if(j===rows || i===cols) continue;
+        const p=first+j*width+i, q=first+j*width+(i+1)%width;
+        indices.push(p,q,p+width,p+width,q,q+width);
+      }
+    }
+  }
+  function lathe(x,y,z,profile,color,sides=24,depth=.65) {
+    surface(sides,profile.length-1,(u,v)=>{
+      const [r,h]=profile[Math.round(v*(profile.length-1))];
+      return [x+r*Math.cos(u*TAU),y+depth*r*Math.sin(u*TAU),z+h];
+    },color);
+  }
+  function orb(x,y,z,rx,ry,rz,color,detail=0) {
+    const n = Math.max(rx,ry,rz);
+    const resolution = detail ? 20 : n>20 ? 14 : n>6 ? 10 : 6;
+    surface(resolution,resolution/2,(u,v)=>{
+      const a = u*TAU, b = (v-.5)*Math.PI;
+      return [x+rx*Math.cos(a)*Math.cos(b),y+ry*Math.sin(a)*Math.cos(b),z+rz*Math.sin(b)];
+    },color);
+  }
+  // Tapered swept section. Control points use the painter's foreshortened
+  // ground coordinates; the moving frame and radius use real world units.
+  function pipe(points,radius,color,segments=14,sides=8) {
+    const path = new THREE.CatmullRomCurve3(points.map(([x,y,z])=>new THREE.Vector3(x,z,y/.6)));
+    const {normals,binormals} = path.computeFrenetFrames(segments,false);
+    const line = path.getSpacedPoints(segments);
+    surface(sides,segments,(u,v)=>{
+      const i=Math.round(v*segments), a=u*TAU;
+      const r=typeof radius==='function'?radius(v):radius;
+      const p=line[i].clone().addScaledVector(normals[i],r*Math.cos(a)).addScaledVector(binormals[i],r*Math.sin(a));
+      return [p.x,p.z*.6,p.y];
+    },color);
+  }
+  const halos=[];
+  function glow(x,y,z,r,color,strength=.5) {
+    halos.push({x,y:y-.8*z,r,color,strength});
   }
   function beam(a,b,r,color,sides = 6) {
     const axis = new THREE.Vector3().fromArray(b).sub(new THREE.Vector3().fromArray(a)).normalize();
@@ -71,8 +185,9 @@ export function buildVenue(THREE, id, painter, mobile = false) {
     });
     solid(section(a),section(b),color);
   }
-  painter(id, {box,tower,ring,beam,orb,face,rand});
-  for (const sphere of spheres.values()) sphere.dispose();
+  const kit = {box,tower,ring,beam,orb,face,rand,surface,lathe,pipe,glow};
+  painter(id,kit);
+  sculptLandmarks(id,kit);
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(mobile ? -570 : -720, mobile ? 570 : 720, 450, -450, 1, 6000);
   camera.position.set(0,1800,2400);
@@ -80,13 +195,17 @@ export function buildVenue(THREE, id, painter, mobile = false) {
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(vertices,3));
   geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors,3));
+  geometry.setIndex(indices);
   geometry.computeVertexNormals();
-  const material = new THREE.MeshLambertMaterial({vertexColors:true,side:THREE.DoubleSide});
+  const material = finishMaterial(THREE,id);
   const mesh = new THREE.Mesh(geometry,material);
   mesh.castShadow = mesh.receiveShadow = true;
-  const sky = new THREE.HemisphereLight(0xfcfdff,0xb6c9ef,1.93);
-  const sun = new THREE.DirectionalLight(0xfff4df,2.05);
-  sun.position.set(-710,1350,-460);
+  const night=[1,4,6,12,13,15].includes(id);
+  const sky = new THREE.HemisphereLight(night ? 0xb0caff : 0xfff9ec,night ? 0x8e71ed : 0xaccaf5,night ? 1.27 : 1.62);
+  const sun = new THREE.DirectionalLight(night ? 0xb3eaff : 0xffebc9,night ? 2.3 : 2.78);
+  sun.position.set(-920,1280,-640);
+  const bounce = new THREE.DirectionalLight(night ? 0xb89afb : 0xfff6e7,night ? .74 : .62);
+  bounce.position.set(550,320,710);
   sun.castShadow = true;
   const size = mobile ? 1024 : 2048;
   sun.shadow.mapSize.set(size, size);
@@ -94,8 +213,8 @@ export function buildVenue(THREE, id, painter, mobile = false) {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0007;
   sun.shadow.normalBias = 1.2;
-  scene.add(mesh, sky, sun);
-  return {scene, camera, dispose() {
+  scene.add(mesh, sky, sun, bounce);
+  return {scene, camera, halos, dispose() {
     geometry.dispose();
     material.dispose();
     sun.shadow.dispose();

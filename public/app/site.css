@@ -5953,11 +5953,10 @@ body.is-ptcgp-mobile-play .play-rail-hud {
    嚴格零玻璃模糊，且 100% 保留 2D 瑞士紅白精靈球經典模式（:not(.is-arena-3d)）
    ============================================================================ */
 
-/* 2D 經典模式完全隱藏 3D 模型與 3D 頂部切換列 */
+/* 2D 經典模式隱藏 3D 畫布 */
 .play-arena:not(.is-arena-3d) .ptcgp-3d-env-canvas,
 .play-arena:not(.is-arena-3d) .ptcgp-3d-models-canvas,
-.play-arena:not(.is-arena-3d) .ptcgp-3d-vfx-canvas,
-.play-arena:not(.is-arena-3d) .ptcgp-3d-topbar {
+.play-arena:not(.is-arena-3d) .ptcgp-3d-vfx-canvas {
   display: none !important;
 }
 
@@ -6068,35 +6067,6 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   pointer-events: none;
   overflow: visible;
 }
-
-/* 3D 頂部浮動控制列（桌面顯示，行動端隱藏改由 [≡] 選單控制） */
-.ptcgp-3d-topbar {
-  position: fixed;
-  top: 13px;
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 26;
-  display: none;
-  padding: 3px;
-  gap: 2px;
-  background: #fff;
-  border: 1px solid #23252a;
-  box-shadow: 0 3px 0 #23252a;
-}
-.ptcgp-3d-topbar .ptcgp-3d-btn {
-  padding: 7px 15px;
-  border: 0;
-  background: #fff;
-  color: #1b1d21;
-  font-family: inherit;
-  font-size: 0.78rem;
-  font-weight: 800;
-  line-height: 1.2;
-  white-space: nowrap;
-  cursor: pointer;
-}
-.ptcgp-3d-topbar .ptcgp-3d-btn:hover { background: #181b20; color: #fff; }
-.ptcgp-3d-topbar .ptcgp-3d-btn.is-active { background: #d62828; color: #fff; }
 
 /* 3D 舞台震動、受擊高亮動畫 */
 @keyframes ptcgp3dShake {
@@ -6267,8 +6237,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   box-shadow: inset -1.5px -1.5px 0 #e2e8f0, 2px 3px 0 rgba(20, 22, 26, 0.2);
 }
 
-/* 四大高質感 3D 戰場桌面主題（預設 swiss 瑞士紅白 / park 精靈公園草皮 / rock 搖滾碳黑 / lab 天文藍圖） */
-
 /* The painted lanes stay on the mat. The centre circle follows the turn
    controls when the space reserved for the player's hand changes. */
 .play-arena.is-arena-3d:is([data-arena-theme="swiss"], [data-venue]) .ptcgp-mat {
@@ -6313,11 +6281,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
 .play-arena.is-arena-3d .ptcgp-socket.has-glb-model {
   background: linear-gradient(155deg, #f3f5f8 25%, #dfe5ee 100%);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.72), 2px 5px 12px rgba(15, 23, 42, 0.24);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.has-glb-model,
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-socket.has-glb-model {
-  background: linear-gradient(155deg, #1d2638 25%, #111827 100%);
-  box-shadow: inset 0 1px 0 rgba(148, 163, 184, 0.28), 2px 6px 14px rgba(2, 6, 23, 0.52);
 }
 .play-arena.is-arena-3d .ptcgp-socket.has-glb-model .ptcgp-slot-art {
   opacity: 0.72;
@@ -6386,160 +6349,10 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   border-color: #fca5a5;
 }
 
-/* Theme 2: 精靈公園 (park) — 錦標賽條紋翡翠草皮球場 + 純白粉筆線 + 深林綠台座（告別廉價土棕色） */
-.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat {
-  background-color: #2d7a47;
-  background-image:
-    linear-gradient(135deg, rgba(255, 245, 200, 0.22) 0%, transparent 42%, rgba(5, 46, 22, 0.16) 100%),
-    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff calc(6% + 2.5px), transparent calc(6% + 2.5px), transparent calc(94% - 2.5px), #ffffff calc(94% - 2.5px), #ffffff 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #ffffff 6%, #ffffff calc(6% + 2.5px), transparent calc(6% + 2.5px), transparent calc(94% - 2.5px), #ffffff calc(94% - 2.5px), #ffffff 94%, transparent 94%),
-    repeating-linear-gradient(180deg, #2d7a47 0px, #2d7a47 28px, #348950 28px, #348950 56px);
-  background-size: 100% 100%, 100% 2.5px, 100% 24%, 100% 2.5px, 100% 24%, 100% 100%;
-  background-position: 0 0, 0 24%, 0 0, 0 76%, 0 100%, 0 0;
-  border: 2.5px solid #14532d;
-  border-bottom: 12px solid #166534;
-  box-shadow: inset 0 1px 0 rgba(255, 250, 224, 0.45), 0 18px 0 #052e16, 0 28px 42px rgba(5, 36, 18, 0.48);
-}
-.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::after {
-  height: 3px;
-  background: #ffffff;
-}
-.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::before {
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  border: 3px solid #ffffff;
-  background: radial-gradient(circle, #ffffff 0 9px, #2d7a47 9px 15px, #ffffff 15px 18px, transparent 18px);
-  box-shadow: none;
-}
-.play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-socket.is-empty {
-  background-color: rgba(20, 83, 45, 0.34);
-  background-image: none;
-  border: 2px solid rgba(255, 255, 255, 0.82);
-  box-shadow: inset 0 2px 0 rgba(5, 46, 22, 0.32);
-}
-
-/* Theme 3: 搖滾舞台 (rock) — 霧面碳黑鋼鐵舞台 (#131722) + 霓虹緋紅 (#ff2e63) 與電光青 (#00e5ff) 標線 */
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat {
-  background-color: #131722;
-  background-image:
-    linear-gradient(90deg, transparent 6%, #ff2e63 6%, #ff2e63 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #ff2e63 6%, #ff2e63 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #ff2e63 calc(94% - 2px), #ff2e63 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #00e5ff 6%, #00e5ff 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #00e5ff 6%, #00e5ff calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #00e5ff calc(94% - 2px), #00e5ff 94%, transparent 94%),
-    radial-gradient(circle, rgba(255, 255, 255, 0.08) 1px, transparent 1px),
-    linear-gradient(180deg, #181c2a 0%, #181c2a var(--mat-belt-y), #131722 var(--mat-belt-y), #131722 100%);
-  background-size: 100% 2px, 100% 24%, 100% 2px, 100% 24%, 14px 14px, 100% 100%;
-  background-position: 0 24%, 0 0, 0 76%, 0 100%, 0 0, 0 0;
-  border: 2.5px solid #334155;
-  border-bottom: 12px solid #0b0f19;
-  box-shadow: inset 0 1px 0 rgba(0, 229, 255, 0.35), 0 4px 0 #ff2e63, 0 20px 0 rgba(2, 6, 23, 0.65), 0 26px 48px rgba(255, 46, 99, 0.22), 0 16px 32px rgba(0, 229, 255, 0.14);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::after {
-  height: 3px;
-  background: linear-gradient(90deg, #ff2e63 0%, #00e5ff 100%);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::before {
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  border: 2.5px solid #00e5ff;
-  background: radial-gradient(circle, #ff2e63 0 8px, #131722 8px 14px, #00e5ff 14px 17px, transparent 17px);
-  box-shadow: 0 0 0 5px rgba(255, 46, 99, 0.32);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.is-empty {
-  background-color: rgba(9, 13, 24, 0.65);
-  background-image: none;
-  border: 1.5px solid rgba(0, 229, 255, 0.62);
-  box-shadow: inset 0 2px 0 rgba(255, 46, 99, 0.25);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-socket.is-ai-side.is-empty {
-  border-color: rgba(255, 46, 99, 0.68);
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button,
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn {
-  background: #131722;
-  color: #f8fafc;
-  border-color: #00e5ff;
-  box-shadow: 2px 2px 0 #090d16;
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button:hover,
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn:hover {
-  background: #ff2e63;
-  color: #ffffff;
-  border-color: #ff2e63;
-  box-shadow: 2px 2px 0 #00e5ff;
-}
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button.is-on,
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar button.is-active,
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-on,
-.play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-active {
-  background: #ff2e63;
-  color: #ffffff;
-  border-color: #ff99b4;
-}
-
-/* Theme 4: 天文基地 (lab) — 精密午夜藍圖 (#0f1c2e) + 天青 (#38bdf8) 與星金 (#fbbf24) 座標線 */
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat {
-  background-color: #0f1c2e;
-  background-image:
-    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #fbbf24 6%, #fbbf24 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #fbbf24 calc(94% - 2px), #fbbf24 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 94%, transparent 94%),
-    linear-gradient(90deg, transparent 6%, #38bdf8 6%, #38bdf8 calc(6% + 2px), transparent calc(6% + 2px), transparent calc(94% - 2px), #38bdf8 calc(94% - 2px), #38bdf8 94%, transparent 94%),
-    linear-gradient(to right, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
-    linear-gradient(to bottom, rgba(56, 189, 248, 0.09) 1px, transparent 1px),
-    linear-gradient(180deg, #13233b 0%, #13233b var(--mat-belt-y), #0f1c2e var(--mat-belt-y), #0f1c2e 100%);
-  background-size: 100% 2px, 100% 24%, 100% 2px, 100% 24%, 16px 16px, 16px 16px, 100% 100%;
-  background-position: 0 24%, 0 0, 0 76%, 0 100%, 0 0, 0 0, 0 0;
-  border: 2.5px solid #1e3a5f;
-  border-bottom: 12px solid #0a1424;
-  box-shadow: inset 0 1px 0 rgba(125, 211, 252, 0.38), 0 4px 0 #38bdf8, 0 20px 0 rgba(4, 10, 22, 0.55), 0 26px 46px rgba(56, 189, 248, 0.22);
-}
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::after {
-  height: 3px;
-  background: linear-gradient(90deg, #fbbf24 0 14%, #38bdf8 14% 86%, #fbbf24 86% 100%);
-}
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::before {
-  width: 96px;
-  height: 96px;
-  border-radius: 50%;
-  border: 2.5px solid #38bdf8;
-  background: radial-gradient(circle, #fbbf24 0 8px, #0f1c2e 8px 14px, #38bdf8 14px 17px, transparent 17px);
-  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.22);
-}
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-socket.is-empty {
-  background-color: rgba(10, 20, 36, 0.56);
-  background-image: none;
-  border: 1.5px solid rgba(56, 189, 248, 0.72);
-  box-shadow: inset 0 2px 0 rgba(251, 191, 36, 0.16);
-}
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button,
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn {
-  background: #0f1c2e;
-  color: #e0f2fe;
-  border-color: #38bdf8;
-  box-shadow: 2px 2px 0 #070e19;
-}
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button.is-on,
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar button.is-active,
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-on,
-.play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-3d-topbar .ptcgp-3d-btn.is-active {
-  background: #0284c7;
-  color: #ffffff;
-  border-color: #fbbf24;
-}
-
 /* 桌面寬屏 3D 桌面戰場佈局（>= 960px 且非行動裝置） */
 @media (min-width: 960px) {
   body.is-ptcgp-fullscreen.is-ptcgp-3d:not(.is-ptcgp-mobile-play) main {
     padding: 0;
-  }
-
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .ptcgp-3d-topbar {
-    display: flex;
   }
 
   body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-layout {
@@ -6592,13 +6405,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   }
   body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .ptcgp-socket.is-active-slot {
     width: clamp(78px, 11.8dvh, 108px);
-  }
-
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="park"] .ptcgp-mat::before,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .ptcgp-mat::before,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="lab"] .ptcgp-mat::before {
-    width: 112px;
-    height: 112px;
   }
 
   /* 3D 桌面模式不傾斜的底部手牌列與底部記分牌（下移讓出備戰席底緣，同時與左下銘牌零重疊） */
@@ -6693,31 +6499,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
     background: #edeff2;
   }
 
-  /* 搖滾舞台主題專屬暗色碳黑側欄 */
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-left-rail,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-panel {
-    background: #131722;
-    color: #f8fafc;
-    border-color: #334155;
-    border-top-color: #ff2e63;
-    box-shadow: 3px 3px 0 rgba(2, 6, 23, 0.55);
-  }
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-thumb,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-rail-hud,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-move,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-item {
-    background: #1b2131;
-    color: #f1f5f9;
-    border-color: #334155;
-  }
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-name,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-move-head strong,
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-log-head {
-    color: #f8fafc;
-  }
-  body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d[data-arena-theme="rock"] .play-insp-text {
-    color: #cbd5e1;
-  }
 }
 
 /* 中等寬屏桌面（960px–1240px，例如 1080×800）：縮窄雙側欄確保中央 3D 桌墊零重疊 */
@@ -6786,11 +6567,6 @@ body.is-ptcgp-fullscreen.is-ptcgp-3d {
   .play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-hp-badge { padding: 0 2px 1px; min-width: 26px; }
   .play-arena.is-arena-3d .ptcgp-socket .ptcgp-hp-badge strong,
   .play-arena.is-arena-3d .ptcgp-3d-slot-hud .ptcgp-hp-badge strong { font-size: 10px; }
-}
-
-/* 行動裝置鎖定 3D 頂欄隱藏（改由 [≡] 選單操作） */
-body.is-ptcgp-mobile-play .ptcgp-3d-topbar {
-  display: none !important;
 }
 
 /* ============================================================================
@@ -6930,16 +6706,72 @@ dialog:has(.modal-3d-stage) {
 
 /* Stadium cards use the Swiss board layout, with the tint, inlay and badge
    kept on the playing surface so they're visible even on portrait screens. */
-.play-arena.is-arena-3d[data-venue] .ptcgp-3d-env-canvas:not([data-rendered]) {
+.play-arena.is-arena-3d .ptcgp-3d-env-canvas:not([data-rendered]) {
   background: var(--venue-ink) var(--venue-preview) center top / 100% 100% no-repeat;
+}
+/* Reserve a little more of a tall portrait screen for the skyline.
+   Keep exactly the same table dimensions when a new card is played. */
+@media (max-width:959px) and (min-height:760px) and (orientation:portrait) {
+  body.is-ptcgp-mobile-play .play-arena.is-arena-3d .ptcgp-mat {
+    height: calc(100dvh - 108px);
+    transform: perspective(960px) translateY(-7px) rotateX(var(--arena-tilt));
+  }
+}
+.venue-air { display: none; }
+@media (prefers-reduced-motion: no-preference) {
+  .venue-air {
+    display: block; position: fixed; inset: 0; z-index: 0;
+    overflow: hidden; pointer-events: none;
+  }
+  .venue-air i {
+    position: absolute; width: 4px; height: 4px; border-radius: 50%;
+    background: #fffde5;
+    box-shadow: 0 0 4px white, 0 0 9px var(--venue-accent);
+    animation: venue-rise var(--period) ease-in-out var(--delay) infinite both;
+  }
+  [data-arena-theme="temple"] .venue-air i {
+    background: radial-gradient(circle at 30% 26%, #fff, #adf8ff33 35%);
+    border: 1px solid #c4fcffcc; width: 7px; height: 7px;
+    box-shadow: inset 0 -2px 3px #7be6ff75;
+  }
+  [data-arena-theme="shore"] .venue-air i {
+    width: 17px; height: 2px;
+    animation-name: venue-surf;
+  }
+  :is([data-arena-theme="forest"],[data-arena-theme="plains"],[data-arena-theme="trail"]) .venue-air i {
+    border-radius: 90% 10% 85% 15%;
+    width: 10px; height: 6px; box-shadow: none;
+    background: linear-gradient(35deg,#83b331,#fcfcac);
+    animation-name: venue-drift;
+  }
+  [data-arena-theme="forest"] .venue-air i {
+    background: linear-gradient(35deg,#ff8aaa,#fff6e6);
+  }
+  :is([data-arena-theme="prism"],[data-arena-theme="crater"],[data-arena-theme="barrier"],[data-arena-theme="arcade"]) .venue-air i {
+    width: 12px; height: 15px; background: #fff;
+    clip-path: polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);
+  }
+}
+@keyframes venue-rise {
+  0% { opacity: 0; transform: translateY(35px) scale(.5); }
+  40% { opacity: .92; }
+  100% { opacity: 0; transform: translate(var(--drift),-36px) scale(1.2); }
+}
+@keyframes venue-surf {
+  0%,100% { opacity: 0; transform: scaleX(.1); }
+  45% { opacity: .92; transform: translateX(var(--drift)) scaleX(1.15); }
+}
+@keyframes venue-drift {
+  0% { opacity: 0; transform: translateY(-38px) rotate(-5deg); }
+  35% { opacity: .93; transform: translate(var(--drift),4px) rotate(145deg); }
+  100% { opacity: 0; transform: translate(8px,85px) rotate(420deg); }
 }
 .play-arena.is-arena-3d[data-venue] .ptcgp-mat {
   background:
-    url("../assets/arena-court.svg") center / 100% 100% no-repeat,
-    radial-gradient(ellipse at center, #fff 6%, #ffffffdd 39%, transparent 80%),
-    repeating-linear-gradient(120deg, #fff2 0 1px, transparent 1px 7px),
-    linear-gradient(162deg, color-mix(in srgb, var(--venue-accent) 26%, white), #fbfbfa 43% 57%,
-      color-mix(in srgb, var(--venue-ink) 26%, white));
+    radial-gradient(ellipse at center, #ffffffed 16%, #ffffffaa 48%, transparent 79%),
+    linear-gradient(115deg, #fffd 0%, transparent 32% 64%, #ffffffad 94%),
+    linear-gradient(160deg, color-mix(in srgb,var(--venue-accent) 38%,#fff9) 0%,
+      #faffff84 34%, #edf3fc94 58%, color-mix(in srgb,var(--venue-ink) 32%,#fff9));
   border-bottom-color: color-mix(in srgb,var(--venue-ink) 35%,white);
   box-shadow: inset 0 0 0 2px #ffffffcd, 0 2px #fff, 0 8px var(--venue-ink),
     0 11px #23262e, 0 26px 30px #15172460, 0 8px 12px #181e2b26;
@@ -6961,58 +6793,18 @@ dialog:has(.modal-3d-stage) {
   inset: 0;
   pointer-events: none;
   color: var(--venue-ink);
-  opacity: .21;
 }
-.venue-marks svg { width: 9%; position: absolute; }
+.venue-marks::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: linear-gradient(var(--venue-ink), color-mix(in srgb,var(--venue-ink) 60%,#131927));
+  mask: url("../assets/arena-court.svg") center / 100% 100% no-repeat;
+}
+.venue-marks svg { opacity: .22; width: 9%; position: absolute; }
 .venue-marks svg:first-child { top: 29%; right: 16%; }
 .venue-marks svg:last-child { bottom: 29%; left: 16%; }
-.ptcgp-3d-topbar .venue-trigger {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  border-left: 1px solid #ccc;
-}
 body.is-ptcgp-mobile-play .venue-marks svg { width: 12%; }
 body.is-ptcgp-mobile-play .venue-marks svg:first-child { top: 25%; right: 8%; }
 body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
-
-#dialog:has(.venue-picker) {
-  width: min(880px, calc(100vw - 24px));
-  max-height: min(92dvh, calc(100dvh - 26px));
-  overscroll-behavior: contain;
-}
-#dialog:has(.venue-picker) .dialog-bar {
-  background: white;
-  border-top: 5px solid #d62828;
-  font-size: 1.12rem;
-  padding-block: 9px;
-}
-.venue-picker { display: grid; gap: 9px; }
-.venue-picker h3 { font-size: .94rem; margin: 3px 0 0; line-height: 1.2; }
-.venue-grid { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 10px; }
-.venue-stadiums { grid-template-columns: repeat(5,minmax(0,1fr)); }
-.venue-tile, .venue-follow {
-  display: grid;
-  font: inherit;
-  font-size: .87rem;
-  font-weight: 800;
-  color: #191c22;
-  padding: 0;
-  background: #fff;
-  border: 1px solid #9b9fa4;
-  cursor: pointer;
-  text-align: left;
-  line-height: 1.25;
-}
-.venue-tile img { width: 100%; height: auto; aspect-ratio: 2.65; object-fit: cover; object-position: center top; }
-.venue-tile span { padding: 7px 9px; }
-.venue-follow { display: flex; align-items: center; gap: 9px; padding: 7px 12px; min-height: 40px; }
-.venue-follow span { font-size: 1.2rem; line-height: 1; }
-.venue-picker button[aria-pressed="true"] { background: #c72126; color: #fff; border-color: #c72126; outline: 1px solid #c72126; }
-.venue-tile[aria-pressed="true"] span::after, .venue-follow[aria-pressed="true"]::after { content: '✓'; float: right; margin-left: auto; }
-.venue-picker button:is(:hover,:focus-visible) { outline: 2px solid #1e2126; outline-offset: 1px; }
-@media (max-width: 640px) {
-  #dialog:has(.venue-picker) #dialog-body { padding: 12px; }
-  .venue-grid { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 8px; }
-  .venue-picker { gap: 10px; }
-}

@@ -640,7 +640,6 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
   const prevPlayInspectCardId = uiState.battle.playInspectCardId;
   const prevPlayCoinDismissedId = uiState.battle.playCoinDismissedId;
   const prevPlay3DMode = uiState.battle.play3DMode;
-  const prevPlay3DTheme = uiState.battle.play3DTheme;
   const prevPlayModal3DView = uiState.battle.playModal3DView;
   const prevPlayMenuOpen = uiState.battle.playMenuOpen;
   const prevPlayShowDrawer = uiState.battle.playShowDrawer;
@@ -1176,19 +1175,16 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playSession = liveSession;
 
     // 3D Battlefield markup, standing front/back 3D figures, default swiss theme, status binding & 2D classic fallback
-    assert.equal(prevPlay3DTheme, 'auto', 'Follow stadium cards by default');
     uiState.battle.play3DMode = true;
     const savedLiveStadium = liveSession.stadium;
-    uiState.battle.play3DTheme = prevPlay3DTheme;
     liveSession.stadium = 0;
     assert.match(renderBattle(), /data-arena-theme="swiss"/, 'Default 3D arena theme must be swiss');
     liveSession.stadium = 15;
     assert.match(renderBattle(), /data-arena-theme="temple" data-venue="15"/);
-    uiState.battle.play3DTheme = 'shore';
+    liveSession.stadium = 7;
     assert.match(renderBattle(), /data-arena-theme="shore" data-venue="7"/);
-    assert.equal(liveSession.stadium, 15, 'Changing scenery must not change the rules');
+    assert.equal(liveSession.stadium, 7, 'Drawing the stage must preserve the stadium');
     liveSession.stadium = savedLiveStadium;
-    uiState.battle.play3DTheme = 'invalid-fallback-test';
     const playArena3DHtml = renderBattle();
     assert.match(playArena3DHtml, /class="play-arena ptcgp-stage is-arena-3d"/);
     assert.match(playArena3DHtml, /data-arena-theme="swiss"/);
@@ -1199,12 +1195,8 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.match(playArena3DHtml, /data-glb-slug="[^"]+" data-glb-side="ai" data-glb-role="active" data-glb-status=""/);
     assert.match(playArena3DHtml, /id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam is-stage-beam"/);
     assert.equal((playArena3DHtml.match(/id="ptcgp-drag-beam-svg"/g) || []).length, 1, '3D arena must keep exactly one drag beam SVG');
-    assert.match(playArena3DHtml, /ptcgp-3d-topbar/);
+    assert.doesNotMatch(playArena3DHtml, /ptcgp-3d-topbar|play-choose-venue|play-set-3d-theme/);
     assert.match(playArena3DHtml, /data-action="play-toggle-3d"/);
-    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="swiss"[^>]*>瑞士球場/);
-    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="park"[^>]*>精靈公園/);
-    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="rock"[^>]*>搖滾舞台/);
-    assert.match(playArena3DHtml, /data-action="play-set-3d-theme" data-theme="lab"[^>]*>天文基地/);
     assert.doesNotMatch(playArena3DHtml, /ptcgp-3d-standee|ptcgp-3d-img|play\.pokemonshowdown\.com/);
 
     // Status bitmask -> data-glb-status binding for 3D skeletal status animations
@@ -1218,10 +1210,6 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     liveSession.board[0][0].status = prevP0Status;
     liveSession.board[1][0].status = prevAiStatus;
 
-    uiState.battle.play3DTheme = 'rock';
-    const playArenaRockHtml = renderBattle();
-    assert.match(playArenaRockHtml, /data-arena-theme="rock"/);
-    assert.match(playArenaRockHtml, /ptcgp-3d-btn ptcgp-3d-theme-btn is-active" type="button" data-action="play-set-3d-theme" data-theme="rock"/);
 
     uiState.battle.play3DMode = false;
     const playArena2DHtml = renderBattle();
@@ -1234,7 +1222,6 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.equal((playArena2DHtml.match(/id="ptcgp-drag-beam-svg"/g) || []).length, 1, '2D arena must keep exactly one drag beam SVG');
     assert.match(playArena2DHtml, /data-action="play-toggle-3d">3D 戰場<\/button>/);
     uiState.battle.play3DMode = true;
-    uiState.battle.play3DTheme = 'swiss';
 
     assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);
     assert.doesNotMatch(buildPlayDiscardModal(0, liveSession), /\[object Object\]/);
@@ -1325,7 +1312,6 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.playInspectCardId = prevPlayInspectCardId;
     uiState.battle.playCoinDismissedId = prevPlayCoinDismissedId;
     uiState.battle.play3DMode = prevPlay3DMode;
-    uiState.battle.play3DTheme = prevPlay3DTheme;
     uiState.battle.playModal3DView = prevPlayModal3DView;
     uiState.battle.playMenuOpen = prevPlayMenuOpen;
     uiState.battle.playShowDrawer = prevPlayShowDrawer;
@@ -1349,7 +1335,7 @@ test('legacy 3D files and external GIF/GLB URLs are completely purged from publi
     'arena3d.mjs', 'battle.mjs', 'cardface.mjs', 'cloud-config.mjs', 'cloud.mjs',
     'core.mjs', 'data.mjs', 'deck-qr.mjs', 'fixture.mjs', 'icons.mjs',
     'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs',
-    'venues.mjs', 'venue-mesh.mjs', 'venues-nature.mjs', 'venues-heritage.mjs', 'venues-fantasy.mjs'
+    'venues.mjs', 'venue-mesh.mjs', 'venue-landmarks.mjs', 'venues-nature.mjs', 'venues-heritage.mjs', 'venues-fantasy.mjs'
   ].map((f) => `../public/app/${f}`).concat(['../public/index.html']);
   assert.ok(existsSync(new URL('../public/assets/arena-court.svg', import.meta.url)), 'arena-court.svg must exist');
   const forbidden = /play\.pokemonshowdown\.com|Pokemon-3D-api|pokemon-3d-models|ptcgp-3d-standee|renderPokemon3DFigure|DRACOLoader|GLTFLoader|legacy3d/i;

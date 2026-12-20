@@ -100,7 +100,6 @@ import {
   resolvePromoteChoice,
   stepAiTurn
 } from './play-engine.mjs';
-import { isVenuePreference, renderVenuePicker } from './venues.mjs';
 import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
 import {
@@ -770,11 +769,7 @@ function loadArena3DPrefs() {
     if (savedMode === '0') uiState.battle.play3DMode = false;
     else if (savedMode === '1') uiState.battle.play3DMode = true;
     else if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
-    const savedTheme = localStorage.getItem('pocketlab.play3d.theme');
-    uiState.battle.play3DTheme = isVenuePreference(savedTheme) ? savedTheme : 'auto';
-  } catch {
-    if (!isVenuePreference(uiState.battle.play3DTheme)) uiState.battle.play3DTheme = 'auto';
-  }
+  } catch { /* Keep the default view when preferences are unavailable. */ }
 }
 
 function syncPlayArena3D() {
@@ -786,6 +781,7 @@ function syncPlayArena3D() {
     && Boolean(shell);
   syncArena3D(shell, {
     enabled: isBattle3D,
+    session: uiState.battle.playSession,
     theme: shell?.dataset.arenaTheme || 'swiss',
     fxEvents: uiState.battle.playSession?.fxQueue || []
   });
@@ -2706,23 +2702,6 @@ async function handleAction(el) {
     return;
   }
 
-  if (action === 'play-choose-venue') {
-    openModal('選擇場地', renderVenuePicker(uiState.battle.play3DTheme), { wide: true });
-    return;
-  }
-
-  if (action === 'play-set-3d-theme') {
-    const theme = String(el.dataset.theme || '').trim();
-    if (isVenuePreference(theme)) {
-      if (dialogEl.open && dialogBodyEl.contains(el)) dialogEl.close();
-      uiState.battle.play3DTheme = theme;
-      uiState.battle.playMenuOpen = false;
-      try { localStorage.setItem('pocketlab.play3d.theme', theme); } catch {}
-      refreshPlayView();
-    }
-    return;
-  }
-
   if (action === 'play-toggle-menu') {
     uiState.battle.playMenuOpen = !uiState.battle.playMenuOpen;
     refreshPlayView();
@@ -3129,7 +3108,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-toggle-3d"], [data-action="play-set-3d-theme"], [data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"], [data-action="modal-3d-spin"], [data-action="modal-3d-anim"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-toggle-3d"], [data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"], [data-action="modal-3d-spin"], [data-action="modal-3d-anim"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;
