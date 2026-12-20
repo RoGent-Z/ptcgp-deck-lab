@@ -2526,6 +2526,70 @@ export function computeDeckFingerprint(deck) {
   return `${cards}|${energy}`;
 }
 
+// 實戰只取使用率榜的原始前十。缺牌或無法實戰時不以第十一名遞補。
+export const RANDOM_TOP_TEN = 'random-top-ten';
+
+export function validPlayStrategy(strategy) {
+  return typeof strategy?.key === 'string'
+    && [strategy.playerWeights, strategy.enemyWeights].every(w =>
+      Array.isArray(w) && w.length === 22 && w.every(Number.isFinite));
+}
+
+export function playStrategyKey(playerDeck, aiDeck) {
+  return JSON.stringify([aiDeck.id, computeDeckFingerprint(playerDeck), computeDeckFingerprint(aiDeck)]);
+}
+
+export function playOpponents(meta, playerDeck) {
+  return (meta?.entries || []).slice(0, 10).map((entry, index) => {
+    const aiDeck = {
+      ...entry.representative,
+      id: 'meta:' + entry.id,
+      oppId: entry.id,
+      name: entry.name,
+      cards: entry.representative?.cards || [],
+      energy: entry.representative?.energy || [],
+      isMeta: true
+    };
+    return { rank: index + 1, aiDeck, key: playStrategyKey(playerDeck, aiDeck) };
+  });
+}
+
+export function drawPlayOpponent(targets, strategies, random = Math.random) {
+  if (![1, 10].includes(targets.length) || targets.some(({ key }) => strategies[key]?.key !== key)) return null;
+  const selected = targets.length === 1 ? targets[0] : targets[Math.floor(random() * targets.length)];
+  return { aiDeck: selected.aiDeck, strategy: strategies[selected.key] };
+}
+
+// 每一對牌組各自學習雙方策略。單次對打已會使用可用的並行資源。
+export async function preparePlayStrategies({
+  playerDeck, targets, strategies, signal, onProgress, onTrained, train = trainPlayAiStrategy
+}) {
+  const pending = targets.filter(({ key }) => !strategies[key]);
+  let completed = targets.length - pending.length;
+  for (const { aiDeck, key, rank } of pending) {
+    if (signal.aborted) return false;
+    let fraction = 0;
+    const report = ({ frac = 0 } = {}) => {
+      if (signal.aborted) return;
+      fraction = Math.max(fraction, Math.min(0.99, frac));
+      onProgress?.({
+        running: true, aiDeckName: aiDeck.name, rank, completed,
+        total: targets.length, frac: (completed + fraction) / targets.length
+      });
+    };
+    report();
+    const result = await train({ playerDeck, aiDeck, aiOppId: aiDeck.oppId, signal, onProgress: report });
+    if (signal.aborted) return false;
+    if (result?.key !== key || !validPlayStrategy(result)) {
+      throw Error('對手策略未完成');
+    }
+    strategies[key] = result;
+    onTrained?.();
+    completed++;
+  }
+  return !signal.aborted;
+}
+
 // 使用 GTG 輕量模型讓玩家牌組與 AI 選定牌組先互打學習，產出實戰 AI 決策權重與配對加成
 export async function trainPlayAiStrategy({
   playerDeck,
@@ -2554,7 +2618,7 @@ export async function trainPlayAiStrategy({
   const agg = duelRes.agg || {};
   const total = Math.max(1, Number(agg.total || 0));
   return {
-    key: `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`,
+    key: playStrategyKey(playerDeck, aiDeck),
     playerDeckName: playerDeck.name || '玩家牌組',
     aiDeckName: aiDeck.name || 'AI 牌組',
     playerWeights: duelRes.playerWeights,

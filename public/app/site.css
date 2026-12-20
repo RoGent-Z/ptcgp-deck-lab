@@ -2969,6 +2969,27 @@ dialog::backdrop { background: rgba(20, 20, 20, 0.72); }
 .flow-match-info { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
 /* 實戰試玩 (VS AI) 瑞士風格對戰桌面 */
+.play-ready-count { float: right; font-size: .82rem; color: var(--text-mute); }
+.play-roster { padding: 0; margin: 0; list-style: none; }
+.play-roster li {
+  display: grid;
+  grid-template-columns: 2ch auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  border-top: 1px solid var(--line);
+  min-height: 44px;
+  padding: 5px 0;
+  font-size: .9rem;
+}
+.play-roster b { font-family: var(--font-num); color: var(--swiss-red); }
+.play-roster strong { overflow-wrap: anywhere; }
+.play-ready { font-size: .78rem; font-weight: 700; color: var(--text-mute); }
+.play-ready[data-status="ready"] { color: var(--win); }
+.play-ready[data-status="active"] { color: var(--swiss-red); }
+@media (max-width: 540px) {
+  .play-roster li { gap: 6px; font-size: .82rem; }
+  .play-roster .poke-sprite-chip:nth-child(n+3) { display: none; }
+}
 .play-train-sub { margin-top: 4px; font-size: 0.82rem; color: var(--text-mute); }
 .play-strategy-ready {
   padding: 12px 14px;
@@ -2977,15 +2998,6 @@ dialog::backdrop { background: rgba(20, 20, 20, 0.72); }
   border-left: 4px solid var(--swiss-red);
   background: var(--paper);
 }
-.play-strategy-head {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  font-size: 0.88rem;
-}
-.play-strategy-head span { font-family: var(--font-num); font-size: 0.78rem; color: var(--text-mute); font-weight: 700; }
 .play-strategy-kpis {
   display: flex;
   flex-wrap: wrap;

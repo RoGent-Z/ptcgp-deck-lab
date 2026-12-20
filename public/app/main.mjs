@@ -53,10 +53,14 @@ import {
   syncWithCloud
 } from './data.mjs';
 import { icon } from './icons.mjs';
+import { get, put } from './storage.mjs';
 import {
   buildFullGameFlowModal,
   buildStrategyLexiconModal,
-  computeDeckFingerprint,
+  drawPlayOpponent,
+  preparePlayStrategies,
+  RANDOM_TOP_TEN,
+  validPlayStrategy,
   ensureCardCoverage,
   executeBattleBatch,
   executeCustomDeckGtgDuel,
@@ -70,8 +74,7 @@ import {
   renderDeckOptimizerModal,
   renderSingleOpponentDeepModal,
   renderSingleOpponentDeepProgress,
-  resolveOpponentLineup,
-  trainPlayAiStrategy
+  resolveOpponentLineup
 } from './battle.mjs';
 import {
   applyPlayAction,
@@ -130,7 +133,7 @@ import {
   renderRetreatFilterPopoverBody,
   renderRetreatFilterTriggerLabel,
   renderSources,
-  resolvePlayDeckByKey,
+  resolvePlayPlan,
   uiState
 } from './views.mjs';
 
@@ -1187,6 +1190,43 @@ function runPlayAiLoop() {
   playAiTimer = setTimeout(tick, 380);
 }
 
+// 本機暫存最近 30 組配對，保留卡片加成。訓練規則改變時更新版本。
+const playCacheKey = 'play-strategies-v1';
+async function restorePlayStrategies() {
+  if (state.fixture) return;
+  const saved = await get('settings', playCacheKey).catch(() => null);
+  if (Array.isArray(saved)) {
+    for (const strategy of saved) {
+      if (validPlayStrategy(strategy)) uiState.battle.playStrategies[strategy.key] = strategy;
+    }
+  }
+}
+
+function savePlayStrategies() {
+  if (state.fixture) return;
+  const recent = Object.values(uiState.battle.playStrategies).slice(-30);
+  put('settings', playCacheKey, recent).catch(() => {});
+}
+
+function cancelPlayTraining() {
+  const b = uiState.battle;
+  b.playAbortCtrl?.abort();
+  b.playAbortCtrl = null;
+  b.playTrainRunning = false;
+  b.playTrainProgress = null;
+}
+
+function startPreparedMatch(plan, swap = null) {
+  const targets = swap ? plan.targets.filter(t => t.aiDeck.id === swap.aiDeckKey) : plan.targets;
+  const match = plan.complete && drawPlayOpponent(targets, uiState.battle.playStrategies);
+  if (!match) {
+    showNotice(plan.issue || '對手或牌組已更新，請回到實戰設定完成訓練');
+    return;
+  }
+  const first = swap ? (swap.firstPlayer === 0 ? '1' : '0') : null;
+  launchPlayMatchFromStrategy(plan.playerDeck, match.aiDeck, match.strategy, first);
+}
+
 function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirstMode = null) {
   stopPlayAiLoop();
   const mode = overrideFirstMode || uiState.battle.playFirstMode || 'random';
@@ -1215,6 +1255,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   });
   uiState.battle.playSession.playerDeckKey = playerDeck.id;
   uiState.battle.playSession.aiDeckKey = aiDeck.id;
+  uiState.battle.playSession.randomTopTen = uiState.battle.playAiDeckKey === RANDOM_TOP_TEN;
   uiState.battle.playSession.playerBonuses = strategy?.playerBonuses;
   uiState.battle.playSession.aiBonuses = strategy?.aiBonuses;
   uiState.battle.tab = 'play';
@@ -2187,6 +2228,7 @@ async function handleAction(el) {
       ? 'play'
       : (el.dataset.tab === 'my-duel' ? 'my-duel' : 'meta');
     if (nextTab !== 'play') {
+      cancelPlayTraining();
       stopPlayAiLoop();
       uiState.battle.playMenuOpen = false;
       uiState.battle.playActiveMenu = false;
@@ -2333,82 +2375,67 @@ async function handleAction(el) {
     return;
   }
 
-  if (action === 'start-play-strategy-train') {
-    if (uiState.battle.playTrainRunning || uiState.battle.running || uiState.battle.duelRunning) return;
-    const playerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
-    const aiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
-    if (!playerDeck || !aiDeck) { showNotice('請先選擇玩家與 AI 牌組'); return; }
-    if (!state.engineReady) { showNotice('對戰模擬功能尚未就緒'); return; }
-
-    uiState.battle.playAbortCtrl?.abort();
-    const ctrl = new AbortController();
-    uiState.battle.playAbortCtrl = ctrl;
-    uiState.battle.playTrainRunning = true;
-    uiState.battle.playTrainProgress = {
-      running: true,
-      aiDeckName: aiDeck.name,
-      round: 0,
-      frac: 0.04,
-      history: []
-    };
-    renderRoute();
-
-    let trained = null;
-    try {
-      trained = await trainPlayAiStrategy({
-        playerDeck,
-        aiDeck,
-        aiOppId: aiDeck.oppId || null,
-        signal: ctrl.signal,
-        onProgress: (info) => {
-          if (ctrl.signal.aborted) return;
-          uiState.battle.playTrainProgress = {
-            running: true,
-            aiDeckName: aiDeck.name,
-            ...info
-          };
-          const area = document.getElementById('play-train-progress-area');
-          if (area) area.innerHTML = renderPlayTrainProgress(uiState.battle.playTrainProgress);
-        }
-      });
-      if (!trained || ctrl.signal.aborted) {
-        showNotice('已取消 AI 策略訓練');
-      } else {
-        uiState.battle.playStrategies[trained.key] = trained;
-        showNotice('AI 策略訓練完成，進入實戰對戰');
-      }
-    } catch (err) {
-      showNotice(err?.message || 'AI 策略訓練失敗');
-    } finally {
-      uiState.battle.playTrainRunning = false;
-      uiState.battle.playTrainProgress = null;
+  if (action === 'start-play-strategy-train' || action === 'start-play-match') {
+    const b = uiState.battle;
+    if (b.playTrainRunning || b.running || b.duelRunning || b.playSession) return;
+    if (!state.engineReady) { showNotice('對戰尚未就緒'); return; }
+    const plan = resolvePlayPlan();
+    if (plan.issue) { showNotice(plan.issue); return; }
+    if (el.dataset.retrain) {
+      for (const { key } of plan.targets) delete b.playStrategies[key];
+      savePlayStrategies();
+    } else if (plan.complete) {
+      startPreparedMatch(plan);
+      return;
     }
 
-    if (trained && !ctrl.signal.aborted) {
-      launchPlayMatchFromStrategy(playerDeck, aiDeck, trained);
+    const ctrl = new AbortController();
+    b.playAbortCtrl = ctrl;
+    b.playTrainRunning = true;
+    let prepared = false;
+    try {
+      prepared = await preparePlayStrategies({
+        playerDeck: structuredClone(plan.playerDeck),
+        targets: plan.targets,
+        strategies: b.playStrategies,
+        onTrained: savePlayStrategies,
+        signal: ctrl.signal,
+        onProgress: progress => {
+          const changed = progress.rank !== b.playTrainProgress?.rank;
+          b.playTrainProgress = progress;
+          if (changed) renderRoute();
+          else {
+            const area = document.getElementById('play-train-progress-area');
+            if (area) area.innerHTML = renderPlayTrainProgress(progress);
+          }
+        }
+      });
+    } catch {
+      if (!ctrl.signal.aborted) showNotice('對手訓練中斷，請重試');
+    } finally {
+      if (b.playAbortCtrl === ctrl) {
+        b.playAbortCtrl = null;
+        b.playTrainRunning = false;
+        b.playTrainProgress = null;
+      }
+    }
+    if (ctrl.signal.aborted) return;
+    const current = resolvePlayPlan();
+    if (prepared && current.complete && currentRoute() === 'battle' && b.tab === 'play'
+      && current.targets.length === plan.targets.length
+      && current.targets.every((t, i) => t.key === plan.targets[i].key)) {
+      startPreparedMatch(current);
     } else {
+      if (prepared) showNotice('牌組或環境已更新，請重新確認對手');
       renderRoute();
     }
     return;
   }
 
   if (action === 'cancel-play-train') {
-    uiState.battle.playAbortCtrl?.abort();
-    uiState.battle.playTrainRunning = false;
-    uiState.battle.playTrainProgress = null;
+    cancelPlayTraining();
     renderRoute();
-    showNotice('已取消 AI 策略訓練');
-    return;
-  }
-
-  if (action === 'start-play-match') {
-    const playerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
-    const aiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
-    if (!playerDeck || !aiDeck) { showNotice('請先選擇玩家與 AI 牌組'); return; }
-    const key = `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`;
-    const strat = uiState.battle.playStrategies[key];
-    if (!strat) { showNotice('請先訓練 AI 策略'); return; }
-    launchPlayMatchFromStrategy(playerDeck, aiDeck, strat);
+    showNotice('已取消訓練');
     return;
   }
 
@@ -2807,20 +2834,7 @@ async function handleAction(el) {
   if (action === 'play-rematch' || action === 'play-rematch-swap') {
     uiState.battle.playMenuOpen = false;
     const s = uiState.battle.playSession;
-    const playerDeck = resolvePlayDeckByKey(s?.playerDeckKey || uiState.battle.playPlayerDeckId, 'player');
-    const aiDeck = resolvePlayDeckByKey(s?.aiDeckKey || uiState.battle.playAiDeckKey, 'ai');
-    if (!playerDeck || !aiDeck) return;
-    const key = `${computeDeckFingerprint(playerDeck)}::${computeDeckFingerprint(aiDeck)}`;
-    const strat = uiState.battle.playStrategies[key] || {
-      playerWeights: s?.playerWeights,
-      enemyWeights: s?.aiWeights,
-      playerBonuses: s?.playerBonuses,
-      aiBonuses: s?.aiBonuses
-    };
-    const nextFirstMode = action === 'play-rematch-swap'
-      ? (s?.firstPlayer === 0 ? '1' : '0')
-      : null;
-    launchPlayMatchFromStrategy(playerDeck, aiDeck, strat, nextFirstMode);
+    if (s) startPreparedMatch(resolvePlayPlan(), action === 'play-rematch-swap' ? s : null);
     return;
   }
 
@@ -3633,6 +3647,7 @@ document.getElementById('refresh')?.addEventListener('click', async () => {
 
 window.addEventListener('hashchange', () => {
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
+    cancelPlayTraining();
     stopPlayAiLoop();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
@@ -3671,7 +3686,7 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await Promise.all([loadInitialData(false), loadCobblemonModelMap()]);
+  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), restorePlayStrategies()]);
   renderRoute();
   initCloudSessionAndSync()
     .then((sess) => {

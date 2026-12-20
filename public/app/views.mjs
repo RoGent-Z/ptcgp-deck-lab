@@ -47,7 +47,8 @@ import { findVariantsForCard, foldText, state } from './data.mjs';
 import { icon } from './icons.mjs';
 import {
   areDecksIdentical,
-  computeDeckFingerprint,
+  playOpponents,
+  RANDOM_TOP_TEN,
   countDeckDifferences,
   ensureCardCoverage,
   getUnsupportedCards,
@@ -179,7 +180,7 @@ export const uiState = {
     duelResult: null,
     duelAbortCtrl: null,
     playPlayerDeckId: null,
-    playAiDeckKey: null,
+    playAiDeckKey: RANDOM_TOP_TEN,
     playFirstMode: 'random',
     playTrainRunning: false,
     playTrainProgress: null,
@@ -1311,8 +1312,8 @@ function renderTrainingBenchmarkSection() {
   `;
 }
 
-// 解析「實戰試玩」選取的玩家/AI 牌組（支援草稿、已存牌組與賽事前十）
-export function resolvePlayDeckByKey(key, role = 'player') {
+// 實戰玩家可選目前草稿或已存牌組。
+export function resolvePlayDeckByKey(key) {
   const draft = state.draft;
   const hasDraft = Boolean(draft?.cards?.length);
   const draftDeck = hasDraft ? {
@@ -1325,68 +1326,68 @@ export function resolvePlayDeckByKey(key, role = 'player') {
   } : null;
 
   if (key === '__draft__' && draftDeck) return draftDeck;
-  if (typeof key === 'string' && key.startsWith('meta:')) {
-    const oppId = key.slice(5);
-    const entry = (state.meta?.entries || []).find((e) => e.id === oppId && e.representative?.cards?.length);
-    if (entry) {
-      return {
-        id: key,
-        oppId: entry.id,
-        name: `${entry.name}（賽事前十）`,
-        cards: entry.representative.cards || [],
-        energy: entry.representative.energy || [],
-        featuredPokemon: entry.representative.featuredPokemon || [],
-        isMeta: true
-      };
-    }
-  }
   const saved = state.decks.find((d) => d.id === key);
   if (saved) return saved;
 
-  if (role === 'player') {
-    if (draftDeck && deckTotalCount(draftDeck) === 20) return draftDeck;
-    const sel = state.decks.find((d) => d.id === state.selectedDeckId) || state.decks[0] || null;
-    return sel || draftDeck;
-  }
+  if (draftDeck && deckTotalCount(draftDeck) === 20) return draftDeck;
+  return state.decks.find(d => d.id === state.selectedDeckId) || state.decks[0] || draftDeck;
+}
 
-  const topMeta = (state.meta?.entries || []).find((e) => e.representative?.cards?.length);
-  if (topMeta) {
-    return {
-      id: `meta:${topMeta.id}`,
-      oppId: topMeta.id,
-      name: `${topMeta.name}（賽事前十）`,
-      cards: topMeta.representative.cards || [],
-      energy: topMeta.representative.energy || [],
-      featuredPokemon: topMeta.representative.featuredPokemon || [],
-      isMeta: true
-    };
+export function resolvePlayPlan() {
+  const b = uiState.battle;
+  const playerDeck = resolvePlayDeckByKey(b.playPlayerDeckId);
+  const pool = playOpponents(state.meta, playerDeck);
+  const single = pool.find(({ aiDeck }) => aiDeck.id === b.playAiDeckKey);
+  const targets = single ? [single] : pool;
+  const ready = targets.filter(({ key }) => b.playStrategies[key]).length;
+  const legal = deck => deck && deckTotalCount(deck) === 20
+    && (state.cardsMissing || !validateDeck(deck, state.cardsById).length);
+  if (state.runtimeFn && playerDeck) ensureCardCoverage(playerDeck.cards.map(c => c.id));
+  const unsupported = getUnsupportedCards(playerDeck?.cards);
+  let issue = '';
+  if (!playerDeck) issue = '請先選擇玩家牌組';
+  else if (!legal(playerDeck)) issue = '玩家牌組未符合 20 張合法規則，請先補齊或選用其他牌組。';
+  else if (unsupported.length) issue = '玩家牌組含暫不支援對戰的卡牌：' + unsupported.map(c => c.id).join('、');
+  else if (!single && (pool.length !== 10 || new Set(pool.map(t => t.aiDeck.id)).size !== 10)) {
+    issue = '目前環境不足十組對手，請先指定對手。';
+  } else {
+    const bad = targets.find(({ aiDeck }) => !legal(aiDeck) || getUnsupportedCards(aiDeck.cards).length);
+    if (bad) issue = '第 ' + bad.rank + ' 名「' + bad.aiDeck.name + '」暫時無法對戰，請先指定其他對手。';
   }
-  return state.decks[1] || state.decks[0] || null;
+  return { playerDeck, pool, targets, single, issue, ready, complete: !issue && ready === targets.length };
 }
 
 export function renderPlayTrainProgress(progress) {
   if (!progress?.running) return '';
-  const pct = Math.min(99.9, Math.max(2, Number(progress.frac || 0) * 100)).toFixed(1);
-  const roundText = progress.round > 0 ? ` · 第 ${progress.round} 次迭代` : '';
-  const liveHist = Array.isArray(progress.history) ? progress.history : [];
-  const latest = liveHist[liveHist.length - 1];
-  const liveScore = latest
-    ? `目前試算：玩家 ${(latest.winRate * 100).toFixed(1)}% ／ AI ${(latest.oppWinRate * 100).toFixed(1)}%`
-    : '正在準備 GTG 輕量對戰訓練…';
+  const pct = Math.min(99, Math.floor(progress.frac * 100));
+  const counter = progress.total > 1 ? ` · ${progress.completed + 1} / ${progress.total}` : '';
   return `
     <div class="strategy-synth-banner is-running play-train-banner">
       <div class="strategy-synth-head">
         <div>
-          <strong>正在使用 GTG精英轻量模型 訓練 AI 對戰策略（${esc(progress.aiDeckName || 'AI')}${roundText} · ${pct}%）</strong>
-          <div class="play-train-sub">${liveScore}</div>
+          <strong>訓練對手${counter} · ${pct}%</strong>
+          <div class="play-train-sub">#${progress.rank} ${esc(progress.aiDeckName)}</div>
         </div>
         <button class="btn btn-outline" type="button" data-action="cancel-play-train">取消</button>
       </div>
-      <div class="progress-track is-slim">
-        <i style="width:${pct}%"></i>
-      </div>
+      <div class="progress-track is-slim"><i style="width:${pct}%"></i></div>
     </div>
   `;
+}
+
+function renderPlayRoster(pool) {
+  const { playStrategies, playTrainProgress } = uiState.battle;
+  return `<ol class="play-roster">${pool.map(({ rank, aiDeck, key }) => {
+    const ready = Boolean(playStrategies[key]);
+    const active = playTrainProgress?.rank === rank;
+    const sprites = resolveFeaturedPokemon(aiDeck, state.cardsById, state.spriteMap);
+    return `<li data-play-rank="${rank}">
+      <b>${String(rank).padStart(2, '0')}</b>
+      <span>${renderPokemonSprites(sprites, 'sm')}</span>
+      <strong>${esc(aiDeck.name)}</strong>
+      <span class="play-ready" data-status="${ready ? 'ready' : active ? 'active' : 'idle'}">${ready ? '已就緒' : active ? '訓練中' : '待訓練'}</span>
+    </li>`;
+  }).join('')}</ol>`;
 }
 
 function renderPlayStatusPills(status) {
@@ -1851,7 +1852,7 @@ export function renderPlayArenaSection() {
             <strong>${winnerText}（${p0Pts} : ${p1Pts} · 共 ${s.turn} 回合）</strong>
           </div>
           <div class="actions">
-            <button class="btn btn-primary" type="button" data-action="play-rematch">再戰一局</button>
+            <button class="btn btn-primary" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '再戰一局'}</button>
             <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
             <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
           </div>
@@ -2311,7 +2312,7 @@ export function renderPlayArenaSection() {
               <button class="mini-pill" type="button" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
               <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '2D 經典' : '3D 戰場'}</button>
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
-              <button class="mini-pill" type="button" data-action="play-rematch">重開</button>
+              <button class="mini-pill" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '重開'}</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
             </div>
           </div>
@@ -2485,14 +2486,11 @@ export function renderBattle() {
       return renderPlayArenaSection();
     }
 
-    const playPlayerDeck = resolvePlayDeckByKey(uiState.battle.playPlayerDeckId, 'player');
-    if (playPlayerDeck && uiState.battle.playPlayerDeckId !== playPlayerDeck.id) {
-      uiState.battle.playPlayerDeckId = playPlayerDeck.id;
-    }
-    const playAiDeck = resolvePlayDeckByKey(uiState.battle.playAiDeckKey, 'ai');
-    if (playAiDeck && uiState.battle.playAiDeckKey !== playAiDeck.id) {
-      uiState.battle.playAiDeckKey = playAiDeck.id;
-    }
+    const plan = resolvePlayPlan();
+    const { playerDeck: playPlayerDeck, single, pool, ready, complete, issue } = plan;
+    if (playPlayerDeck) uiState.battle.playPlayerDeckId = playPlayerDeck.id;
+    const playAiDeck = single?.aiDeck;
+    uiState.battle.playAiDeckKey = playAiDeck?.id || RANDOM_TOP_TEN;
 
     const playPlayerOptions = [];
     if (state.draft?.cards?.length) {
@@ -2508,35 +2506,17 @@ export function renderBattle() {
       playPlayerOptions.push({ value: '', label: '尚無可用牌組' });
     }
 
-    const playAiOptions = [];
-    if (decks.length) {
-      playAiOptions.push({ isGroup: true, label: '我的牌組' });
-      for (const d of decks) {
-        playAiOptions.push({ value: d.id, label: `${d.name} (${deckTotalCount(d)}/20)` });
-      }
-    }
-    if (lineup.selected.length) {
-      playAiOptions.push({ isGroup: true, label: '賽事前十熱門' });
-      for (const item of lineup.selected) {
-        playAiOptions.push({ value: `meta:${item.entry.id}`, label: `#${item.rank} ${item.entry.name}` });
-      }
-    }
-    if (!playAiOptions.length) {
-      playAiOptions.push({ value: '', label: '尚無可用對手牌組' });
-    }
-
-    const pLegal = playPlayerDeck && (state.cardsMissing || validateDeck(playPlayerDeck, state.cardsById).length === 0) && deckTotalCount(playPlayerDeck) === 20;
-    const aLegal = playAiDeck && (state.cardsMissing || validateDeck(playAiDeck, state.cardsById).length === 0) && deckTotalCount(playAiDeck) === 20;
-    const pUnsup = playPlayerDeck ? getUnsupportedCards(playPlayerDeck.cards) : [];
-    const aUnsup = playAiDeck ? getUnsupportedCards(playAiDeck.cards) : [];
-    const canTrainOrPlay = Boolean(
-      state.engineReady && playPlayerDeck && playAiDeck && pLegal && aLegal && !pUnsup.length && !aUnsup.length && !uiState.battle.playTrainRunning && !uiState.battle.running && !uiState.battle.duelRunning
-    );
-
-    const cacheKey = playPlayerDeck && playAiDeck
-      ? `${computeDeckFingerprint(playPlayerDeck)}::${computeDeckFingerprint(playAiDeck)}`
-      : '';
-    const trainedStrategy = cacheKey ? uiState.battle.playStrategies[cacheKey] || null : null;
+    const playAiOptions = [
+      { value: RANDOM_TOP_TEN, label: '環境前十 · 隨機對戰' },
+      { isGroup: true, label: '賽事前十熱門 · 指定對手' },
+      ...pool.map(({ rank, aiDeck }) => ({ value: aiDeck.id, label: `#${rank} ${aiDeck.name}` }))
+    ];
+    const canTrainOrPlay = state.engineReady && !issue && !uiState.battle.playTrainRunning
+      && !uiState.battle.running && !uiState.battle.duelRunning;
+    const trainedStrategy = single && uiState.battle.playStrategies[single.key];
+    const startLabel = complete
+      ? (single ? '開始實戰對戰' : '開始隨機對戰')
+      : (single ? '訓練 AI 策略並開始試玩' : ready ? '繼續訓練並隨機對戰' : '訓練前十並隨機對戰');
     const firstMode = uiState.battle.playFirstMode || 'random';
 
     return `
@@ -2548,7 +2528,7 @@ export function renderBattle() {
 
       <div class="battle-setup-grid">
         <section class="panel">
-          <h2>1. 選擇雙方牌組與訓練 AI</h2>
+          <h2>實戰設定</h2>
           <div class="field-stack">
             <div class="field-label">
               <span>玩家牌組</span>
@@ -2564,80 +2544,64 @@ export function renderBattle() {
             </div>
 
             <div class="field-label">
-              <span>AI 牌組</span>
+              <span>對手</span>
               ${renderSwissSelect({
                 id: 'play-ai-deck',
-                title: '選擇 AI 牌組',
-                value: playAiDeck?.id || '',
+                title: '選擇對手',
+                value: uiState.battle.playAiDeckKey,
                 fullWidth: true,
                 disabled: uiState.battle.playTrainRunning,
                 options: playAiOptions
               })}
-              ${renderBattleDeckEnergyBar(playAiDeck, 'AI 能量區')}
+              ${playAiDeck ? renderBattleDeckEnergyBar(playAiDeck, 'AI 能量區') : ''}
             </div>
 
             <div class="field-label">
               <span>先攻順序</span>
               <div class="seg-group" role="group" aria-label="先攻順序">
-                <button class="seg-btn ${firstMode === 'random' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="random">隨機決定</button>
-                <button class="seg-btn ${firstMode === '0' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="0">玩家先攻</button>
-                <button class="seg-btn ${firstMode === '1' ? 'is-active' : ''}" type="button" data-action="play-set-first" data-mode="1">AI 先攻</button>
+                <button class="seg-btn ${firstMode === 'random' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="random">隨機決定</button>
+                <button class="seg-btn ${firstMode === '0' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="0">玩家先攻</button>
+                <button class="seg-btn ${firstMode === '1' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="1">AI 先攻</button>
               </div>
             </div>
 
-            ${playPlayerDeck && !pLegal ? `<div class="status-note is-warn">玩家牌組未符合 20 張合法規則，請先補齊或選用其他牌組。</div>` : ''}
-            ${playAiDeck && !aLegal ? `<div class="status-note is-warn">AI 牌組未符合 20 張合法規則。</div>` : ''}
+            ${issue ? `<div class="status-note is-warn">${esc(issue)}</div>` : ''}
             ${renderDeckEnergyMismatchWarn(playPlayerDeck, '玩家能量區')}
-            ${renderDeckEnergyMismatchWarn(playAiDeck, 'AI 能量區')}
-            ${pUnsup.length ? `<div class="status-note is-warn">玩家牌組含暫不支援對戰的卡牌：${pUnsup.map((c) => esc(c.id)).join('、')}</div>` : ''}
-            ${aUnsup.length ? `<div class="status-note is-warn">AI 牌組含暫不支援對戰的卡牌：${aUnsup.map((c) => esc(c.id)).join('、')}</div>` : ''}
-            ${!state.engineReady ? `<div class="status-note">${esc(state.engineError || '對戰模擬功能載入中…')}</div>` : ''}
+            ${playAiDeck ? renderDeckEnergyMismatchWarn(playAiDeck, 'AI 能量區') : ''}
+            ${!state.engineReady ? '<div class="status-note">對戰準備中…</div>' : ''}
           </div>
 
-          <div class="actions block-gap">
-            ${trainedStrategy
-              ? `
-                <button class="btn btn-primary" type="button" data-action="start-play-match" ${canTrainOrPlay ? '' : 'disabled'}>
-                  ${icon('play', 15)}<span>開始實戰對戰</span>
-                </button>
-                <button class="btn btn-outline" type="button" data-action="start-play-strategy-train" ${canTrainOrPlay ? '' : 'disabled'}>重新訓練 AI 策略</button>
-              `
-              : `
-                <button class="btn btn-primary" type="button" data-action="start-play-strategy-train" ${canTrainOrPlay ? '' : 'disabled'}>
-                  ${icon('play', 15)}<span>訓練 AI 策略並開始試玩</span>
-                </button>
-              `
-            }
-            ${uiState.battle.playTrainRunning ? `<button class="btn btn-outline" type="button" data-action="cancel-play-train">${icon('pause', 15)}取消</button>` : ''}
+          <div class="block-gap" id="play-train-progress-area">
+            ${renderPlayTrainProgress(uiState.battle.playTrainProgress)}
           </div>
+          ${!uiState.battle.playTrainRunning ? `
+            <div class="actions block-gap">
+              <button class="btn btn-primary" type="button" data-action="${complete ? 'start-play-match' : 'start-play-strategy-train'}" ${canTrainOrPlay ? '' : 'disabled'}>
+                ${icon('play', 15)}<span>${startLabel}</span>
+              </button>
+              ${complete ? `<button class="btn btn-outline" type="button" data-action="start-play-strategy-train" data-retrain="1" ${canTrainOrPlay ? '' : 'disabled'}>重新訓練 AI 策略</button>` : ''}
+            </div>
+          ` : ''}
         </section>
 
         <section class="panel">
-          <h2>2. 雙方陣容與 AI 策略</h2>
-          <div class="duel-preview-stack">
-            ${renderDuelDeckPreviewCard(playPlayerDeck, '玩家', 'is-me')}
-            <div class="duel-vs-divider" aria-hidden="true"><span>VS</span></div>
-            ${renderDuelDeckPreviewCard(playAiDeck, 'AI 對手', 'is-opp')}
-          </div>
-          <div class="block-gap" id="play-train-progress-area">
-            ${uiState.battle.playTrainRunning
-              ? renderPlayTrainProgress(uiState.battle.playTrainProgress)
-              : trainedStrategy
-                ? `
-                  <div class="play-strategy-ready">
-                    <div class="play-strategy-head">
-                      <strong>GTG精英轻量模型 · AI 策略已就緒</strong>
-                      <span>迭代 ${trainedStrategy.rounds} 次</span>
-                    </div>
-                    <div class="play-strategy-kpis">
-                      <span>玩家勝率 <b>${(trainedStrategy.winRate * 100).toFixed(1)}%</b></span>
-                      <span>AI 勝率 <b>${(trainedStrategy.aiWinRate * 100).toFixed(1)}%</b></span>
-                    </div>
-                  </div>
-                `
-                : `<div class="empty-box is-compact"><strong>尚未訓練 AI 對戰策略</strong></div>`
-            }
-          </div>
+          <h2>${single ? '雙方陣容' : '環境前十'}${single ? '' : ` <span class="play-ready-count">${ready} / 10 已就緒</span>`}</h2>
+          ${!single ? renderPlayRoster(pool) : `
+            <div class="duel-preview-stack">
+              ${renderDuelDeckPreviewCard(playPlayerDeck, '玩家', 'is-me')}
+              <div class="duel-vs-divider" aria-hidden="true"><span>VS</span></div>
+              ${renderDuelDeckPreviewCard(playAiDeck, 'AI 對手', 'is-opp')}
+            </div>
+            ${trainedStrategy ? `
+              <div class="play-strategy-ready block-gap">
+                <strong>AI 策略已就緒</strong>
+                <div class="play-strategy-kpis">
+                  <span>玩家勝率 <b>${(trainedStrategy.winRate * 100).toFixed(1)}%</b></span>
+                  <span>AI 勝率 <b>${(trainedStrategy.aiWinRate * 100).toFixed(1)}%</b></span>
+                </div>
+              </div>
+            ` : ''}
+          `}
         </section>
       </div>
     `;

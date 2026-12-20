@@ -599,7 +599,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     renderSources,
     uiState
   } = await import('../public/app/views.mjs');
-  const { buildFullGameFlowModal, computeDeckFingerprint, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
+  const { buildFullGameFlowModal, playStrategyKey, renderCustomDuelReport, renderDeckOptimizerModal } = await import('../public/app/battle.mjs');
   const {
     createPlaySession,
     autoSetupPlayer,
@@ -831,9 +831,15 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     uiState.battle.tab = 'play';
     state.draft = { id: '__draft__', name: '測試草稿', cards: metaTop.entries[0].representative.cards, energy: metaTop.entries[0].representative.energy };
     uiState.battle.playPlayerDeckId = '__draft__';
-    uiState.battle.playAiDeckKey = `meta:${metaTop.entries[1].id}`;
+    uiState.battle.playAiDeckKey = null;
     uiState.battle.playStrategies = {};
     uiState.battle.playSession = null;
+    const randomSetup = renderBattle();
+    assert.match(randomSetup, /環境前十 · 隨機對戰/);
+    assert.match(randomSetup, /訓練前十並隨機對戰/);
+    assert.equal((randomSetup.match(/data-play-rank=/g) || []).length, 10);
+    assert.doesNotMatch(randomSetup, /data-play-rank="11"/);
+    uiState.battle.playAiDeckKey = `meta:${metaTop.entries[1].id}`;
     const playSetupUntrainedHtml = renderBattle();
     assert.match(playSetupUntrainedHtml, /實戰試玩 \(VS AI\)/);
     assert.match(playSetupUntrainedHtml, /id="play-player-deck"/);
@@ -845,7 +851,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
 
     const pDeckObj = { id: '__draft__', ...state.draft };
     const aiDeckObj = { id: `meta:${metaTop.entries[1].id}`, name: metaTop.entries[1].name, ...metaTop.entries[1].representative };
-    const fpKey = `${computeDeckFingerprint(pDeckObj)}::${computeDeckFingerprint(aiDeckObj)}`;
+    const fpKey = playStrategyKey(pDeckObj, aiDeckObj);
     uiState.battle.playStrategies = {
       [fpKey]: {
         key: fpKey,
@@ -858,7 +864,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
       }
     };
     const playSetupTrainedHtml = renderBattle();
-    assert.match(playSetupTrainedHtml, /GTG精英轻量模型 · AI 策略已就緒/);
+    assert.match(playSetupTrainedHtml, /AI 策略已就緒/);
     assert.match(playSetupTrainedHtml, /開始實戰對戰/);
     assert.match(playSetupTrainedHtml, /重新訓練 AI 策略/);
 
