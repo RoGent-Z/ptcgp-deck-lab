@@ -8,8 +8,8 @@ import {
 
 export const PLAY_ANIM_STORAGE_KEY = 'pocketlab.play.animMode';
 
-// Global slowdown factor for Animation Mode ("所有地方都加慢到2.5倍")
-export const PLAY_ANIM_SCALE = 2.5;
+// Speed factor for Animation Mode: 1.5x faster than v0.3.a.13's 2.5x slow-mo (2.5 / 1.5 = 5 / 3).
+export const PLAY_ANIM_SCALE = 5 / 3;
 
 export function normalizePlayAnimMode(raw) {
   return raw === 'fast' ? 'fast' : 'anim';
@@ -440,9 +440,17 @@ export function createPlayCutinController() {
       ? `<div class="cutin-toast-card">${renderCardImgTag(card, 'cutin-toast-img', { eager: true, alt: title })}</div>`
       : '';
     const runId = ++seq;
+    const noticeSlot = (typeof document !== 'undefined' && typeof window !== 'undefined' && window.innerWidth >= 900)
+      ? document.getElementById('play-notice-body')
+      : null;
+    const nr = noticeSlot ? noticeSlot.getBoundingClientRect() : null;
+    const inNotice = Boolean(nr && nr.width > 80 && nr.height > 20);
+    const posStyle = inNotice
+      ? `left:${Math.round(nr.left)}px;top:${Math.round(nr.top)}px;width:${Math.round(nr.width)}px;min-height:${Math.round(nr.height)}px;right:auto;bottom:auto;max-width:${Math.round(nr.width)}px;`
+      : '';
     root.classList.add('is-active');
     root.innerHTML = `
-      <div class="cutin-toast ${sideCls} is-kind-${esc(ev.kind)}" data-run="${runId}" style="--toast-ms:${durationMs}ms">
+      <div class="cutin-toast ${sideCls} ${inNotice ? 'is-in-notice' : ''} is-kind-${esc(ev.kind)}" data-run="${runId}" style="--toast-ms:${durationMs}ms;${posStyle}">
         ${cardHtml}
         <div class="cutin-toast-body">
           <span class="cutin-toast-stamp"><span class="px-caret">▶</span>${esc(sideLabel)} · ${esc(stamp)}</span>
@@ -462,6 +470,22 @@ export function createPlayCutinController() {
   return {
     setSupporterMap(map) {
       supporterMap = (map && typeof map === 'object') ? map : {};
+    },
+    repositionToast() {
+      if (!layerEl) return;
+      const toast = layerEl.querySelector('.cutin-toast.is-in-notice');
+      if (!toast) return;
+      const noticeSlot = (typeof document !== 'undefined' && typeof window !== 'undefined' && window.innerWidth >= 900)
+        ? document.getElementById('play-notice-body')
+        : null;
+      const nr = noticeSlot ? noticeSlot.getBoundingClientRect() : null;
+      if (nr && nr.width > 80 && nr.height > 20) {
+        toast.style.left = `${Math.round(nr.left)}px`;
+        toast.style.top = `${Math.round(nr.top)}px`;
+        toast.style.width = `${Math.round(nr.width)}px`;
+        toast.style.maxWidth = `${Math.round(nr.width)}px`;
+        toast.style.minHeight = `${Math.round(nr.height)}px`;
+      }
     },
     clear,
     resetSession(session) {

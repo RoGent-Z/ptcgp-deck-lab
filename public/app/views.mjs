@@ -2342,6 +2342,12 @@ export function renderPlayArenaSection() {
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
             </div>
           </div>
+          <div class="play-notice-slot" id="play-notice-slot" aria-live="polite">
+            <div class="play-notice-head"><span class="px-caret" aria-hidden="true">▶</span>告示</div>
+            <div class="play-notice-body" id="play-notice-body">
+              <div class="play-notice-idle">${esc(phaseTag)}</div>
+            </div>
+          </div>
           <div class="play-log-head">
             <strong>對戰紀錄</strong>
             <div class="actions">

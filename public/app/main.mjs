@@ -652,13 +652,26 @@ function sync3DUiLayers(shell) {
   }
 
   const overlays = [];
+  const noticeBody = shell.querySelector('#play-notice-body');
+  const dockInNotice = window.innerWidth >= 900 && Boolean(noticeBody);
+  const dockedItems = [];
   for (const banner of shell.querySelectorAll('.ptcgp-coin-banner')) {
-    overlayLayer.appendChild(banner);
-    overlays.push({ kind: 'coin', el: banner });
+    if (dockInNotice) dockedItems.push(banner);
+    else {
+      overlayLayer.appendChild(banner);
+      overlays.push({ kind: 'coin', el: banner });
+    }
   }
   for (const ov of shell.querySelectorAll('.ptcgp-mat-overlay')) {
-    overlayLayer.appendChild(ov);
-    overlays.push({ kind: ov.classList.contains('is-banner') ? 'banner' : 'full', el: ov });
+    if (dockInNotice && ov.classList.contains('is-banner')) dockedItems.unshift(ov);
+    else {
+      overlayLayer.appendChild(ov);
+      overlays.push({ kind: ov.classList.contains('is-banner') ? 'banner' : 'full', el: ov });
+    }
+  }
+  if (dockInNotice && dockedItems.length) {
+    noticeBody.textContent = '';
+    for (const el of dockedItems) noticeBody.appendChild(el);
   }
   for (const sheet of shell.querySelectorAll('.ptcgp-active-sheet')) {
     overlayLayer.appendChild(sheet);
@@ -671,7 +684,8 @@ function sync3DUiLayers(shell) {
 
   hud3dBindings = { shell, slotHuds, horizonBox, overlays };
   reposition3DUiLayers();
-  requestAnimationFrame(reposition3DUiLayers);
+  playCutin.repositionToast();
+  requestAnimationFrame(() => { reposition3DUiLayers(); playCutin.repositionToast(); });
 
   if (hud3dObservedShell !== shell) {
     if (hud3dResizeObs) {
@@ -686,7 +700,7 @@ function sync3DUiLayers(shell) {
       if (mat) hud3dResizeObs.observe(mat);
     }
     if (!hud3dWinResize) {
-      hud3dWinResize = () => reposition3DUiLayers();
+      hud3dWinResize = () => { reposition3DUiLayers(); playCutin.repositionToast(); };
       window.addEventListener('resize', hud3dWinResize, { passive: true });
     }
   }
@@ -825,6 +839,18 @@ function loadArena3DPrefs() {
   } catch { /* Keep the default view when preferences are unavailable. */ }
 }
 
+function syncDesktopNoticeSlot(shell) {
+  if (!shell || window.innerWidth < 900) return;
+  const noticeBody = shell.querySelector('#play-notice-body');
+  if (!noticeBody) return;
+  const items = [];
+  for (const ov of shell.querySelectorAll('.ptcgp-mat-overlay.is-banner')) items.push(ov);
+  for (const cb of shell.querySelectorAll('.ptcgp-coin-banner')) items.push(cb);
+  if (!items.length) return;
+  noticeBody.textContent = '';
+  for (const el of items) noticeBody.appendChild(el);
+}
+
 function syncPlayArena3D() {
   const shell = document.getElementById('play-arena-shell');
   const isBattle3D = currentRoute() === 'battle'
@@ -841,6 +867,8 @@ function syncPlayArena3D() {
   });
   if (!isBattle3D) {
     destroyBattlefield3DModels();
+    syncDesktopNoticeSlot(shell);
+    playCutin.repositionToast();
     return;
   }
   const modelsCanvas = shell.querySelector('#ptcgp-3d-models-canvas');
