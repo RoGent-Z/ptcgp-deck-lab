@@ -3392,9 +3392,9 @@ body.is-ptcgp-fullscreen .route-stage {
 
 /* 瑞士紅白精靈球 × 寶可夢像素擲硬幣劇場（靠右上角停靠・自動收起・零玻璃・不遮中場） */
 @keyframes ptcgpCoinFlip {
-  0%   { transform: perspective(260px) translateY(-10px) rotateY(90deg) scale(1.1); }
-  35%  { transform: perspective(260px) translateY(-14px) rotateY(220deg) scale(1.15); }
-  70%  { transform: perspective(260px) translateY(-3px) rotateY(340deg) scale(1.03); }
+  0%   { transform: perspective(260px) translateY(-4px) rotateY(90deg) scale(1.06); }
+  35%  { transform: perspective(260px) translateY(-6px) rotateY(220deg) scale(1.08); }
+  70%  { transform: perspective(260px) translateY(-2px) rotateY(340deg) scale(1.02); }
   100% { transform: perspective(260px) translateY(0) rotateY(360deg) scale(1); }
 }
 @keyframes ptcgpCoinTimer {
@@ -3409,7 +3409,7 @@ body.is-ptcgp-fullscreen .route-stage {
   transform: none;
   z-index: 24;
   width: max-content;
-  min-width: 176px;
+  min-width: 0;
   max-width: min(270px, calc(100% - 16px));
   padding: 6px 9px 9px;
   border-radius: 2px;
@@ -3447,12 +3447,14 @@ body.is-ptcgp-fullscreen .route-stage {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 8px;
-  font-size: 0.76rem;
+  gap: 6px;
+  min-width: 0;
+  font-size: 0.72rem;
   font-weight: 900;
   color: #141414;
 }
 .ptcgp-coin-head strong {
+  flex: 1 1 auto;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -3524,6 +3526,7 @@ body.is-ptcgp-fullscreen .route-stage {
   align-items: center;
   justify-content: center;
   gap: 6px;
+  padding-top: 6px;
 }
 .ptcgp-coin {
   width: 32px;
@@ -3539,8 +3542,8 @@ body.is-ptcgp-fullscreen .route-stage {
   line-height: 1;
   position: relative;
   flex-shrink: 0;
-  animation: ptcgpCoinFlip 0.42s steps(6, end) both;
-  animation-delay: calc(var(--coin-idx, 0) * 75ms);
+  animation: ptcgpCoinFlip calc(0.42s * var(--play-anim-scale, 2.5)) steps(6, end) both;
+  animation-delay: calc(var(--coin-idx, 0) * 75ms * var(--play-anim-scale, 2.5));
 }
 .ptcgp-coin.is-heads {
   background-color: #ffffff;
@@ -5683,16 +5686,18 @@ button.ptcgp-pile:active {
     box-shadow: inset 0 0 0 6px #d62828, inset 0 0 0 8px #141414, 5px 5px 0 #141414;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner {
-    left: 12px;
-    bottom: 128px;
-    top: auto;
-    width: auto;
-    max-width: min(340px, 46%);
+    left: auto;
+    right: 8px;
+    top: 8px;
+    bottom: auto;
+    width: 248px;
+    max-width: 248px;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-coin-banner {
-    top: 44px;
-    right: 12px;
+    top: 76px;
+    right: 8px;
     left: auto;
+    max-width: 248px;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner > .play-prompt-strip {
     padding: 8px 14px;
@@ -6112,11 +6117,13 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   100% { border-color: #181b20; box-shadow: 2px 3px 0 rgba(20, 22, 26, 0.24); }
 }
 
+.play-arena[data-anim-mode="anim"] { --play-anim-scale: 2.5; }
+.play-arena[data-anim-mode="fast"] { --play-anim-scale: 1; }
 .play-arena.is-arena-3d .ptcgp-socket.is-3d-hit {
-  animation: ptcgp3dSocketHit 0.34s ease-out both;
+  animation: ptcgp3dSocketHit calc(0.34s * var(--play-anim-scale, 2.5)) ease-out both;
 }
 #play-arena-shell.is-arena-3d.is-3d-shake .play-layout {
-  animation: ptcgp3dShake 0.24s ease-out both;
+  animation: ptcgp3dShake calc(0.24s * var(--play-anim-scale, 2.5)) ease-out both;
 }
 
 /* 3D 戰場全螢幕基礎（行動端 9:16 3D 透視 + 100% 滿版無捲軸） */
@@ -7116,98 +7123,308 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   vertical-align: middle;
 }
 
-/* 寶可夢招式浮出徽章（側翼角標・依傷害量與屬性變色縮放・與支援者 C 位橫條截然不同） */
-.cutin-move {
+/* ── B. 寶可夢登場／進化剪影切入（垂直聚光柱 + 圓形精靈球環 + 上下閘門，與支援者橫條與招式斜刃截然不同） ── */
+.cutin-entry {
   position: absolute;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 10px;
-  min-width: 224px;
-  max-width: min(370px, calc(100vw - 24px));
-  padding: 8px 14px 12px 10px;
-  background: #141414;
-  color: #ffffff;
-  border: 3px solid #141414;
-  box-shadow: 6px 6px 0 var(--mv-bar, #d62828), 9px 9px 0 #141414;
-  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  top: 0;
+  bottom: 0;
+  width: 248px;
   overflow: hidden;
-  --mv-dir: 1;
-  animation: cutin-move-pop var(--move-ms, 1280ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+  --en-bar: #d62828;
+  --en-rim: #ffffff;
+  --en-deep: #141414;
+  --en-dir: -1;
+  animation: cutin-entry-wrap var(--entry-ms, 2600ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
-.cutin-move.is-ai {
-  top: 56px;
-  left: 16px;
-  --mv-dir: -1;
+.cutin-entry.is-ai {
+  left: max(18px, 16vw);
+  --en-dir: -1;
 }
-.cutin-move.is-me {
-  bottom: 146px;
-  right: 16px;
-  --mv-dir: 1;
+.cutin-entry.is-me {
+  right: max(18px, 16vw);
+  --en-dir: 1;
 }
-.cutin-move.tier-heavy {
-  box-shadow: 7px 7px 0 var(--mv-bar, #d62828), 11px 11px 0 #141414;
-}
-.cutin-move.tier-max {
-  border-color: var(--mv-rim, #fde047);
-  box-shadow: 8px 8px 0 var(--mv-bar, #d62828), 12px 12px 0 #141414;
-}
-.cutin-move-stripe {
+.cutin-entry-shutter {
   position: absolute;
-  inset: 0;
-  width: 100%;
-  background:
-    linear-gradient(125deg, var(--mv-bar, #d62828) 0 18%, transparent 18% 100%),
-    repeating-linear-gradient(-45deg, transparent 0 14px, rgba(255, 255, 255, 0.06) 14px 19px);
-  pointer-events: none;
+  left: 0;
+  right: 0;
+  height: 50%;
+  background: #141414;
+  border-left: 5px solid #141414;
+  border-right: 5px solid #141414;
+  z-index: 1;
 }
-.cutin-move.tier-max .cutin-move-stripe {
-  background:
-    linear-gradient(125deg, var(--mv-bar, #d62828) 0 26%, transparent 26% 100%),
-    repeating-linear-gradient(-45deg, transparent 0 10px, rgba(255, 255, 255, 0.12) 10px 15px);
+.cutin-entry-shutter.is-top {
+  top: 0;
+  border-bottom: 5px solid var(--en-bar, #d62828);
+  background: linear-gradient(180deg, var(--en-bar, #d62828) 0 72%, #141414 72% 100%);
+  animation: cutin-entry-shutter-top var(--entry-ms, 2600ms) cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
 }
-.cutin-move-sprite-box {
+.cutin-entry-shutter.is-bot {
+  bottom: 0;
+  border-top: 5px solid #141414;
+  background: linear-gradient(0deg, #ffffff 0 72%, #eaeae6 72% 100%);
+  animation: cutin-entry-shutter-bot var(--entry-ms, 2600ms) cubic-bezier(0.2, 0.9, 0.25, 1) forwards;
+}
+.cutin-entry.is-evolve .cutin-entry-shutter.is-top {
+  background: linear-gradient(180deg, #ca8a04 0 72%, #141414 72% 100%);
+}
+.cutin-entry-pillar {
   position: relative;
   z-index: 2;
-  width: 58px;
-  height: 58px;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  padding: 20px 14px;
+  background: #141414;
+  border-left: 4px solid #141414;
+  border-right: 4px solid #141414;
+  box-shadow: 0 0 0 4px #ffffff, 8px 0 0 #141414;
+}
+.cutin-entry.is-evolve .cutin-entry-pillar {
+  box-shadow: 0 0 0 4px #fde047, 8px 0 0 #141414;
+}
+.cutin-entry-stripes {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 28px,
+    rgba(255, 255, 255, 0.08) 28px 34px
+  );
+  animation: cutin-entry-scroll var(--entry-ms, 2600ms) linear forwards;
+  pointer-events: none;
+}
+.cutin-entry-ring {
+  position: relative;
+  z-index: 2;
+  width: 168px;
+  height: 168px;
+  border-radius: 50%;
+  border: 6px solid #141414;
+  background:
+    linear-gradient(180deg, var(--en-bar, #d62828) 0 47%, #141414 47% 53%, #ffffff 53% 100%);
+  box-shadow: 0 0 0 4px #ffffff, 6px 6px 0 #141414;
   display: grid;
   place-items: center;
-  background: #ffffff;
-  border: 2.5px solid #141414;
-  transform: rotate(-4deg);
-  box-shadow: 3px 3px 0 #141414;
-  flex-shrink: 0;
+  overflow: visible;
+  animation: cutin-entry-ring-pop var(--entry-ms, 2600ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
 }
-.cutin-move.tier-max .cutin-move-sprite-box {
-  width: 66px;
-  height: 66px;
-}
-.cutin-move-sprite {
-  width: 52px;
-  height: 52px;
+.cutin-entry-sil {
+  position: absolute;
+  width: 146px;
+  height: 146px;
   object-fit: contain;
   image-rendering: pixelated;
   image-rendering: crisp-edges;
 }
-.cutin-move-card-img {
+.cutin-entry-sil.is-rim {
+  filter: brightness(0) invert(1);
+  transform: translate(5px, 4px) scale(1.04);
+  opacity: 0.9;
+}
+.cutin-entry-sil.is-core {
+  animation: cutin-entry-sil-reveal var(--entry-ms, 2600ms) ease-out forwards;
+}
+.cutin-entry-card-img {
+  width: 96px;
+  aspect-ratio: 63 / 88;
+  object-fit: cover;
+  border: 3px solid #141414;
+  border-radius: 4px;
+}
+.cutin-entry-meta {
+  position: relative;
+  z-index: 3;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  text-align: center;
+}
+.cutin-entry-stamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 10px;
+  background: #ffffff;
+  color: #141414;
+  border: 2px solid #141414;
+  box-shadow: 3px 3px 0 var(--en-bar, #d62828);
+  font-size: 0.74rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+  white-space: nowrap;
+}
+.cutin-entry.is-evolve .cutin-entry-stamp {
+  background: #fef08a;
+  box-shadow: 3px 3px 0 #141414;
+}
+.cutin-entry-name {
+  font-size: 1.72rem;
+  line-height: 1.05;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 3px 3px 0 #000000;
+  word-break: keep-all;
+}
+.cutin-entry-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 8px;
+  background: #242420;
+  color: var(--en-rim, #ffffff);
+  border: 2px solid var(--en-rim, #ffffff);
+  font-family: var(--font-num);
+  font-size: 0.82rem;
+  font-weight: 900;
+}
+.cutin-entry-sub .energy-token { width: 16px; height: 16px; }
+.cutin-entry-peek {
+  position: relative;
+  z-index: 2;
+  width: 74px;
+  aspect-ratio: 63 / 88;
+  border: 3px solid #141414;
+  border-radius: 4px;
+  background: #ffffff;
+  box-shadow: 4px 4px 0 #000000;
+  overflow: hidden;
+  transform: rotate(-4deg);
+}
+.cutin-entry-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 6px;
+  background: #262622;
+  z-index: 4;
+}
+.cutin-entry-bar-fill {
+  display: block;
   width: 100%;
   height: 100%;
+  background: var(--en-rim, #ffffff);
+  transform-origin: left center;
+  animation: ptcgpCoinTimer var(--entry-ms, 2600ms) linear forwards;
+}
+
+/* ── C. 寶可夢招式剪影斜刃切入（陡峭斜切刀鋒 + 巨大剪影閃白顯色，與支援者橫條及登場垂直柱皆不同） ── */
+.cutin-move {
+  position: absolute;
+  width: min(468px, calc(100vw - 24px));
+  padding: 10px 18px 14px 12px;
+  color: #ffffff;
+  --mv-dir: 1;
+  animation: cutin-move-pop var(--move-ms, 3200ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.cutin-move.is-ai {
+  top: 52px;
+  left: 16px;
+  --mv-dir: -1;
+}
+.cutin-move.is-me {
+  bottom: 138px;
+  right: 16px;
+  --mv-dir: 1;
+}
+.cutin-move-blade {
+  position: absolute;
+  inset: 0;
+  background: #141414;
+  border: 3px solid #141414;
+  box-shadow: 7px 7px 0 var(--mv-bar, #d62828), 11px 11px 0 #141414;
+  transform: skewX(-18deg);
+  overflow: hidden;
+}
+.cutin-move.tier-max .cutin-move-blade {
+  border: 3px solid var(--mv-rim, #fde047);
+  box-shadow: 9px 9px 0 var(--mv-bar, #d62828), 14px 14px 0 #141414;
+}
+.cutin-move-stripe {
+  position: absolute;
+  inset: 0;
+  background:
+    linear-gradient(112deg, var(--mv-bar, #d62828) 0 34%, transparent 34% 40%, var(--mv-rim, #fde047) 40% 42%, transparent 42% 100%),
+    repeating-linear-gradient(-45deg, transparent 0 12px, rgba(255, 255, 255, 0.08) 12px 17px);
+}
+.cutin-move.tier-max .cutin-move-stripe {
+  background:
+    linear-gradient(112deg, var(--mv-bar, #d62828) 0 40%, var(--mv-rim, #fde047) 40% 44%, transparent 44% 100%),
+    repeating-linear-gradient(-45deg, transparent 0 9px, rgba(255, 255, 255, 0.14) 9px 14px);
+}
+.cutin-move-flash {
+  position: absolute;
+  inset: 0;
+  background: #ffffff;
+  opacity: 0;
+  animation: cutin-move-flash-pulse var(--move-ms, 3200ms) ease-out forwards;
+}
+.cutin-move-inner {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+}
+.cutin-move-sil-stage {
+  position: relative;
+  width: 96px;
+  height: 96px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+}
+.cutin-move.tier-max .cutin-move-sil-stage {
+  width: 112px;
+  height: 112px;
+}
+.cutin-move-sil {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.cutin-move-sil.is-shadow {
+  filter: brightness(0);
+  transform: translate(6px, 6px) scale(1.08);
+  opacity: 0.72;
+}
+.cutin-move-sil.is-rim {
+  filter: brightness(0) invert(1);
+  transform: translate(-3px, -2px) scale(1.05);
+  opacity: 0.92;
+}
+.cutin-move-sil.is-core {
+  animation: cutin-move-sil-reveal var(--move-ms, 3200ms) ease-out forwards;
+}
+.cutin-move-card-img {
+  width: 66px;
+  aspect-ratio: 63 / 88;
   object-fit: cover;
+  border: 2px solid #141414;
 }
 .cutin-move-body {
   position: relative;
   z-index: 2;
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 3px;
   min-width: 0;
 }
 .cutin-move-actor {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-size: 0.72rem;
+  font-size: 0.76rem;
   font-weight: 800;
   color: var(--mv-rim, #fde047);
   white-space: nowrap;
@@ -7215,22 +7432,22 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   text-overflow: ellipsis;
 }
 .cutin-move-actor .energy-token {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   flex-shrink: 0;
 }
 .cutin-move-title {
-  font-size: 1.18rem;
-  line-height: 1.08;
+  font-size: 1.48rem;
+  line-height: 1.06;
   font-weight: 900;
   color: #ffffff;
-  text-shadow: 2px 2px 0 #000000;
+  text-shadow: 3px 3px 0 #000000;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .cutin-move.tier-max .cutin-move-title {
-  font-size: 1.32rem;
+  font-size: 1.66rem;
 }
 .cutin-move-power {
   position: relative;
@@ -7242,32 +7459,32 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
 }
 .cutin-move-dmg {
   font-family: var(--font-num);
-  font-size: 1.48rem;
+  font-size: 1.88rem;
   line-height: 1;
   font-weight: 900;
   color: var(--mv-rim, #fde047);
-  text-shadow: 2px 2px 0 #000000;
+  text-shadow: 3px 3px 0 #000000;
 }
 .cutin-move.tier-max .cutin-move-dmg {
-  font-size: 1.82rem;
+  font-size: 2.3rem;
 }
 .cutin-move-ko {
-  padding: 1px 6px;
+  padding: 2px 7px;
   background: #d62828;
   color: #ffffff;
-  border: 1.5px solid #ffffff;
+  border: 2px solid #ffffff;
   font-family: var(--font-num);
-  font-size: 0.68rem;
+  font-size: 0.72rem;
   font-weight: 900;
   letter-spacing: 0.08em;
 }
 .cutin-move-bar {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 0;
+  position: relative;
+  z-index: 3;
+  margin-top: 6px;
   height: 4px;
   background: #2b2b27;
+  transform: skewX(-18deg);
 }
 .cutin-move-bar-fill {
   display: block;
@@ -7275,35 +7492,37 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   height: 100%;
   background: var(--mv-rim, #fde047);
   transform-origin: left center;
-  animation: ptcgpCoinTimer var(--move-ms, 1280ms) linear forwards;
+  animation: ptcgpCoinTimer var(--move-ms, 3200ms) linear forwards;
 }
 
-/* 一般出牌動作提示條（物品 / 道具 / 競技場 / 登場 / 進化 / 附能 / 特性 / 撤退 — 停靠左側邊欄，不遮中場） */
+/* 一般出牌動作提示條（物品 / 道具 / 競技場 / 特性 / 撤退 — 桌機完全停靠左右側欄，零遮擋中場） */
 .cutin-toast {
   position: absolute;
-  left: 14px;
-  top: auto;
   display: inline-flex;
   align-items: center;
   gap: 10px;
-  max-width: min(280px, calc(100vw - 24px));
+  max-width: min(252px, calc(100vw - 24px));
   padding: 7px 14px 7px 8px;
   background: #ffffff;
   color: #141414;
   border: 3px solid #141414;
   box-shadow: 5px 5px 0 #141414;
-  transform: none;
-  animation: cutin-toast-slide var(--toast-ms, 760ms) cubic-bezier(0.18, 0.9, 0.25, 1) forwards;
+  animation: cutin-toast-slide var(--toast-ms, 1900ms) cubic-bezier(0.18, 0.9, 0.25, 1) forwards;
 }
 .cutin-toast.is-me {
-  bottom: 140px;
+  left: 12px;
+  bottom: 14px;
   top: auto;
+  right: auto;
   border-left: 7px solid #141414;
 }
 .cutin-toast.is-ai {
-  top: 56px;
+  right: 12px;
+  top: 12px;
+  left: auto;
   bottom: auto;
   border-left: 7px solid #d62828;
+  --toast-slide-x: 28px;
 }
 .cutin-toast-card {
   width: 48px;
@@ -7387,15 +7606,58 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   100% { opacity: 0; transform: translateX(calc(var(--cutin-dir, 1) * -40px)) rotate(-4deg) scale(0.88); }
 }
 @keyframes cutin-toast-slide {
-  0% { opacity: 0; transform: translateX(-28px) scale(0.94); }
-  16%, 78% { opacity: 1; transform: translateX(0) scale(1); }
-  100% { opacity: 0; transform: translateX(-18px) scale(0.96); }
+  0% { opacity: 0; transform: translateX(var(--toast-slide-x, -28px)) scale(0.94); }
+  14%, 82% { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(calc(var(--toast-slide-x, -28px) * 0.65)) scale(0.96); }
+}
+@keyframes cutin-entry-wrap {
+  0% { opacity: 0; transform: translateX(calc(var(--en-dir, 1) * 44px)) scaleX(0.12); }
+  12% { opacity: 1; transform: translateX(0) scaleX(1.04); }
+  18%, 84% { opacity: 1; transform: translateX(0) scaleX(1); }
+  100% { opacity: 0; transform: translateX(calc(var(--en-dir, 1) * 32px)) scaleX(0.1); }
+}
+@keyframes cutin-entry-shutter-top {
+  0%, 10% { transform: translateY(0); }
+  26%, 82% { transform: translateY(-102%); }
+  100% { transform: translateY(0); }
+}
+@keyframes cutin-entry-shutter-bot {
+  0%, 10% { transform: translateY(0); }
+  26%, 82% { transform: translateY(102%); }
+  100% { transform: translateY(0); }
+}
+@keyframes cutin-entry-scroll {
+  0% { transform: translateY(0); }
+  100% { transform: translateY(-56px); }
+}
+@keyframes cutin-entry-ring-pop {
+  0% { transform: scale(0.42) rotate(-18deg); }
+  20% { transform: scale(1.08) rotate(3deg); }
+  30%, 82% { transform: scale(1) rotate(0); }
+  100% { transform: scale(0.76) rotate(12deg); }
+}
+@keyframes cutin-entry-sil-reveal {
+  0%, 34% { filter: brightness(0); transform: translateY(18px) scale(1.1); }
+  46% { filter: brightness(0) invert(1); transform: translateY(0) scale(1.05); }
+  58%, 100% { filter: none; transform: translateY(0) scale(1); }
 }
 @keyframes cutin-move-pop {
-  0% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * 44px)) skewX(-6deg) scale(0.88); }
-  12% { opacity: 1; transform: translateX(0) skewX(-4deg) scale(1.04); }
-  20%, 82% { opacity: 1; transform: translateX(0) skewX(-4deg) scale(1); }
-  100% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * -28px)) skewX(-4deg) scale(0.94); }
+  0% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * 58px)) scale(0.86); }
+  10% { opacity: 1; transform: translateX(0) scale(1.04); }
+  16%, 84% { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * -36px)) scale(0.92); }
+}
+@keyframes cutin-move-flash-pulse {
+  0% { opacity: 0.72; }
+  10% { opacity: 0; }
+  42% { opacity: 0; }
+  48% { opacity: 0.58; }
+  56%, 100% { opacity: 0; }
+}
+@keyframes cutin-move-sil-reveal {
+  0%, 40% { filter: brightness(0); transform: scale(1.14); }
+  50% { filter: brightness(0) invert(1); transform: scale(1.08); }
+  62%, 100% { filter: none; transform: scale(1); }
 }
 
 @media (max-width: 768px) {
@@ -7409,21 +7671,27 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   .cutin-meta { gap: 5px; padding: 0 2px; }
   .cutin-name { font-size: clamp(1.45rem, 6.2vw, 2rem); }
   .cutin-card-peek { width: 62px; margin-left: 2px; }
-  .cutin-toast { left: 8px; max-width: min(210px, 56vw); padding: 5px 10px 5px 6px; gap: 7px; }
-  .cutin-toast.is-ai { top: 44px; }
-  .cutin-toast.is-me { bottom: 130px; }
-  .cutin-toast-card { width: 32px; }
-  .cutin-toast-title { font-size: 0.84rem; }
-  .cutin-move { min-width: 182px; max-width: calc(100vw - 16px); gap: 8px; padding: 6px 10px 10px 8px; }
+  .cutin-entry { width: 164px; }
+  .cutin-entry.is-ai { left: 8px; }
+  .cutin-entry.is-me { right: 8px; }
+  .cutin-entry-ring { width: 112px; height: 112px; }
+  .cutin-entry-sil { width: 98px; height: 98px; }
+  .cutin-entry-name { font-size: 1.24rem; }
+  .cutin-entry-peek { width: 52px; }
+  .cutin-toast { max-width: min(192px, 52vw); padding: 5px 9px 5px 6px; gap: 6px; }
+  .cutin-toast.is-ai { top: 40px; right: 6px; left: auto; }
+  .cutin-toast.is-me { bottom: 124px; left: 6px; right: auto; }
+  .cutin-toast-card { width: 30px; }
+  .cutin-toast-title { font-size: 0.8rem; }
+  .cutin-move { width: min(306px, calc(100vw - 16px)); padding: 7px 12px 10px 8px; }
   .cutin-move.is-ai { top: 44px; left: 8px; }
   .cutin-move.is-me { bottom: 132px; right: 8px; }
-  .cutin-move-sprite-box { width: 44px; height: 44px; }
-  .cutin-move.tier-max .cutin-move-sprite-box { width: 50px; height: 50px; }
-  .cutin-move-sprite { width: 40px; height: 40px; }
-  .cutin-move-title { font-size: 0.98rem; }
-  .cutin-move-dmg { font-size: 1.24rem; }
-  .cutin-move.tier-max .cutin-move-dmg { font-size: 1.48rem; }
+  .cutin-move-sil-stage { width: 62px; height: 62px; }
+  .cutin-move.tier-max .cutin-move-sil-stage { width: 72px; height: 72px; }
+  .cutin-move-title { font-size: 1.08rem; }
+  .cutin-move-dmg { font-size: 1.42rem; }
+  .cutin-move.tier-max .cutin-move-dmg { font-size: 1.66rem; }
   .ptcgp-coin-banner { min-width: 150px; max-width: min(220px, calc(100% - 14px)); padding: 5px 7px 8px; }
-  .ptcgp-mat-overlay.is-banner { left: 6px; right: 6px; top: 4px; bottom: auto; max-width: calc(100% - 12px); }
+  .ptcgp-mat-overlay.is-banner { left: 4px; right: 4px; top: 2px; bottom: auto; max-width: calc(100% - 8px); }
   .ptcgp-mat-overlay.is-banner > .play-prompt-strip { padding: 4px 8px; font-size: 0.7rem; }
 }

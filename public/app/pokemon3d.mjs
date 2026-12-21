@@ -1345,7 +1345,8 @@ export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
     const fs = animState.faintState;
     const elapsed = Math.max(0, tMs - fs.startMs);
     if (fs.clip) {
-      applyClipAdditive(fs.clip, boneRecords, elapsed * 0.001, 1, false);
+      const fScale = fs.speedScale || 1;
+      applyClipAdditive(fs.clip, boneRecords, (elapsed / fScale) * 0.001, 1, false);
     } else {
       for (let i = 0; i < anims.idle.length; i++) {
         applyClipAdditive(anims.idle[i], boneRecords, animState.idleTime, 1);
@@ -1385,10 +1386,11 @@ export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
     const ov = animState.overlay;
     const elapsed = tMs - ov.startMs;
     if (elapsed >= 0 && elapsed < ov.durationMs) {
-      const fadeIn = clamp(elapsed / 80, 0, 1);
-      const fadeOut = clamp((ov.durationMs - elapsed) / 140, 0, 1);
+      const ovScale = ov.speedScale || 1;
+      const fadeIn = clamp(elapsed / (80 * ovScale), 0, 1);
+      const fadeOut = clamp((ov.durationMs - elapsed) / (140 * ovScale), 0, 1);
       const w = Math.min(fadeIn, fadeOut);
-      applyClipAdditive(ov.clip, boneRecords, elapsed * 0.001, w);
+      applyClipAdditive(ov.clip, boneRecords, (elapsed / ovScale) * 0.001, w);
     } else if (elapsed >= ov.durationMs) {
       animState.overlay = null;
     }
@@ -1407,7 +1409,7 @@ export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
   }
 }
 
-export function triggerCobblemonOverlay(animState, clipKey, startMs = nowMs()) {
+export function triggerCobblemonOverlay(animState, clipKey, startMs = nowMs(), speedScale = 1) {
   if (!animState || !animState.anims) return false;
   let clip = null;
   if (clipKey === 'special') {
@@ -1418,12 +1420,13 @@ export function triggerCobblemonOverlay(animState, clipKey, startMs = nowMs()) {
     clip = animState.anims[clipKey];
   }
   if (!clip) return false;
+  const sc = Math.max(1, Number(speedScale) || 1);
   const defaultSec = clipKey === 'recoil' ? 0.55 : 0.85;
   const rawMs = (clip.len > 0 ? clip.len : defaultSec) * 1000;
-  const durationMs = clipKey === 'recoil'
+  const durationMs = (clipKey === 'recoil'
     ? clamp(rawMs, 350, 900)
-    : clamp(rawMs, 480, 1400);
-  animState.overlay = { clip, startMs, durationMs };
+    : clamp(rawMs, 480, 1400)) * sc;
+  animState.overlay = { clip, startMs, durationMs, speedScale: sc };
   return true;
 }
 
@@ -2336,49 +2339,54 @@ export class Battlefield3DModels {
     entry.ready = false;
   }
 
-  triggerLunge(side, role = 'active', useSpecial = false, actorUid = '', durationMs = 0) {
+  triggerLunge(side, role = 'active', useSpecial = false, actorUid = '', durationMs = 0, animScale = 1) {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
       if (actorUid && entry.uid && entry.uid !== actorUid) return;
+      const sc = Math.max(1, Number(animScale) || 1);
       entry.lungeStartMs = nowMs();
-      entry.lungeDurMs = durationMs > 0 ? clamp(durationMs, 380, 960) : 0;
+      entry.lungeDurMs = durationMs > 0 ? clamp(durationMs, 380, 2600) : Math.round(440 * sc);
       const playedClip = entry.cobblemonAnim
-        ? triggerCobblemonOverlay(entry.cobblemonAnim, useSpecial ? 'special' : 'attack')
+        ? triggerCobblemonOverlay(entry.cobblemonAnim, useSpecial ? 'special' : 'attack', entry.lungeStartMs, sc)
         : false;
       entry.lungeProcedural = !playedClip;
     }
   }
 
-  triggerHit(side, role = 'active', delayMs = 0, targetUid = '', durationMs = 0) {
+  triggerHit(side, role = 'active', delayMs = 0, targetUid = '', durationMs = 0, animScale = 1) {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
       if (targetUid && entry.uid && entry.uid !== targetUid) return;
+      const sc = Math.max(1, Number(animScale) || 1);
       entry.hitStartMs = nowMs() + delayMs;
-      entry.hitDurMs = durationMs > 0 ? clamp(durationMs, 340, 860) : 0;
+      entry.hitDurMs = durationMs > 0 ? clamp(durationMs, 340, 2400) : Math.round(340 * sc);
       const playedClip = entry.cobblemonAnim
-        ? triggerCobblemonOverlay(entry.cobblemonAnim, 'recoil', entry.hitStartMs)
+        ? triggerCobblemonOverlay(entry.cobblemonAnim, 'recoil', entry.hitStartMs, sc)
         : false;
       entry.hitProcedural = !playedClip;
     }
   }
 
-  triggerFaint(side, role = 'active', targetUid = '') {
+  triggerFaint(side, role = 'active', targetUid = '', animScale = 1) {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
       if (targetUid && entry.uid && entry.uid !== targetUid) return;
       const hpAttr = entry.socketEl?.dataset?.glbHp;
       if (hpAttr !== undefined && hpAttr !== '' && Number(hpAttr) > 0) return;
+      const sc = Math.max(1, Number(animScale) || 1);
       const tMs = nowMs();
       entry.faintStartMs = tMs;
+      entry.faintDurMs = Math.round(680 * sc);
       const clip = entry.cobblemonAnim?.anims?.faint || null;
       if (entry.cobblemonAnim) {
         entry.cobblemonAnim.faintState = {
           clip,
           startMs: tMs,
-          durationMs: clamp(((clip?.len) || 1.1) * 1000, 500, 1800)
+          speedScale: sc,
+          durationMs: clamp(((clip?.len) || 1.1) * 1000, 500, 1800) * sc
         };
       }
       entry.faintProcedural = !clip;
@@ -2544,7 +2552,7 @@ export class Battlefield3DModels {
 
       // Procedural Faint collapse when no faint clip exists
       if (entry.faintStartMs > 0 && entry.faintProcedural) {
-        const p = clamp((tMs - entry.faintStartMs) / 680, 0, 1);
+        const p = clamp((tMs - entry.faintStartMs) / (entry.faintDurMs || 680), 0, 1);
         const ease = 1 - Math.pow(1 - p, 3);
         rotZ += ease * 1.15;
         rotX += ease * 0.35;

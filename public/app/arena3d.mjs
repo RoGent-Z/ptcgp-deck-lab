@@ -1,16 +1,17 @@
 // Pocket Lab 3D Arena Diorama & Elemental Attack VFX Engine
 
 import { ARENA_3D_THEMES, paintVenue, venuePreview } from './venues.mjs';
-import { getMoveDurationMs } from './play-cutin.mjs';
+import { getMoveDurationMs, PLAY_ANIM_SCALE } from './play-cutin.mjs';
 export { ARENA_3D_THEMES };
 
 const VALID_THEME_IDS = new Set(ARENA_3D_THEMES.map((t) => t.id));
 
-export function attackImpactDelay(energyType, damage = 0) {
+export function attackImpactDelay(energyType, damage = 0, animMode = 'anim') {
   const type = String(energyType || '').toLowerCase();
   const base = type === 'psychic' || type === 'fairy' ? 460 : 180;
   const bonus = Math.min(260, Math.round(Math.max(0, Number(damage) || 0) * 1.1));
-  return base + bonus;
+  const scale = animMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+  return Math.round((base + bonus) * scale);
 }
 
 const ENERGY_PALETTES = {
@@ -482,16 +483,15 @@ function drawSwordShieldHitBurst(ctx, x, y, prog, mainRgb = '214, 40, 40', accen
 
 // --- Element-specific VFX effect builders ---
 
-function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
+function buildAttackEffect(ev, src, dst, benchPoints, startMs, animMode = 'anim') {
   const type = String(ev.energyType || 'colorless').toLowerCase();
   const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
   const dmg = Math.max(0, Number(ev.damage) || 0);
   const isKo = Boolean(ev.isKo);
-  const scaledMs = getMoveDurationMs(dmg, isKo, { animMode: 'anim', reducedMotion: false });
-  const duration = Math.max(
-    scaledMs,
-    type === 'psychic' || type === 'fairy' ? 1240 : (type === 'metal' || type === 'dragon' ? 1160 : 1080)
-  );
+  const scale = animMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+  const scaledMs = getMoveDurationMs(dmg, isKo, { animMode, reducedMotion: false });
+  const minMs = Math.round((type === 'psychic' || type === 'fairy' ? 1240 : (type === 'metal' || type === 'dragon' ? 1160 : 1080)) * scale);
+  const duration = Math.max(scaledMs, minMs);
   const powerScale = clamp(0.84 + Math.min(200, dmg) / 180, 0.84, 1.50) + (isKo ? 0.16 : 0);
   const footY = dst.y + (dst.h || 120) * 0.30;
   const bodyY = dst.y - (dst.h || 120) * 0.06;
@@ -1064,7 +1064,7 @@ function renderAttackEffect(ctx, fx, elapsedMs) {
 
 // --- Heal, Energy, Evolve, KO effects (Sword & Shield Stadium Style) ---
 
-function buildHealEffect(dst, startMs) {
+function buildHealEffect(dst, startMs, animScale = 1) {
   const particles = [];
   for (let i = 0; i < 14; i++) {
     particles.push({
@@ -1076,7 +1076,7 @@ function buildHealEffect(dst, startMs) {
       sprite: i % 3 === 0 ? 'shine' : 'heart'
     });
   }
-  return { kind: 'heal', dst, startMs, duration: 920, particles };
+  return { kind: 'heal', dst, startMs, duration: Math.round(920 * animScale), particles };
 }
 
 function renderHealEffect(ctx, fx, elapsedMs) {
@@ -1100,7 +1100,7 @@ function renderHealEffect(ctx, fx, elapsedMs) {
   ctx.restore();
 }
 
-function buildEnergyEffect(src, dst, energyType, startMs) {
+function buildEnergyEffect(src, dst, energyType, startMs, animScale = 1) {
   const type = String(energyType || 'colorless').toLowerCase();
   const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
   const spriteMap = {
@@ -1128,7 +1128,7 @@ function buildEnergyEffect(src, dst, energyType, startMs) {
     pal,
     sprite: spriteMap[type] || 'wisp',
     startMs,
-    duration: 720,
+    duration: Math.round(720 * animScale),
     sparks
   };
 }
@@ -1177,7 +1177,7 @@ function renderEnergyEffect(ctx, fx, elapsedMs) {
   ctx.restore();
 }
 
-function buildEvolveEffect(dst, startMs) {
+function buildEvolveEffect(dst, startMs, animScale = 1) {
   const stars = [];
   for (let i = 0; i < 18; i++) {
     stars.push({
@@ -1188,7 +1188,7 @@ function buildEvolveEffect(dst, startMs) {
       delay: randRange(0, 0.25)
     });
   }
-  return { kind: 'evolve', dst, startMs, duration: 960, stars };
+  return { kind: 'evolve', dst, startMs, duration: Math.round(960 * animScale), stars };
 }
 
 function renderEvolveEffect(ctx, fx, elapsedMs) {
@@ -1239,8 +1239,8 @@ function renderEvolveEffect(ctx, fx, elapsedMs) {
   ctx.restore();
 }
 
-function buildKoEffect(src, discardDst, startMs) {
-  return { kind: 'ko', src, discardDst, startMs, duration: 880 };
+function buildKoEffect(src, discardDst, startMs, animScale = 1) {
+  return { kind: 'ko', src, discardDst, startMs, duration: Math.round(880 * animScale) };
 }
 
 function renderKoEffect(ctx, fx, elapsedMs) {
@@ -1291,14 +1291,14 @@ function renderKoEffect(ctx, fx, elapsedMs) {
 
 // --- Sword & Shield Wyndon Broadcast Floating Damage & Heal Numerals ---
 
-function buildFloatingNumber(x, y, text, tone, startMs, delayMs = 0, magnitude = 60) {
+function buildFloatingNumber(x, y, text, tone, startMs, delayMs = 0, magnitude = 60, animScale = 1) {
   return {
     x,
     y,
     text,
     tone, // 'damage' | 'heal'
     startMs: startMs + delayMs,
-    duration: 980,
+    duration: Math.round(980 * animScale),
     magnitude
   };
 }
@@ -1384,6 +1384,8 @@ function createArenaController(initialShellEl, opts = {}) {
     envCtx: null,
     vfxCtx: null,
     theme: normalizeTheme(opts.theme),
+    animMode: opts.animMode === 'fast' ? 'fast' : 'anim',
+    animScale: opts.animMode === 'fast' ? 1 : PLAY_ANIM_SCALE,
     enabled: opts.enabled !== false,
     destroyed: false,
     rafId: 0,
@@ -1638,9 +1640,10 @@ function createArenaController(initialShellEl, opts = {}) {
 
   function revealVenue() {
     if (!state.outgoing) return;
+    const revDur = Math.round(860 * (state.reduced ? 1 : state.animScale));
     const elapsed = nowMs() - state.revealStart;
-    if (elapsed >= 860) return finishReveal();
-    const t = elapsed / 860;
+    if (elapsed >= revDur) return finishReveal();
+    const t = elapsed / revDur;
     const radius = 154 * easeInOutQuad(t) - 46;
     state.outgoing.style.maskImage = `radial-gradient(ellipse farthest-corner at ${state.revealOrigin}, transparent ${radius}%, black ${radius + 46}%)`;
     state.outgoing.style.opacity = 1 - t * t;
@@ -1764,6 +1767,11 @@ function createArenaController(initialShellEl, opts = {}) {
     }
   }
 
+  function setAnimMode(mode) {
+    state.animMode = mode === 'fast' ? 'fast' : 'anim';
+    state.animScale = (state.animMode === 'fast' || state.reduced) ? 1 : PLAY_ANIM_SCALE;
+  }
+
   function triggerFx(event, overrideShellEl) {
     if (state.destroyed || !state.enabled || !event || typeof event !== 'object') return;
     const shell = overrideShellEl || state.shellEl;
@@ -1774,6 +1782,7 @@ function createArenaController(initialShellEl, opts = {}) {
 
     const tMs = advanceVfxClock(nowMs());
     const kind = String(event.kind || '').toLowerCase();
+    const aScale = state.reduced ? 1 : state.animScale;
 
     if (kind === 'attack') {
       const aSide = Number(event.attackerSide ?? 0) === 1 ? 1 : 0;
@@ -1791,23 +1800,23 @@ function createArenaController(initialShellEl, opts = {}) {
         .filter((sIdx) => sIdx >= 1 && sIdx <= 3)
         .map((sIdx) => resolveSlotCenter(shell, canvasRect, aSide, sIdx));
 
-      const attackFx = buildAttackEffect(event, src, dst, benchPoints, tMs);
+      const attackFx = buildAttackEffect(event, src, dst, benchPoints, tMs, state.reduced ? 'fast' : state.animMode);
       state.activeFx.push(attackFx);
 
       // Trigger CSS combat choreography classes scaled cleanly with move duration
-      const hitDelay = attackImpactDelay(element, dmg);
-      const lungeMs = Math.min(540, Math.max(320, Math.round(attackFx.duration * 0.32)));
-      const hitMs = Math.min(560, Math.max(360, Math.round(attackFx.duration * 0.36)));
+      const hitDelay = attackImpactDelay(element, dmg, state.reduced ? 'fast' : state.animMode);
+      const lungeMs = Math.min(Math.round(540 * aScale), Math.max(Math.round(320 * aScale), Math.round(attackFx.duration * 0.32)));
+      const hitMs = Math.min(Math.round(560 * aScale), Math.max(Math.round(360 * aScale), Math.round(attackFx.duration * 0.36)));
       state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + lungeMs, cls: 'is-3d-lunge' });
       state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + hitMs, cls: 'is-3d-hit' });
       if ((dmg >= 80 || event.isKo) && !state.reduced) {
-        const shakeMs = Math.min(480, event.isKo ? 420 : 280);
+        const shakeMs = Math.round((event.isKo ? 420 : 280) * aScale);
         state.domFx.push({ kind: 'shell', side: 0, slot: 0, startMs: tMs + hitDelay, endMs: tMs + hitDelay + shakeMs, cls: 'is-3d-shake' });
       }
       reapplyActiveDomFx(tMs);
 
       if (dmg > 0) {
-        const numDelay = hitDelay + 40;
+        const numDelay = hitDelay + Math.round(40 * aScale);
         const floatNum = buildFloatingNumber(
           dst.x + randRange(-10, 10),
           dst.y - (dst.h || 120) * 0.16,
@@ -1815,9 +1824,10 @@ function createArenaController(initialShellEl, opts = {}) {
           'damage',
           tMs,
           numDelay,
-          dmg
+          dmg,
+          aScale
         );
-        floatNum.duration = Math.max(980, Math.min(1480, attackFx.duration - numDelay + 240));
+        floatNum.duration = Math.max(Math.round(980 * aScale), Math.min(Math.round(1480 * aScale), attackFx.duration - numDelay + Math.round(240 * aScale)));
         state.floatingNums.push(floatNum);
       }
     } else if (kind === 'heal') {
@@ -1825,27 +1835,27 @@ function createArenaController(initialShellEl, opts = {}) {
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const amount = Number(event.amount || 0);
       const dst = resolveSlotCenter(shell, canvasRect, side, slot);
-      state.activeFx.push(buildHealEffect(dst, tMs));
+      state.activeFx.push(buildHealEffect(dst, tMs, aScale));
       if (amount > 0) {
-        state.floatingNums.push(buildFloatingNumber(dst.x, dst.y - 14, `+${Math.round(amount)}`, 'heal', tMs, 60, amount));
+        state.floatingNums.push(buildFloatingNumber(dst.x, dst.y - 14, `+${Math.round(amount)}`, 'heal', tMs, Math.round(60 * aScale), amount, aScale));
       }
     } else if (kind === 'energy') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const src = resolveEnergyZoneCenter(shell, canvasRect, side);
       const dst = resolveSlotCenter(shell, canvasRect, side, slot);
-      state.activeFx.push(buildEnergyEffect(src, dst, event.energyType, tMs));
+      state.activeFx.push(buildEnergyEffect(src, dst, event.energyType, tMs, aScale));
     } else if (kind === 'evolve') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const dst = resolveSlotCenter(shell, canvasRect, side, slot);
-      state.activeFx.push(buildEvolveEffect(dst, tMs));
+      state.activeFx.push(buildEvolveEffect(dst, tMs, aScale));
     } else if (kind === 'ko') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const src = resolveSlotCenter(shell, canvasRect, side, slot);
       const discardDst = resolveDiscardCenter(shell, canvasRect, side);
-      state.activeFx.push(buildKoEffect(src, discardDst, tMs));
+      state.activeFx.push(buildKoEffect(src, discardDst, tMs, aScale));
     }
 
     drawVfx(tMs);
@@ -1882,6 +1892,7 @@ function createArenaController(initialShellEl, opts = {}) {
 
   return {
     setTheme,
+    setAnimMode,
     setEnabled,
     triggerFx,
     resize,
@@ -1921,7 +1932,7 @@ let activeSyncCtrl = null;
 let lastPlayedFxId = 0;
 const seenShellMeta = typeof WeakMap === 'function' ? new WeakMap() : null;
 
-export function syncArena3D(shellEl, { enabled = true, theme = 'swiss', session = null, fxEvents = [] } = {}) {
+export function syncArena3D(shellEl, { enabled = true, theme = 'swiss', animMode = 'anim', session = null, fxEvents = [] } = {}) {
   if (!hasBrowserDom()) return null;
 
   const isEnabled = enabled !== false;
@@ -1937,9 +1948,10 @@ export function syncArena3D(shellEl, { enabled = true, theme = 'swiss', session 
   }
 
   if (!activeSyncCtrl || activeSyncCtrl._isDestroyed()) {
-    activeSyncCtrl = createArenaController(shellEl, { theme, session, enabled: true });
+    activeSyncCtrl = createArenaController(shellEl, { theme, animMode, session, enabled: true });
   } else {
     activeSyncCtrl.setTheme(theme, session);
+    activeSyncCtrl.setAnimMode(animMode);
     activeSyncCtrl.setEnabled(true);
     activeSyncCtrl._rebind(shellEl);
     activeSyncCtrl._resume();

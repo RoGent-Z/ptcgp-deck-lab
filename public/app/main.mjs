@@ -102,6 +102,7 @@ import {
 } from './play-engine.mjs';
 import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
 import {
+  PLAY_ANIM_SCALE,
   PLAY_ANIM_STORAGE_KEY,
   createPlayCutinController,
   getCoinBannerDurationMs,
@@ -546,40 +547,57 @@ function reposition3DUiLayers() {
   }
   const mat = b.shell.querySelector('.ptcgp-mat');
   const matR = mat ? mat.getBoundingClientRect() : null;
+  const logPanel = b.shell.querySelector('.play-log-panel');
+  const logR = logPanel ? logPanel.getBoundingClientRect() : null;
+  const railHud = logPanel ? logPanel.querySelector('.play-rail-hud') : null;
+  const railHudR = railHud ? railHud.getBoundingClientRect() : null;
   const menuBtn = b.shell.querySelector('.ptcgp-menu-btn');
   const btnR = menuBtn ? menuBtn.getBoundingClientRect() : null;
   const isWide = window.innerWidth >= 900;
-  const bannerOv = !isWide ? b.overlays.find((o) => o.kind === 'banner' && o.el.isConnected) : null;
+  const hasRightPanel = isWide && Boolean(logR && logR.width > 120);
+  const bannerEl = b.overlays.find((o) => o.kind === 'banner' && o.el.isConnected)?.el || null;
+  const rightTopStart = hasRightPanel
+    ? ((railHudR && railHudR.bottom > 4) ? railHudR.bottom + 8 : logR.top + 8)
+    : 0;
   for (const ov of b.overlays) {
     if (!ov.el.isConnected) continue;
-    if (ov.kind === 'coin') {
-      if (matR && matR.width > 40) {
-        const rightGap = Math.max(8, window.innerWidth - matR.right + (isWide ? 10 : 6));
-        const banBottom = bannerOv ? bannerOv.el.getBoundingClientRect().bottom : 0;
-        const coinTop = isWide
-          ? Math.max(42, matR.top + 44)
-          : Math.max(40, matR.top + 38, banBottom > 4 ? banBottom + 8 : 0);
-        ov.el.style.left = 'auto';
-        ov.el.style.right = `${rightGap}px`;
+    if (ov.kind === 'banner') {
+      if (hasRightPanel) {
+        const pw = Math.max(180, logR.width - 16);
+        ov.el.style.left = `${logR.left + 8}px`;
+        ov.el.style.right = 'auto';
+        ov.el.style.top = `${rightTopStart}px`;
+        ov.el.style.bottom = 'auto';
+        ov.el.style.width = `${pw}px`;
+        ov.el.style.maxWidth = `${pw}px`;
+      } else if (matR && matR.width > 40) {
+        ov.el.style.left = '4px';
+        ov.el.style.right = '4px';
+        ov.el.style.top = `${Math.max(2, matR.top + 2)}px`;
+        ov.el.style.bottom = 'auto';
+        ov.el.style.width = 'auto';
+        ov.el.style.maxWidth = `${Math.max(220, window.innerWidth - 8)}px`;
+      }
+    } else if (ov.kind === 'coin') {
+      if (hasRightPanel) {
+        const pw = Math.max(180, logR.width - 16);
+        const banH = bannerEl ? bannerEl.getBoundingClientRect().height : 0;
+        const coinTop = banH > 4 ? rightTopStart + banH + 8 : rightTopStart;
+        ov.el.style.left = `${logR.left + 8}px`;
+        ov.el.style.right = 'auto';
         ov.el.style.top = `${coinTop}px`;
         ov.el.style.bottom = 'auto';
-        ov.el.style.maxWidth = `${Math.min(isWide ? 280 : 220, Math.max(176, matR.width - 16))}px`;
-      }
-    } else if (ov.kind === 'banner') {
-      if (matR && matR.width > 40) {
-        if (isWide) {
-          ov.el.style.left = `${Math.max(10, matR.left + 10)}px`;
-          ov.el.style.right = 'auto';
-          ov.el.style.top = 'auto';
-          ov.el.style.bottom = `${Math.max(12, window.innerHeight - matR.bottom + 124)}px`;
-          ov.el.style.maxWidth = `${Math.min(340, Math.max(220, matR.width * 0.44))}px`;
-        } else {
-          ov.el.style.left = '6px';
-          ov.el.style.right = '6px';
-          ov.el.style.top = `${Math.max(4, matR.top + 4)}px`;
-          ov.el.style.bottom = 'auto';
-          ov.el.style.maxWidth = `${Math.max(220, window.innerWidth - 12)}px`;
-        }
+        ov.el.style.width = `${pw}px`;
+        ov.el.style.maxWidth = `${pw}px`;
+      } else if (matR && matR.width > 40) {
+        const banBottom = bannerEl ? bannerEl.getBoundingClientRect().bottom : 0;
+        const coinTop = Math.max(40, matR.top + 38, banBottom > 4 ? banBottom + 6 : 0);
+        ov.el.style.left = 'auto';
+        ov.el.style.right = '6px';
+        ov.el.style.top = `${coinTop}px`;
+        ov.el.style.bottom = 'auto';
+        ov.el.style.width = 'max-content';
+        ov.el.style.maxWidth = `${Math.min(220, Math.max(168, window.innerWidth - 16))}px`;
       }
     } else if (ov.kind === 'menu') {
       const anchorLeft = btnR && btnR.width > 4 ? btnR.left : (matR ? matR.left + 10 : 12);
@@ -818,6 +836,7 @@ function syncPlayArena3D() {
     enabled: isBattle3D,
     session: uiState.battle.playSession,
     theme: shell?.dataset.arenaTheme || 'swiss',
+    animMode: uiState.battle.playAnimMode || 'anim',
     fxEvents: uiState.battle.playSession?.fxQueue || []
   });
   if (!isBattle3D) {
@@ -874,13 +893,15 @@ function syncPlayArena3D() {
         const atkRole = ev.attackerSlot > 0 ? `bench-${ev.attackerSlot - 1}` : 'active';
         const defRole = ev.targetSlot > 0 ? `bench-${ev.targetSlot - 1}` : 'active';
         const useSpecial = ['psychic', 'fire', 'water', 'lightning', 'dragon', 'darkness'].includes(ev.energyType);
-        const mvDur = getMoveDurationMs(ev.damage || 0, Boolean(ev.isKo), { animMode: uiState.battle.playAnimMode });
-        const lungeDur = mvDur > 0 ? Math.min(920, Math.max(420, Math.round(mvDur * 0.42))) : 0;
-        const hitDur = mvDur > 0 ? Math.min(820, Math.max(380, Math.round(mvDur * 0.38))) : 0;
-        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial, ev.attackerUid || '', lungeDur);
+        const aMode = uiState.battle.playAnimMode || 'anim';
+        const aScale = aMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+        const mvDur = getMoveDurationMs(ev.damage || 0, Boolean(ev.isKo), { animMode: aMode });
+        const lungeDur = mvDur > 0 ? Math.min(Math.round(920 * aScale), Math.max(Math.round(420 * aScale), Math.round(mvDur * 0.42))) : 0;
+        const hitDur = mvDur > 0 ? Math.min(Math.round(820 * aScale), Math.max(Math.round(380 * aScale), Math.round(mvDur * 0.38))) : 0;
+        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial, ev.attackerUid || '', lungeDur, aScale);
         const liveTarget = session.board?.[ev.targetSide]?.[ev.targetSlot];
         if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
-          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0), ev.targetUid || '', hitDur);
+          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0, aMode), ev.targetUid || '', hitDur, aScale);
         }
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
@@ -888,8 +909,9 @@ function syncPlayArena3D() {
         const koSide = rawSide === 0 ? 'player' : 'ai';
         const koRole = rawSlot > 0 ? `bench-${rawSlot - 1}` : 'active';
         const liveTarget = session.board?.[rawSide]?.[rawSlot];
+        const aScale = (uiState.battle.playAnimMode || 'anim') === 'fast' ? 1 : PLAY_ANIM_SCALE;
         if (!liveTarget?.occ || (ev.uid && liveTarget.card?.uid === ev.uid && liveTarget.hp <= 0)) {
-          battlefield3dModels?.triggerFaint?.(koSide, koRole, ev.uid || '');
+          battlefield3dModels?.triggerFaint?.(koSide, koRole, ev.uid || '', aScale);
         }
       }
     }
@@ -1257,7 +1279,7 @@ function runPlayAiLoop(initialDelay = null) {
   const isAnim = uiState.battle.playAnimMode !== 'fast';
   const leadMs = typeof initialDelay === 'number' && initialDelay > 0
     ? initialDelay
-    : (isAnim ? 520 : 380);
+    : (isAnim ? Math.round(520 * PLAY_ANIM_SCALE) : 380);
 
   const tick = () => {
     playAiTimer = null;
@@ -1271,7 +1293,7 @@ function runPlayAiLoop(initialDelay = null) {
     const pace = processPostPlayFx(cur, 1);
     if (cur.phase === 'ai_turn' && cur.cur === 1) {
       refreshPlayView();
-      playAiTimer = setTimeout(tick, pace.aiStep || (isAnim ? 760 : 420));
+      playAiTimer = setTimeout(tick, pace.aiStep || (isAnim ? Math.round(760 * PLAY_ANIM_SCALE) : 420));
     } else {
       uiState.battle.playAiBusy = false;
       refreshPlayView();

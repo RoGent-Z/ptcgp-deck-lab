@@ -4,9 +4,11 @@ import { existsSync, readFileSync } from 'node:fs';
 import {
   getActionPace,
   getCoinBannerDurationMs,
+  getEntryDurationMs,
   getMoveDurationMs,
   normalizePlayAnimMode,
   pickFeaturedEvent,
+  PLAY_ANIM_SCALE,
   SUPPORTER_CUTIN_MS
 } from '../public/app/play-cutin.mjs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
@@ -35,36 +37,44 @@ test('play animation mode pacing extends supporters and scales attacks by damage
   assert.deepEqual(getActionPace(supEv, { actorSide: 0, animMode: 'anim', reducedMotion: true }), { aiLead: 380, aiStep: 420, handoff: 0, kind: 'none', visualMs: 0 });
 
   assert.equal(getMoveDurationMs(60, false, { animMode: 'fast' }), 0);
+  assert.equal(getEntryDurationMs(false, { animMode: 'fast' }), 0);
+  assert.equal(PLAY_ANIM_SCALE, 2.5);
   const d0 = getMoveDurationMs(0, false);
   const d30 = getMoveDurationMs(30, false);
   const d120 = getMoveDurationMs(120, false);
   const d120Ko = getMoveDurationMs(120, true);
-  assert.ok(d0 >= 1000 && d30 > d0 && d120 > d30 && d120Ko > d120);
-  assert.ok(getMoveDurationMs(999, true) <= 2880);
+  assert.ok(d0 >= 2500 && d30 > d0 && d120 > d30 && d120Ko > d120);
+  assert.ok(getMoveDurationMs(999, true) <= 7200);
+
+  const eBasic = getEntryDurationMs(false);
+  const eEvo = getEntryDurationMs(true);
+  assert.ok(eBasic >= 2400 && eEvo > eBasic);
 
   const pSup = getActionPace(supEv, { actorSide: 1, animMode: 'anim' });
   const pLight = getActionPace(lightAtk, { actorSide: 1, animMode: 'anim' });
   const pHeavy = getActionPace(heavyAtk, { actorSide: 1, animMode: 'anim' });
   const pKo = getActionPace(koAtk, { actorSide: 1, animMode: 'anim' });
+  const pEntry = getActionPace([{ kind: 'play_basic', side: 1, name: '小火龍' }], { actorSide: 1, animMode: 'anim' });
   const pStad = getActionPace(stadEv, { actorSide: 1, animMode: 'anim' });
   const pItem = getActionPace(itemEv, { actorSide: 1, animMode: 'anim' });
   const pEng = getActionPace(engEv, { actorSide: 1, animMode: 'anim' });
 
-  assert.ok(SUPPORTER_CUTIN_MS >= 1650 && pSup.aiStep > SUPPORTER_CUTIN_MS);
+  assert.ok(SUPPORTER_CUTIN_MS >= 4200 && pSup.aiStep > SUPPORTER_CUTIN_MS);
   assert.ok(pHeavy.aiStep > pLight.aiStep);
   assert.ok(pKo.aiStep > pHeavy.aiStep);
-  assert.ok(pLight.aiStep > pStad.aiStep);
+  assert.ok(pLight.aiStep > pEntry.aiStep);
+  assert.ok(pEntry.aiStep > pStad.aiStep);
   assert.ok(pStad.aiStep > pItem.aiStep);
   assert.ok(pItem.aiStep > pEng.aiStep);
 
   const hSup = getActionPace(supEv, { actorSide: 0, animMode: 'anim' });
   const hHeavy = getActionPace(heavyAtk, { actorSide: 0, animMode: 'anim' });
-  assert.ok(hSup.handoff >= 1400 && hHeavy.handoff >= 1600);
+  assert.ok(hSup.handoff >= 3500 && hHeavy.handoff >= 4000);
 
   const coin1 = getCoinBannerDurationMs({ flips: [true] }, { animMode: 'anim' });
   const coin6 = getCoinBannerDurationMs({ flips: [true, false, true, true, false, true] }, { animMode: 'anim' });
   const coinFast = getCoinBannerDurationMs({ flips: [true, true] }, { animMode: 'fast' });
-  assert.ok(coin1 >= 1200 && coin6 > coin1 && coin6 <= 2600 && coinFast <= 900);
+  assert.ok(coin1 >= 3400 && coin6 > coin1 && coin6 <= 6500 && coinFast <= 900);
 });
 
 test('pickFeaturedEvent prioritizes supporter > attack > secondary actions and aggregates multi-hit attacks', () => {
@@ -233,7 +243,9 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
   assert.match(views, /快速模式/);
   const cutinCss = css.slice(css.indexOf('.ptcgp-cutin-layer'));
   assert.doesNotMatch(cutinCss, /backdrop-filter/i);
+  assert.match(css, /\.cutin-entry\b/);
   assert.match(css, /\.cutin-move\b/);
+  assert.match(css, /--play-anim-scale:\s*2\.5/);
   // VFX canvas must stay BELOW overlay layer (z-index 28)
   const vfxZ = Number(css.match(/\.ptcgp-3d-vfx-canvas\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
   const overlayZ = Number(css.match(/\.ptcgp-3d-overlay-layer\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);

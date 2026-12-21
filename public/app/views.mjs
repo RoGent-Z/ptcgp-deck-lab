@@ -2151,7 +2151,7 @@ export function renderPlayArenaSection() {
     ? `${venue.scene ? 'data-venue="' + venue.scene + '" ' : ''}style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(venuePreview(venue.id))}')"` : '';
 
   return `
-    <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-arena-theme="${esc(arenaTheme)}" ${venueVars}>
+    <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-anim-mode="${isAnim ? 'anim' : 'fast'}" data-arena-theme="${esc(arenaTheme)}" ${venueVars}>
       ${is3D ? '<canvas id="ptcgp-3d-env-canvas" class="ptcgp-3d-env-canvas" aria-hidden="true"></canvas>' : ''}
       ${is3D ? venueAir(venue) : ''}
       <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
