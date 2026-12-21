@@ -196,6 +196,7 @@ export const uiState = {
     playInspectCardId: null,
     playCoinDismissedId: null,
     play3DMode: true,
+    playAnimMode: 'anim',
     playModal3DView: 'front',
     playAbortCtrl: null,
     playAiBusy: false
@@ -2111,6 +2112,7 @@ export function renderPlayArenaSection() {
   const horizonRibbonTone = s.phase === 'setup' ? 'is-setup' : (s.cur === 0 ? 'is-me' : 'is-ai');
 
   const is3D = uiState.battle.play3DMode !== false;
+  const isAnim = uiState.battle.playAnimMode !== 'fast';
   const venue = resolveVenue(s.stadium);
   const arenaTheme = venue.id;
   const venueVars = is3D
@@ -2244,6 +2246,7 @@ export function renderPlayArenaSection() {
                   <button class="ptcgp-menu-item" type="button" role="menuitem" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer" role="menuitem">戰報 (${s.logs.length})</button>
                   <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '切換 2D 經典' : '切換 3D 戰場'}</button>
+                  <button class="ptcgp-menu-item ${isAnim ? 'is-on' : ''}" type="button" data-action="play-toggle-anim" role="menuitem">${isAnim ? '動畫模式：開' : '快速模式'}</button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint" role="menuitem">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
                   ${uiState.battle.playShowHint && recommended ? `
                     <button class="ptcgp-menu-item is-accent" type="button" data-action="play-run-recommended" role="menuitem">執行建議：${esc(recommended.label)}</button>
@@ -2301,6 +2304,7 @@ export function renderPlayArenaSection() {
             <div class="play-rail-actions" role="group" aria-label="對戰操作">
               <button class="mini-pill" type="button" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
               <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '2D 經典' : '3D 戰場'}</button>
+              <button class="mini-pill ${isAnim ? 'is-on' : ''}" type="button" data-action="play-toggle-anim">${isAnim ? '動畫模式' : '快速模式'}</button>
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '重開'}</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
@@ -2508,6 +2512,7 @@ export function renderBattle() {
       ? (single ? '開始實戰對戰' : '開始隨機對戰')
       : (single ? '訓練 AI 策略並開始試玩' : ready ? '繼續訓練並隨機對戰' : '訓練前十並隨機對戰');
     const firstMode = uiState.battle.playFirstMode || 'random';
+    const animMode = uiState.battle.playAnimMode === 'fast' ? 'fast' : 'anim';
 
     return `
       <div class="page-head">
@@ -2552,6 +2557,14 @@ export function renderBattle() {
                 <button class="seg-btn ${firstMode === 'random' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="random">隨機決定</button>
                 <button class="seg-btn ${firstMode === '0' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="0">玩家先攻</button>
                 <button class="seg-btn ${firstMode === '1' ? 'is-active' : ''}" type="button" ${uiState.battle.playTrainRunning ? 'disabled' : ''} data-action="play-set-first" data-mode="1">AI 先攻</button>
+              </div>
+            </div>
+
+            <div class="field-label">
+              <span>播放速度</span>
+              <div class="seg-group" role="group" aria-label="播放速度">
+                <button class="seg-btn ${animMode === 'anim' ? 'is-active' : ''}" type="button" data-action="play-set-anim" data-mode="anim">動畫模式</button>
+                <button class="seg-btn ${animMode === 'fast' ? 'is-active' : ''}" type="button" data-action="play-set-anim" data-mode="fast">快速模式</button>
               </div>
             </div>
 

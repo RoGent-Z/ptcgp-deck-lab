@@ -3186,7 +3186,7 @@ function applyEvolutionToSlot(session, side, slotIdx, evoCard, fromHand = true) 
   sl.turnPlaced = session.turn;
   sl.abilityUsedTurn = null;
   pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${prevName}」進化成「${evoCard.name}」！`, 'evolve');
-  pushBattleFx(session, { kind: 'evolve', side, slot: slotIdx });
+  pushBattleFx(session, { kind: 'evolve', side, slot: slotIdx, cardId: evoCard.cardId, name: evoCard.name });
 
   syncDynamicHpAuras(session, side);
   sl.hp = sl.maxHp - dmgTaken;
@@ -3352,6 +3352,7 @@ export function applyPlayAction(session, side, action) {
       const st = session.stadium;
       session.stadiumUsedThisTurn = true;
       const stName = session.stadiumName || '競技場';
+      pushBattleFx(session, { kind: 'stadium_use', side, cardId: session.stadiumCardId || '', name: stName });
       if (st === 1) {
         if (!session.energyAttached && session.turnEnergyType < 8) {
           const dropped = session.turnEnergyType;
@@ -3453,6 +3454,7 @@ export function applyPlayAction(session, side, action) {
       syncDynamicHpAuras(session, side);
       cureImmuneStatuses(session, side);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}將「${c.name}」放上備戰區`, 'bench');
+      pushBattleFx(session, { kind: 'play_basic', side, slot: action.benchSlot, cardId: c.cardId, name: c.name });
       if (abActive(board, side, action.benchSlot, session.stadium, session.turn) && c.abOp === 6) {
         if (c.abVal === 1) {
           const wallingEx = board[side][0].occ && abActive(board, side, 0, session.stadium, session.turn) && board[side][0].card.abOp === 10 && board[foe][0].occ && isEx(board[foe][0].card);
@@ -3539,6 +3541,7 @@ export function applyPlayAction(session, side, action) {
         sl.abilityUsedTurn = session.turn;
       }
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}發動「${ac.name}」特性`, 'ability');
+      pushBattleFx(session, { kind: 'ability', side, slot: action.boardSlot, cardId: ac.cardId, monName: ac.name, name: action.abilityName || '特性' });
       if (op === 3) {
         if (val === 1) slotAddE(sl, et, 1);
         else if (val === 2) {
@@ -3822,6 +3825,13 @@ export function applyPlayAction(session, side, action) {
         const deferredDiscard = c.trnKind === 2 && c.trnSub === 8;
         if (!isTool(c) && !isStadium(c) && !deferredDiscard) recordDiscardCard(session, c, side);
         pushLog(session, side, `${side === 0 ? '你' : 'AI '}使用了「${c.name}」`, 'trainer');
+        if (isSupporter(c)) {
+          pushBattleFx(session, { kind: 'supporter', side, cardId: c.cardId, name: c.name, nameEn: c.nameEn || '', copied: false });
+        } else {
+          pushBattleFx(session, { kind: 'trainer', subType: isTool(c) ? 'tool' : (isStadium(c) ? 'stadium' : 'item'), side, cardId: c.cardId, name: c.name });
+        }
+      } else if (action.kind === 'copy_supporter' && c) {
+        pushBattleFx(session, { kind: 'supporter', side, cardId: c.cardId, name: c.name, nameEn: c.nameEn || '', copied: true });
       }
 
       const gholdengoKind = canUseGholdengo(session, side) ? 'gholdengo' : null;
@@ -4772,6 +4782,7 @@ export function applyPlayAction(session, side, action) {
       }
       swapActiveWithBench(board, side, action.benchSlot);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}花費 ${pay} 顆能量撤退「${oldName}」，換上「${newName}」`, 'retreat');
+      pushBattleFx(session, { kind: 'retreat', side, fromSlot: 0, toSlot: action.benchSlot, fromName: oldName, toName: newName });
       if (hadTrap) {
         board[side][0].hp -= 40;
         handleActiveKo(session, side, foe, false, 0);

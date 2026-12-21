@@ -101,6 +101,11 @@ import {
   stepAiTurn
 } from './play-engine.mjs';
 import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
+import {
+  PLAY_ANIM_STORAGE_KEY,
+  createPlayCutinController,
+  normalizePlayAnimMode
+} from './play-cutin.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
 import {
   buildAccountModal,
@@ -680,6 +685,16 @@ function mountShowcase3DModel(card) {
   showcase3dModel = new Showcase3DModel(canvasEl, stageEl, { cobblemonSpec, heightM, autoRotate: true });
 }
 
+async function loadSupporterSilhouettes() {
+  try {
+    const res = await fetch('data/supporter-silhouettes.json');
+    const map = res.ok ? await res.json() : {};
+    playCutin.setSupporterMap(map);
+  } catch {
+    playCutin.setSupporterMap({});
+  }
+}
+
 async function loadCobblemonModelMap() {
   try {
     const res = await fetch('data/cobblemon-models.json');
@@ -769,6 +784,9 @@ function loadArena3DPrefs() {
     if (savedMode === '0') uiState.battle.play3DMode = false;
     else if (savedMode === '1') uiState.battle.play3DMode = true;
     else if (uiState.battle.play3DMode == null) uiState.battle.play3DMode = true;
+    const savedAnim = localStorage.getItem(PLAY_ANIM_STORAGE_KEY);
+    if (savedAnim === 'fast' || savedAnim === 'anim') uiState.battle.playAnimMode = savedAnim;
+    else if (!uiState.battle.playAnimMode) uiState.battle.playAnimMode = 'anim';
   } catch { /* Keep the default view when preferences are unavailable. */ }
 }
 
@@ -993,6 +1011,15 @@ function mutateDraftCard(id, delta) {
 }
 
 let playAiTimer = null;
+const playCutin = createPlayCutinController();
+
+function processPostPlayFx(session, actorSide) {
+  return playCutin.processFxEvents(session, {
+    actorSide,
+    animMode: uiState.battle.playAnimMode,
+    cardById: state.cardsById
+  });
+}
 let playDrag = null;
 let suppressPlayClickUntil = 0;
 
@@ -1155,7 +1182,7 @@ function refreshPlayView() {
   }
 }
 
-function runPlayAiLoop() {
+function runPlayAiLoop(initialDelay = null) {
   if (playAiTimer) return;
   const s = uiState.battle.playSession;
   if (!s || s.phase !== 'ai_turn' || s.cur !== 1) {
@@ -1165,6 +1192,10 @@ function runPlayAiLoop() {
   }
   uiState.battle.playAiBusy = true;
   refreshPlayView();
+  const isAnim = uiState.battle.playAnimMode !== 'fast';
+  const leadMs = typeof initialDelay === 'number' && initialDelay > 0
+    ? initialDelay
+    : (isAnim ? 520 : 380);
 
   const tick = () => {
     playAiTimer = null;
@@ -1175,15 +1206,16 @@ function runPlayAiLoop() {
       return;
     }
     stepAiTurn(cur);
+    const pace = processPostPlayFx(cur, 1);
     if (cur.phase === 'ai_turn' && cur.cur === 1) {
       refreshPlayView();
-      playAiTimer = setTimeout(tick, 420);
+      playAiTimer = setTimeout(tick, pace.aiStep || (isAnim ? 760 : 420));
     } else {
       uiState.battle.playAiBusy = false;
       refreshPlayView();
     }
   };
-  playAiTimer = setTimeout(tick, 380);
+  playAiTimer = setTimeout(tick, leadMs);
 }
 
 // 本機暫存最近 30 組配對，保留卡片加成。訓練規則改變時更新版本。
@@ -1254,6 +1286,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playSession.randomTopTen = uiState.battle.playAiDeckKey === RANDOM_TOP_TEN;
   uiState.battle.playSession.playerBonuses = strategy?.playerBonuses;
   uiState.battle.playSession.aiBonuses = strategy?.aiBonuses;
+  playCutin.resetSession(uiState.battle.playSession);
   uiState.battle.tab = 'play';
   syncPtCgpFullscreenClass();
   renderRoute();
@@ -1292,9 +1325,10 @@ function dispatchPlayerAction(action) {
   uiState.battle.playSelectedSlot = null;
   uiState.battle.playMenuOpen = false;
   applyPlayAction(s, 0, action);
+  const pace = processPostPlayFx(s, 0);
   refreshPlayView();
   if (s.phase === 'ai_turn' && s.cur === 1) {
-    runPlayAiLoop();
+    runPlayAiLoop(pace.handoff || null);
   }
 }
 
@@ -2371,6 +2405,15 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-set-anim') {
+    const mode = normalizePlayAnimMode(el.dataset.mode);
+    uiState.battle.playAnimMode = mode;
+    if (mode === 'fast') playCutin.clear();
+    try { localStorage.setItem(PLAY_ANIM_STORAGE_KEY, mode); } catch {}
+    renderRoute();
+    return;
+  }
+
   if (action === 'start-play-strategy-train' || action === 'start-play-match') {
     const b = uiState.battle;
     if (b.playTrainRunning || b.running || b.duelRunning || b.playSession) return;
@@ -2587,8 +2630,9 @@ async function handleAction(el) {
     if (!s || s.phase !== 'need_promote') return;
     uiState.battle.playMenuOpen = false;
     if (resolvePromoteChoice(s, Number(el.dataset.slot))) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2598,8 +2642,9 @@ async function handleAction(el) {
     if (!s || s.phase !== 'need_gust_pick') return;
     uiState.battle.playMenuOpen = false;
     if (resolveGustChoice(s, Number(el.dataset.slot))) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2611,8 +2656,9 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     if (applyPlayerEnergyPick(s, Number(el.dataset.slot))) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2624,8 +2670,9 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     if (applyPlayerHandPick(s, Number(el.dataset.uid))) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2635,8 +2682,9 @@ async function handleAction(el) {
     if (!s || s.phase !== 'need_hand_pick') return;
     uiState.battle.playMenuOpen = false;
     if (finishPlayerHandPick(s)) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2648,8 +2696,9 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     if (applyPlayerChoice(s, el.dataset.choiceId)) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2661,8 +2710,9 @@ async function handleAction(el) {
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
     if (applyPlayerSlotPick(s, Number(el.dataset.side), Number(el.dataset.slot))) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2672,8 +2722,9 @@ async function handleAction(el) {
     if (!s || s.phase !== 'need_slot_pick') return;
     uiState.battle.playMenuOpen = false;
     if (finishPlayerSlotPick(s)) {
+      const pace = processPostPlayFx(s, 0);
       refreshPlayView();
-      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop();
+      if (s.phase === 'ai_turn' && s.cur === 1) runPlayAiLoop(pace.handoff || null);
     }
     return;
   }
@@ -2698,6 +2749,16 @@ async function handleAction(el) {
     uiState.battle.play3DMode = nextMode;
     uiState.battle.playMenuOpen = false;
     try { localStorage.setItem('pocketlab.play3d.mode', nextMode ? '1' : '0'); } catch {}
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-toggle-anim') {
+    const nextAnim = uiState.battle.playAnimMode === 'fast' ? 'anim' : 'fast';
+    uiState.battle.playAnimMode = nextAnim;
+    uiState.battle.playMenuOpen = false;
+    if (nextAnim === 'fast') playCutin.clear();
+    try { localStorage.setItem(PLAY_ANIM_STORAGE_KEY, nextAnim); } catch {}
     refreshPlayView();
     return;
   }
@@ -2798,6 +2859,7 @@ async function handleAction(el) {
 
   if (action === 'play-exit') {
     stopPlayAiLoop();
+    playCutin.clear();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
@@ -3108,7 +3170,7 @@ async function handleAction(el) {
 document.addEventListener('pointerdown', (e) => {
   if (e.pointerType === 'mouse' && e.button !== 0) return;
   suppressPlayClickUntil = 0;
-  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-toggle-3d"], [data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"], [data-action="modal-3d-spin"], [data-action="modal-3d-anim"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
+  if (e.target.closest?.('[data-action="play-pick-target"], [data-action="play-promote"], [data-action="play-gust"], [data-action="play-pick-energy"], [data-action="play-pick-hand"], [data-action="play-finish-hand-pick"], [data-action="play-pick-choice"], [data-action="play-pick-slot"], [data-action="play-finish-slot-pick"], [data-action="play-dismiss-coin"], [data-action="play-toggle-3d"], [data-action="play-toggle-anim"], [data-action="toggle-modal-3d-view"], [data-action="modal-3d-view"], [data-action="modal-3d-spin"], [data-action="modal-3d-anim"], [data-action="play-run-action"], .ptcgp-ability-pill')) return;
   const srcEl = e.target.closest?.('#play-arena-shell [data-drag-kind]');
   const inspectEl = e.target.closest?.('[data-action="inspect-card"]');
   if (inspectEl && (!srcEl || (inspectEl !== srcEl && srcEl.contains(inspectEl)))) return;
@@ -3628,6 +3690,7 @@ window.addEventListener('hashchange', () => {
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
     cancelPlayTraining();
     stopPlayAiLoop();
+    playCutin.clear();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
     uiState.battle.playSelectedSlot = null;
@@ -3665,7 +3728,7 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), restorePlayStrategies()]);
+  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), loadSupporterSilhouettes(), restorePlayStrategies()]);
   renderRoute();
   initCloudSessionAndSync()
     .then((sess) => {

@@ -1334,7 +1334,7 @@ test('legacy 3D files and external GIF/GLB URLs are completely purged from publi
   const appDirFiles = [
     'arena3d.mjs', 'battle.mjs', 'cardface.mjs', 'cloud-config.mjs', 'cloud.mjs',
     'core.mjs', 'data.mjs', 'deck-qr.mjs', 'fixture.mjs', 'icons.mjs',
-    'main.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs',
+    'main.mjs', 'play-cutin.mjs', 'play-engine.mjs', 'pokemon3d.mjs', 'site.css', 'storage.mjs', 'swiss-stadium.mjs', 'views.mjs',
     'venues.mjs', 'venue-mesh.mjs', 'venue-landmarks.mjs', 'venue-landscapes.mjs', 'venues-nature.mjs', 'venues-heritage.mjs', 'venues-fantasy.mjs'
   ].map((f) => `../public/app/${f}`).concat(['../public/index.html']);
   assert.ok(existsSync(new URL('../public/assets/arena-court.svg', import.meta.url)), 'arena-court.svg must exist');
