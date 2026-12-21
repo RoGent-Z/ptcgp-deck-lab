@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import {
+  ENERGY_SPEED_FACTOR,
   getActionPace,
   getCoinBannerDurationMs,
   getEntryDurationMs,
   getMoveDurationMs,
+  MOVE_SPEED_FACTOR,
   normalizePlayAnimMode,
   pickFeaturedEvent,
   PLAY_ANIM_SCALE,
@@ -39,12 +41,14 @@ test('play animation mode pacing extends supporters and scales attacks by damage
   assert.equal(getMoveDurationMs(60, false, { animMode: 'fast' }), 0);
   assert.equal(getEntryDurationMs(false, { animMode: 'fast' }), 0);
   assert.ok(Math.abs(PLAY_ANIM_SCALE - 5 / 3) < 1e-6);
+  assert.equal(MOVE_SPEED_FACTOR, 1.2);
+  assert.equal(ENERGY_SPEED_FACTOR, 1.2);
   const d0 = getMoveDurationMs(0, false);
   const d30 = getMoveDurationMs(30, false);
   const d120 = getMoveDurationMs(120, false);
   const d120Ko = getMoveDurationMs(120, true);
-  assert.ok(d0 >= 1700 && d30 > d0 && d120 > d30 && d120Ko > d120);
-  assert.ok(getMoveDurationMs(999, true) <= 4800);
+  assert.ok(d0 >= 1450 && d0 <= 1550 && d30 > d0 && d120 > d30 && d120Ko > d120);
+  assert.ok(getMoveDurationMs(999, true) <= 4050);
 
   const eBasic = getEntryDurationMs(false);
   const eEvo = getEntryDurationMs(true);

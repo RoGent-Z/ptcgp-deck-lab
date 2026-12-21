@@ -25,6 +25,8 @@ const FAST_PACE = { aiLead: 380, aiStep: 420, handoff: 0 };
 
 export const SUPPORTER_CUTIN_MS = Math.round(1720 * PLAY_ANIM_SCALE); // ~2867ms
 export const ENTRY_SPEED_FACTOR = 1.5;
+export const MOVE_SPEED_FACTOR = 1.2;
+export const ENERGY_SPEED_FACTOR = 1.2;
 
 export function getEntryDurationMs(isEvolve = false, { animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
@@ -34,8 +36,9 @@ export function getEntryDurationMs(isEvolve = false, { animMode = 'anim', reduce
 export function getMoveDurationMs(damage = 0, isKo = false, { animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
   const dmg = Math.max(0, Number(damage) || 0);
-  const base = Math.min(Math.round(2600 * PLAY_ANIM_SCALE), Math.round((1080 + Math.round(dmg * 7.5)) * PLAY_ANIM_SCALE));
-  return isKo ? Math.min(Math.round(2880 * PLAY_ANIM_SCALE), base + Math.round(280 * PLAY_ANIM_SCALE)) : base;
+  const s = PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR;
+  const base = Math.min(Math.round(2600 * s), Math.round((1080 + Math.round(dmg * 7.5)) * s));
+  return isKo ? Math.min(Math.round(2880 * s), base + Math.round(280 * s)) : base;
 }
 
 export function getCoinBannerDurationMs(coinFlip, { animMode = 'anim', reducedMotion = false } = {}) {
@@ -89,13 +92,14 @@ export function getActionPace(events, { actorSide = 1, animMode = 'anim', reduce
   const atkSummary = summarizeAttackEvents(list);
   const hasKo = list.some((e) => e?.kind === 'ko');
   if (atkSummary || hasKo) {
+    const ms = s / MOVE_SPEED_FACTOR;
     const dmg = atkSummary ? Math.max(atkSummary.damage, atkSummary.totalDamage || 0) : 60;
     const isKo = Boolean(atkSummary?.isKo || hasKo);
     const visualMs = getMoveDurationMs(dmg, isKo, { animMode, reducedMotion });
     return {
-      aiLead: Math.round(520 * s),
-      aiStep: visualMs + Math.round(160 * s),
-      handoff: actorSide === 0 ? Math.max(Math.round(1020 * s), visualMs - Math.round(60 * s)) : 0,
+      aiLead: Math.round(520 * ms),
+      aiStep: visualMs + Math.round(160 * ms),
+      handoff: actorSide === 0 ? Math.max(Math.round(1020 * ms), visualMs - Math.round(60 * ms)) : 0,
       visualMs,
       kind: 'attack'
     };
@@ -131,11 +135,14 @@ export function getActionPace(events, { actorSide = 1, animMode = 'anim', reduce
     };
   }
   if (list.some((e) => e?.kind === 'energy' || e?.kind === 'heal')) {
+    const es = list.some((e) => e?.kind === 'energy') && !list.some((e) => e?.kind === 'heal')
+      ? s / ENERGY_SPEED_FACTOR
+      : s;
     return {
-      aiLead: Math.round(480 * s),
-      aiStep: Math.round(700 * s),
-      handoff: actorSide === 0 ? Math.round(320 * s) : 0,
-      visualMs: Math.round(680 * s),
+      aiLead: Math.round(480 * es),
+      aiStep: Math.round(700 * es),
+      handoff: actorSide === 0 ? Math.round(320 * es) : 0,
+      visualMs: Math.round(680 * es),
       kind: 'energy'
     };
   }
@@ -541,7 +548,8 @@ export function createPlayCutinController() {
         showEntryCutin(featured, card, { durationMs: entryMs, spriteMap });
       } else {
         const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
-        const ms = Math.round((featured.kind === 'trainer' && featured.subType === 'stadium' ? 920 : 760) * PLAY_ANIM_SCALE);
+        const toastScale = featured.kind === 'energy' ? PLAY_ANIM_SCALE / ENERGY_SPEED_FACTOR : PLAY_ANIM_SCALE;
+        const ms = Math.round((featured.kind === 'trainer' && featured.subType === 'stadium' ? 920 : 760) * toastScale);
         showActionToast(featured, card, ms);
       }
       return pace;

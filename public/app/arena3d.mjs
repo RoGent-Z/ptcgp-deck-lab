@@ -1,7 +1,7 @@
 // Pocket Lab 3D Arena Diorama & Elemental Attack VFX Engine
 
 import { ARENA_3D_THEMES, paintVenue, venuePreview } from './venues.mjs';
-import { getMoveDurationMs, PLAY_ANIM_SCALE } from './play-cutin.mjs';
+import { ENERGY_SPEED_FACTOR, getMoveDurationMs, MOVE_SPEED_FACTOR, PLAY_ANIM_SCALE } from './play-cutin.mjs';
 export { ARENA_3D_THEMES };
 
 const VALID_THEME_IDS = new Set(ARENA_3D_THEMES.map((t) => t.id));
@@ -10,7 +10,7 @@ export function attackImpactDelay(energyType, damage = 0, animMode = 'anim') {
   const type = String(energyType || '').toLowerCase();
   const base = type === 'psychic' || type === 'fairy' ? 460 : 180;
   const bonus = Math.min(260, Math.round(Math.max(0, Number(damage) || 0) * 1.1));
-  const scale = animMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+  const scale = animMode === 'fast' ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
   return Math.round((base + bonus) * scale);
 }
 
@@ -488,7 +488,7 @@ function buildAttackEffect(ev, src, dst, benchPoints, startMs, animMode = 'anim'
   const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
   const dmg = Math.max(0, Number(ev.damage) || 0);
   const isKo = Boolean(ev.isKo);
-  const scale = animMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+  const scale = animMode === 'fast' ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
   const scaledMs = getMoveDurationMs(dmg, isKo, { animMode, reducedMotion: false });
   const minMs = Math.round((type === 'psychic' || type === 'fairy' ? 1240 : (type === 'metal' || type === 'dragon' ? 1160 : 1080)) * scale);
   const duration = Math.max(scaledMs, minMs);
@@ -1804,19 +1804,20 @@ function createArenaController(initialShellEl, opts = {}) {
       state.activeFx.push(attackFx);
 
       // Trigger CSS combat choreography classes scaled cleanly with move duration
+      const moveScale = (state.reduced || state.animMode === 'fast') ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
       const hitDelay = attackImpactDelay(element, dmg, state.reduced ? 'fast' : state.animMode);
-      const lungeMs = Math.min(Math.round(540 * aScale), Math.max(Math.round(320 * aScale), Math.round(attackFx.duration * 0.32)));
-      const hitMs = Math.min(Math.round(560 * aScale), Math.max(Math.round(360 * aScale), Math.round(attackFx.duration * 0.36)));
+      const lungeMs = Math.min(Math.round(540 * moveScale), Math.max(Math.round(320 * moveScale), Math.round(attackFx.duration * 0.32)));
+      const hitMs = Math.min(Math.round(560 * moveScale), Math.max(Math.round(360 * moveScale), Math.round(attackFx.duration * 0.36)));
       state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + lungeMs, cls: 'is-3d-lunge' });
       state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + hitMs, cls: 'is-3d-hit' });
       if ((dmg >= 80 || event.isKo) && !state.reduced) {
-        const shakeMs = Math.round((event.isKo ? 420 : 280) * aScale);
+        const shakeMs = Math.round((event.isKo ? 420 : 280) * moveScale);
         state.domFx.push({ kind: 'shell', side: 0, slot: 0, startMs: tMs + hitDelay, endMs: tMs + hitDelay + shakeMs, cls: 'is-3d-shake' });
       }
       reapplyActiveDomFx(tMs);
 
       if (dmg > 0) {
-        const numDelay = hitDelay + Math.round(40 * aScale);
+        const numDelay = hitDelay + Math.round(40 * moveScale);
         const floatNum = buildFloatingNumber(
           dst.x + randRange(-10, 10),
           dst.y - (dst.h || 120) * 0.16,
@@ -1825,9 +1826,9 @@ function createArenaController(initialShellEl, opts = {}) {
           tMs,
           numDelay,
           dmg,
-          aScale
+          moveScale
         );
-        floatNum.duration = Math.max(Math.round(980 * aScale), Math.min(Math.round(1480 * aScale), attackFx.duration - numDelay + Math.round(240 * aScale)));
+        floatNum.duration = Math.max(Math.round(980 * moveScale), Math.min(Math.round(1480 * moveScale), attackFx.duration - numDelay + Math.round(240 * moveScale)));
         state.floatingNums.push(floatNum);
       }
     } else if (kind === 'heal') {
@@ -1844,7 +1845,8 @@ function createArenaController(initialShellEl, opts = {}) {
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const src = resolveEnergyZoneCenter(shell, canvasRect, side);
       const dst = resolveSlotCenter(shell, canvasRect, side, slot);
-      state.activeFx.push(buildEnergyEffect(src, dst, event.energyType, tMs, aScale));
+      const energyScale = (state.reduced || state.animMode === 'fast') ? 1 : (PLAY_ANIM_SCALE / ENERGY_SPEED_FACTOR);
+      state.activeFx.push(buildEnergyEffect(src, dst, event.energyType, tMs, energyScale));
     } else if (kind === 'evolve') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;

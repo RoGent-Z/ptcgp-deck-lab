@@ -102,6 +102,7 @@ import {
 } from './play-engine.mjs';
 import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
 import {
+  MOVE_SPEED_FACTOR,
   PLAY_ANIM_SCALE,
   PLAY_ANIM_STORAGE_KEY,
   createPlayCutinController,
@@ -922,7 +923,7 @@ function syncPlayArena3D() {
         const defRole = ev.targetSlot > 0 ? `bench-${ev.targetSlot - 1}` : 'active';
         const useSpecial = ['psychic', 'fire', 'water', 'lightning', 'dragon', 'darkness'].includes(ev.energyType);
         const aMode = uiState.battle.playAnimMode || 'anim';
-        const aScale = aMode === 'fast' ? 1 : PLAY_ANIM_SCALE;
+        const aScale = aMode === 'fast' ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
         const mvDur = getMoveDurationMs(ev.damage || 0, Boolean(ev.isKo), { animMode: aMode });
         const lungeDur = mvDur > 0 ? Math.min(Math.round(920 * aScale), Math.max(Math.round(420 * aScale), Math.round(mvDur * 0.42))) : 0;
         const hitDur = mvDur > 0 ? Math.min(Math.round(820 * aScale), Math.max(Math.round(380 * aScale), Math.round(mvDur * 0.38))) : 0;
