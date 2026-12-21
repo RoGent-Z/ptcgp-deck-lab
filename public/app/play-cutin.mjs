@@ -23,11 +23,12 @@ export function prefersReducedMotion() {
 
 const FAST_PACE = { aiLead: 380, aiStep: 420, handoff: 0 };
 
-export const SUPPORTER_CUTIN_MS = Math.round(1720 * PLAY_ANIM_SCALE); // 4300ms
+export const SUPPORTER_CUTIN_MS = Math.round(1720 * PLAY_ANIM_SCALE); // ~2867ms
+export const ENTRY_SPEED_FACTOR = 1.5;
 
 export function getEntryDurationMs(isEvolve = false, { animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
-  return Math.round((isEvolve ? 1200 : 1040) * PLAY_ANIM_SCALE); // 2600ms / 3000ms
+  return Math.round(((isEvolve ? 1200 : 1040) * PLAY_ANIM_SCALE) / ENTRY_SPEED_FACTOR); // ~1156ms / ~1333ms
 }
 
 export function getMoveDurationMs(damage = 0, isKo = false, { animMode = 'anim', reducedMotion = false } = {}) {
@@ -69,7 +70,7 @@ export function summarizeAttackEvents(events) {
   };
 }
 
-// 2.5x paced timings for animation mode across every card, entry, stadium, and move.
+// Paced timings for animation mode (1.5x faster than v0.3.a.13; entry cut-in an additional 1.5x faster).
 export function getActionPace(events, { actorSide = 1, animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) {
     return { ...FAST_PACE, kind: 'none', visualMs: 0 };
@@ -101,11 +102,12 @@ export function getActionPace(events, { actorSide = 1, animMode = 'anim', reduce
   }
   const entryEv = list.find((e) => e?.kind === 'evolve' || e?.kind === 'play_basic');
   if (entryEv) {
+    const es = s / ENTRY_SPEED_FACTOR;
     const visualMs = getEntryDurationMs(entryEv.kind === 'evolve', { animMode, reducedMotion });
     return {
-      aiLead: Math.round(500 * s),
-      aiStep: visualMs + Math.round(128 * s),
-      handoff: actorSide === 0 ? Math.max(Math.round(600 * s), visualMs - Math.round(72 * s)) : 0,
+      aiLead: Math.round(500 * es),
+      aiStep: visualMs + Math.round(128 * es),
+      handoff: actorSide === 0 ? Math.max(Math.round(600 * es), visualMs - Math.round(72 * es)) : 0,
       visualMs,
       kind: 'entry'
     };
@@ -291,7 +293,7 @@ export function createPlayCutinController() {
   }
 
   // B. Pokémon Entry / Evolution Cut-in: Vertical rising spotlight column + circular Poké Ball ring + split shutter silhouette
-  function showEntryCutin(ev, card, { durationMs = 2600, spriteMap = null } = {}) {
+  function showEntryCutin(ev, card, { durationMs = 1156, spriteMap = null } = {}) {
     const root = ensureLayer();
     if (!root) return;
     if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
@@ -446,7 +448,7 @@ export function createPlayCutinController() {
     const nr = noticeSlot ? noticeSlot.getBoundingClientRect() : null;
     const inNotice = Boolean(nr && nr.width > 80 && nr.height > 20);
     const posStyle = inNotice
-      ? `left:${Math.round(nr.left)}px;top:${Math.round(nr.top)}px;width:${Math.round(nr.width)}px;min-height:${Math.round(nr.height)}px;right:auto;bottom:auto;max-width:${Math.round(nr.width)}px;`
+      ? `left:${Math.round(nr.left)}px;top:${Math.round(nr.top)}px;width:${Math.round(nr.width)}px;height:${Math.round(nr.height)}px;right:auto;bottom:auto;max-width:${Math.round(nr.width)}px;`
       : '';
     root.classList.add('is-active');
     root.innerHTML = `
@@ -484,7 +486,7 @@ export function createPlayCutinController() {
         toast.style.top = `${Math.round(nr.top)}px`;
         toast.style.width = `${Math.round(nr.width)}px`;
         toast.style.maxWidth = `${Math.round(nr.width)}px`;
-        toast.style.minHeight = `${Math.round(nr.height)}px`;
+        toast.style.height = `${Math.round(nr.height)}px`;
       }
     },
     clear,

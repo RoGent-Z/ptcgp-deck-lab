@@ -127,14 +127,29 @@ async function fetchBestMetaTop(forceRefresh = false) {
   let best = localMeta;
   if (isNativeAppHost()) {
     best = pickNewerMeta(best, readCachedLiveMeta());
-    try {
-      const remoteMeta = await fetchJsonOptional(`${REMOTE_PAGES_BASE}data/meta.top.json`, true, 6000);
-      if (remoteMeta?.entries?.length) {
-        best = pickNewerMeta(best, remoteMeta);
-        if (best === remoteMeta) writeCachedLiveMeta(remoteMeta);
+    const refreshRemote = async () => {
+      try {
+        const remoteMeta = await fetchJsonOptional(`${REMOTE_PAGES_BASE}data/meta.top.json`, true, 6000);
+        if (remoteMeta?.entries?.length) {
+          const picked = pickNewerMeta(best, remoteMeta);
+          if (picked === remoteMeta) {
+            writeCachedLiveMeta(remoteMeta);
+            if (!forceRefresh && state.meta && metaTimestamp(remoteMeta) > metaTimestamp(state.meta)) {
+              indexMetaEntries(remoteMeta, state.foldMap);
+              state.meta = remoteMeta;
+            }
+          }
+          return picked;
+        }
+      } catch {
+        // 離線或逾時時安靜使用本地／快取快照
       }
-    } catch {
-      // 離線或逾時時安靜使用本地／快取快照
+      return best;
+    };
+    if (forceRefresh || !best?.entries?.length) {
+      best = await refreshRemote();
+    } else {
+      void refreshRemote();
     }
   }
   return best;
@@ -323,12 +338,24 @@ export async function ensureQrEntityMap() {
 
 export async function ensureFullMeta() {
   if (state.metaFullLoaded && state.meta && !state.meta.truncated) return state.meta;
-  let full = null;
-  if (isNativeAppHost()) {
-    full = await fetchJsonOptional(`${REMOTE_PAGES_BASE}data/meta.json`, true, 8000).catch(() => null);
-  }
   const localFull = await fetchJsonOptional('data/meta.json', false).catch(() => null);
-  full = pickNewerMeta(localFull, full);
+  let full = localFull;
+  if (isNativeAppHost()) {
+    const fetchRemoteFull = async () => {
+      const remote = await fetchJsonOptional(`${REMOTE_PAGES_BASE}data/meta.json`, true, 8000).catch(() => null);
+      if (remote && metaTimestamp(remote) > metaTimestamp(state.meta)) {
+        indexMetaEntries(remote, state.foldMap);
+        state.meta = remote;
+        state.metaFullLoaded = true;
+      }
+      return remote;
+    };
+    if (!full) {
+      full = pickNewerMeta(full, await fetchRemoteFull());
+    } else {
+      void fetchRemoteFull();
+    }
+  }
   if (full) {
     indexMetaEntries(full, state.foldMap);
     state.meta = full;

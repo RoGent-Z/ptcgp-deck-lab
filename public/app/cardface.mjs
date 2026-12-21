@@ -68,6 +68,7 @@ export function getCardImageUrls(card, hiRes = false) {
   if (idx > 0) {
     const setCode = card?.set || idStr.slice(0, idx);
     const numStr = idStr.slice(idx + 1).padStart(3, '0');
+    const localCard = `assets/cards/${encodeURIComponent(setCode)}/${encodeURIComponent(numStr)}.webp`;
     const zhHigh = `https://game.pokemontcgpocket.app/zh-tw/tcgp/${encodeURIComponent(setCode)}/${encodeURIComponent(numStr)}/high.webp`;
     const zhLow = `https://game.pokemontcgpocket.app/zh-tw/tcgp/${encodeURIComponent(setCode)}/${encodeURIComponent(numStr)}/low.webp`;
     const isNativeAndroid = typeof window !== 'undefined' && typeof window.PocketLabNative?.exportTextFile === 'function';
@@ -75,6 +76,7 @@ export function getCardImageUrls(card, hiRes = false) {
       ? `__52poke_card/${encodeURIComponent(setCode)}/${encodeURIComponent(numStr)}.png`
       : '';
     const enLimitless = `https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/pocket/${encodeURIComponent(setCode)}/${encodeURIComponent(setCode)}_${encodeURIComponent(numStr)}_EN.webp`;
+    urls.push(localCard);
     if (hiRes) {
       urls.push(zhHigh, zhLow);
     } else {

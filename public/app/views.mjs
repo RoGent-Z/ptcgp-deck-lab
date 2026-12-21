@@ -2343,9 +2343,9 @@ export function renderPlayArenaSection() {
             </div>
           </div>
           <div class="play-notice-slot" id="play-notice-slot" aria-live="polite">
-            <div class="play-notice-head"><span class="px-caret" aria-hidden="true">▶</span>告示</div>
+            <div class="play-notice-head"><span class="px-caret" aria-hidden="true">▶</span><span>告示</span></div>
             <div class="play-notice-body" id="play-notice-body">
-              <div class="play-notice-idle">${esc(phaseTag)}</div>
+              <div class="play-notice-idle ${s.cur === 0 ? 'is-me' : 'is-ai'}"><span class="play-notice-dot" aria-hidden="true"></span><span>${s.cur === 0 ? '待命' : '對手回合'}</span></div>
             </div>
           </div>
           <div class="play-log-head">

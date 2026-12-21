@@ -52,11 +52,13 @@ test('cardface renders pokemon, dual-type foil, and official energy icon without
   assert.doesNotMatch(html, /<script>/);
   assert.match(html, /&lt;script&gt;/);
   assert.match(html, /組內 ×2/);
+  assert.match(html, /src="assets\/cards\/A1\/001\.webp"/);
   assert.match(html, /https:\/\/game\.pokemontcgpocket\.app\/zh-tw\/tcgp\/A1\/001\/low\.webp/);
 
   const urlsHi = getCardImageUrls({ id: 'C1-056', set: 'C1' }, true);
-  assert.equal(urlsHi[0], 'https://game.pokemontcgpocket.app/zh-tw/tcgp/C1/056/high.webp');
-  assert.equal(urlsHi[2], 'https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/pocket/C1/C1_056_EN.webp');
+  assert.equal(urlsHi[0], 'assets/cards/C1/056.webp');
+  assert.equal(urlsHi[1], 'https://game.pokemontcgpocket.app/zh-tw/tcgp/C1/056/high.webp');
+  assert.equal(urlsHi[3], 'https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/pocket/C1/C1_056_EN.webp');
 
   const dual = FIXTURE_CARDS.find((c) => c.id === 'C1-056');
   assert.equal(isFoilCard(dual), true);
@@ -517,9 +519,10 @@ test('catalog pokemon categories support regional split, full paradox/UB coverag
   assert.doesNotMatch(stylesXml, /DayNight/);
   assert.match(stylesXml, /Theme\.AppCompat\.Light\.NoActionBar/);
 
-  // Android native bridge activates __52poke_card/ CHT fallback right before English Limitless CDN
+  // Local bundled WebP comes first for instant loading; Android native bridge activates __52poke_card/ CHT fallback right before English Limitless CDN
   const webUrls = getCardImageUrls({ id: 'A1-001', set: 'A1' }, false);
   assert.deepEqual(webUrls, [
+    'assets/cards/A1/001.webp',
     'https://game.pokemontcgpocket.app/zh-tw/tcgp/A1/001/low.webp',
     'https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/pocket/A1/A1_001_EN.webp'
   ]);
@@ -527,6 +530,7 @@ test('catalog pokemon categories support regional split, full paradox/UB coverag
   try {
     const apkUrls = getCardImageUrls({ id: 'A1-001', set: 'A1' }, false);
     assert.deepEqual(apkUrls, [
+      'assets/cards/A1/001.webp',
       'https://game.pokemontcgpocket.app/zh-tw/tcgp/A1/001/low.webp',
       '__52poke_card/A1/001.png',
       'https://limitlesstcg.nyc3.cdn.digitaloceanspaces.com/pocket/A1/A1_001_EN.webp'
@@ -534,6 +538,12 @@ test('catalog pokemon categories support regional split, full paradox/UB coverag
   } finally {
     delete globalThis.window;
   }
+
+  // All catalog cards are locally bundled as WebP for instant offline-capable rendering
+  const imgManifest = JSON.parse(readFileSync(new URL('../public/data/card-images.json', import.meta.url), 'utf8'));
+  assert.equal(imgManifest.bundled, imgManifest.total);
+  assert.equal(imgManifest.missing.length, 0);
+  assert.equal(imgManifest.pngExtras.length, 0);
 });
 
 test('project UI rule: battle page & card detail never expose internal decision methods or hardware/algorithm jargon', () => {

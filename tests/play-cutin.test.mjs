@@ -48,7 +48,7 @@ test('play animation mode pacing extends supporters and scales attacks by damage
 
   const eBasic = getEntryDurationMs(false);
   const eEvo = getEntryDurationMs(true);
-  assert.ok(eBasic >= 1650 && eEvo > eBasic);
+  assert.ok(eBasic >= 1100 && eBasic <= 1250 && eEvo > eBasic && eEvo <= 1450);
 
   const pSup = getActionPace(supEv, { actorSide: 1, animMode: 'anim' });
   const pLight = getActionPace(lightAtk, { actorSide: 1, animMode: 'anim' });
@@ -62,8 +62,9 @@ test('play animation mode pacing extends supporters and scales attacks by damage
   assert.ok(SUPPORTER_CUTIN_MS >= 2800 && pSup.aiStep > SUPPORTER_CUTIN_MS);
   assert.ok(pHeavy.aiStep > pLight.aiStep);
   assert.ok(pKo.aiStep > pHeavy.aiStep);
+  assert.ok(pLight.aiStep > pStad.aiStep);
   assert.ok(pLight.aiStep > pEntry.aiStep);
-  assert.ok(pEntry.aiStep > pStad.aiStep);
+  assert.ok(pEntry.aiStep > pEng.aiStep);
   assert.ok(pStad.aiStep > pItem.aiStep);
   assert.ok(pItem.aiStep > pEng.aiStep);
 
