@@ -260,7 +260,7 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
   const overlayZ = Number(css.match(/\.ptcgp-3d-overlay-layer\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
   assert.ok(vfxZ > 14 && vfxZ < overlayZ, `VFX z-index (${vfxZ}) must sit above HUD (14) and below overlays (${overlayZ})`);
 
-  // v0.3.a.18: 4th distinct Ability cut-in + 2.1x faster Pokemon black silhouette reveals
+  // v0.3.a.19: 4th distinct Ability cut-in + >=75% full-color Pokemon pixel reveals
   assert.match(css, /\.cutin-ability\b/);
   assert.ok(ABILITY_CUTIN_MS > 0 && ABILITY_CUTIN_MS < SUPPORTER_CUTIN_MS);
   assert.equal(getAbilityDurationMs('passive'), 0);
@@ -276,8 +276,9 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
     assert.ok(fullM, `${name} must settle to filter: none full-color sprite`);
     assert.ok(Number(blackM[1]) <= maxBlackPct, `${name} black stop ${blackM[1]}% must be <= ${maxBlackPct}%`);
     assert.ok(Number(fullM[1]) <= maxFullColorPct, `${name} full-color stop ${fullM[1]}% must be <= ${maxFullColorPct}%`);
+    assert.ok(Number(fullM[1]) <= 25, `${name} full-color duration (${100 - Number(fullM[1])}%) must be >= 75%`);
   };
-  checkReveal('cutin-entry-sil-reveal', 16, 26);
-  checkReveal('cutin-ability-sil-reveal', 16, 26);
-  checkReveal('cutin-move-sil-reveal', 19, 28);
+  checkReveal('cutin-entry-sil-reveal', 12, 22);
+  checkReveal('cutin-ability-sil-reveal', 12, 22);
+  checkReveal('cutin-move-sil-reveal', 13, 23);
 });
