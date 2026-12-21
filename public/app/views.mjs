@@ -45,6 +45,7 @@ import {
 } from './cardface.mjs';
 import { findVariantsForCard, foldText, state } from './data.mjs';
 import { icon } from './icons.mjs';
+import { getCoinBannerDurationMs } from './play-cutin.mjs';
 import {
   areDecksIdentical,
   playOpponents,
@@ -1722,7 +1723,9 @@ export function renderPlayArenaSection() {
   const p1Pts = Math.min(3, Math.max(0, Number(s.points?.[1] || 0)));
 
   const activePlayerCard = s.board[0][0]?.occ ? (state.cardsById.get(s.board[0][0].card.cardId) || s.board[0][0].card.card) : null;
-  const legalAttacks = new Map(legal.filter((a) => a.kind === 'attack').map((a) => [a.atkIdx, a]));
+  const legalAttackList = legal.filter((a) => a.kind === 'attack');
+  const legalOwnAttacks = new Map(legalAttackList.filter((a) => !a.atkCard).map((a) => [a.atkIdx, a]));
+  const legalPrevAttacks = legalAttackList.filter((a) => Boolean(a.atkCard));
   const legalAbilities = legal.filter((a) => a.kind === 'ability');
   const abilitiesBySlot = new Map();
   for (const ab of legalAbilities) {
@@ -1890,9 +1893,9 @@ export function renderPlayArenaSection() {
   const aiCurEnergyKey = aiTurnEnergyReady ? ENERGY_KEYS[s.turnEnergyType] : null;
   const aiNextEnergyKey = s.nextEnergyType?.[1] < 8 ? ENERGY_KEYS[s.nextEnergyType[1]] : 'colorless';
 
-  // Attacks overlay buttons
-  const atkButtonsHtml = (activePlayerCard?.attacks || []).map((atk, ai) => {
-    const legalAtk = legalAttacks.get(ai);
+  // Attacks overlay buttons (own attacks + Memory Light / Time Recall pre-evolution attacks)
+  const ownAtkButtonsHtml = (activePlayerCard?.attacks || []).map((atk, ai) => {
+    const legalAtk = legalOwnAttacks.get(ai);
     const costHtml = (atk.cost || []).length
       ? (atk.cost || []).map((c) => renderEnergyToken(c, 'sm')).join('')
       : '<span class="cost-zero-badge">0能</span>';
@@ -1914,6 +1917,31 @@ export function renderPlayArenaSection() {
       </button>
     `;
   }).join('');
+  const prevAtkButtonsHtml = legalPrevAttacks.map((pa) => {
+    const prevRaw = state.cardsById.get(pa.atkCard.cardId) || pa.atkCard.card;
+    const pAtk = prevRaw?.attacks?.[pa.atkIdx] || null;
+    const pName = pAtk?.name || pa.name;
+    const pCost = pAtk?.cost || [];
+    const costHtml = pCost.length
+      ? pCost.map((c) => renderEnergyToken(c, 'sm')).join('')
+      : '<span class="cost-zero-badge">0能</span>';
+    const dmgBadge = pa.estDmg > 0 ? `${pa.estDmg}` : (pAtk?.damage || pa.rawDmgText || '效果');
+    const fromLabel = prevRaw?.name || pa.atkCard.name || '進化前';
+    return `
+      <button
+        class="play-atk-btn is-ready is-memory-move"
+        type="button"
+        data-action="play-run-action"
+        data-key="${esc(pa.key)}"
+      >
+        <span class="play-atk-cost">${costHtml}</span>
+        <span class="px-caret" aria-hidden="true">▶</span>
+        <strong class="play-atk-name">${esc(pName)}<span class="play-atk-from">${esc(fromLabel)}</span></strong>
+        <span class="play-atk-dmg">${esc(String(dmgBadge))}</span>
+      </button>
+    `;
+  }).join('');
+  const atkButtonsHtml = ownAtkButtonsHtml + prevAtkButtonsHtml;
 
   // Hand cards (fanned PTCGP tray)
   const handCount = s.hands[0].length;
@@ -1970,7 +1998,7 @@ export function renderPlayArenaSection() {
   const dragCtx = {
     aiBusy: uiState.battle.playAiBusy,
     canRetreat: legalRetreats.length > 0,
-    canAttack: legalAttacks.size > 0,
+    canAttack: legalAttackList.length > 0,
     abilitiesBySlot,
     selectedSlot
   };
@@ -2078,21 +2106,25 @@ export function renderPlayArenaSection() {
             </div>
           `
           : '';
+        const coinMs = getCoinBannerDurationMs(coinFlip, { animMode: uiState.battle.playAnimMode || 'anim' });
         return `
           <div
             class="ptcgp-coin-banner"
             role="status"
+            style="--coin-ms:${coinMs}ms"
             data-action="play-dismiss-coin"
             data-coin-id="${esc(coinFlip.id)}"
-            title="點擊關閉"
           >
             <div class="ptcgp-coin-head">
               <strong>${esc(coinFlip.sourceName || '投擲硬幣')}</strong>
-              <span class="ptcgp-coin-sum">${heads}/${total} 正面</span>
-              ${coinFlip.rerollBy ? `<span class="ptcgp-coin-reroll-tag">${esc(coinFlip.rerollBy)}重擲</span>` : ''}
+              <span class="ptcgp-coin-head-badges">
+                <span class="ptcgp-coin-sum">${heads}/${total} 正面</span>
+                ${coinFlip.rerollBy ? `<span class="ptcgp-coin-reroll-tag">${esc(coinFlip.rerollBy)}重擲</span>` : ''}
+              </span>
             </div>
             ${prevHtml}
             <div class="ptcgp-coin-row">${renderPlayCoinRow(coinFlip.flips)}</div>
+            <div class="ptcgp-coin-timer" aria-hidden="true"><span class="ptcgp-coin-timer-bar"></span></div>
           </div>
         `;
       })()

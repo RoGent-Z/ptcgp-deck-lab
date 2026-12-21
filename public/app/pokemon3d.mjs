@@ -2336,12 +2336,13 @@ export class Battlefield3DModels {
     entry.ready = false;
   }
 
-  triggerLunge(side, role = 'active', useSpecial = false, actorUid = '') {
+  triggerLunge(side, role = 'active', useSpecial = false, actorUid = '', durationMs = 0) {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
       if (actorUid && entry.uid && entry.uid !== actorUid) return;
       entry.lungeStartMs = nowMs();
+      entry.lungeDurMs = durationMs > 0 ? clamp(durationMs, 380, 960) : 0;
       const playedClip = entry.cobblemonAnim
         ? triggerCobblemonOverlay(entry.cobblemonAnim, useSpecial ? 'special' : 'attack')
         : false;
@@ -2349,12 +2350,13 @@ export class Battlefield3DModels {
     }
   }
 
-  triggerHit(side, role = 'active', delayMs = 0, targetUid = '') {
+  triggerHit(side, role = 'active', delayMs = 0, targetUid = '', durationMs = 0) {
     const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
     const entry = this.slots.get(key);
     if (entry) {
       if (targetUid && entry.uid && entry.uid !== targetUid) return;
       entry.hitStartMs = nowMs() + delayMs;
+      entry.hitDurMs = durationMs > 0 ? clamp(durationMs, 340, 860) : 0;
       const playedClip = entry.cobblemonAnim
         ? triggerCobblemonOverlay(entry.cobblemonAnim, 'recoil', entry.hitStartMs)
         : false;
@@ -2485,7 +2487,7 @@ export class Battlefield3DModels {
 
       // Attack Lunge (with wind-up -> strike procedural fallback if clip missing)
       if (entry.lungeStartMs > 0) {
-        const dur = entry.lungeProcedural ? 440 : 380;
+        const dur = entry.lungeDurMs || (entry.lungeProcedural ? 440 : 380);
         const elapsed = tMs - entry.lungeStartMs;
         if (elapsed >= 0 && elapsed < dur) {
           const p = elapsed / dur;
@@ -2521,9 +2523,10 @@ export class Battlefield3DModels {
       // Hit Recoil + emissive flash
       let hitFlashFrac = 0;
       if (entry.hitStartMs > 0) {
+        const hDur = entry.hitDurMs || 340;
         const elapsed = tMs - entry.hitStartMs;
-        if (elapsed >= 0 && elapsed < 340) {
-          const p = elapsed / 340;
+        if (elapsed >= 0 && elapsed < hDur) {
+          const p = elapsed / hDur;
           const decay = 1 - p;
           const dirZ = isAi ? -1 : 1;
           const amp = entry.hitProcedural ? 1.25 : 0.9;
@@ -2531,10 +2534,10 @@ export class Battlefield3DModels {
           posX += Math.sin(p * Math.PI * 7) * decay * 0.20 * amp;
           posY += Math.sin(p * Math.PI) * 0.08;
           rotX += dirZ * Math.sin(p * Math.PI) * 0.16 * amp;
-          if (elapsed < 220) {
-            hitFlashFrac = Math.sin((elapsed / 220) * Math.PI);
+          if (elapsed < Math.min(280, hDur * 0.65)) {
+            hitFlashFrac = Math.sin((elapsed / Math.min(280, hDur * 0.65)) * Math.PI);
           }
-        } else if (elapsed >= 340) {
+        } else if (elapsed >= hDur) {
           entry.hitStartMs = 0;
         }
       }

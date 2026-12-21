@@ -1,4 +1,10 @@
-import { esc, renderCardImgTag } from './cardface.mjs';
+import {
+  esc,
+  getPokemonSpriteSlug,
+  getPokemonSpriteUrl,
+  renderCardImgTag,
+  renderEnergyToken
+} from './cardface.mjs';
 
 export const PLAY_ANIM_STORAGE_KEY = 'pocketlab.play.animMode';
 
@@ -14,50 +20,101 @@ export function prefersReducedMotion() {
 
 const FAST_PACE = { aiLead: 380, aiStep: 420, handoff: 0 };
 
-// Paced timings for animation mode — crisp beats that let players read every
-// card played without making duels drag.
+export const SUPPORTER_CUTIN_MS = 1720;
+
+export function getMoveDurationMs(damage = 0, isKo = false, { animMode = 'anim', reducedMotion = false } = {}) {
+  if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
+  const dmg = Math.max(0, Number(damage) || 0);
+  const base = Math.min(2600, 1080 + Math.round(dmg * 7.5));
+  return isKo ? Math.min(2880, base + 280) : base;
+}
+
+export function getCoinBannerDurationMs(coinFlip, { animMode = 'anim', reducedMotion = false } = {}) {
+  if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 850;
+  const n = Array.isArray(coinFlip?.flips) ? coinFlip.flips.length : 1;
+  return Math.min(2600, 1450 + Math.max(0, n - 1) * 90);
+}
+
+export function summarizeAttackEvents(events) {
+  const list = (Array.isArray(events) ? events : []).filter((e) => e?.kind === 'attack');
+  if (!list.length) return null;
+  let best = list[0];
+  let maxDmg = Math.max(0, Number(best.damage) || 0);
+  let totalDmg = maxDmg;
+  let anyKo = Boolean(best.isKo);
+  for (let i = 1; i < list.length; i++) {
+    const ev = list[i];
+    const d = Math.max(0, Number(ev.damage) || 0);
+    totalDmg += d;
+    if (ev.isKo) anyKo = true;
+    if (d > maxDmg || (ev.isKo && !best.isKo)) {
+      best = ev;
+      maxDmg = d;
+    }
+  }
+  return {
+    ...best,
+    damage: maxDmg,
+    totalDamage: totalDmg,
+    isKo: anyKo,
+    side: Number(best.attackerSide ?? best.side ?? 1) === 0 ? 0 : 1
+  };
+}
+
+// Paced timings for animation mode — crisp beats that scale with drama:
+// supporters get extended C-spot presence, attacks scale smoothly by damage.
 export function getActionPace(events, { actorSide = 1, animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) {
-    return { ...FAST_PACE, kind: 'none' };
+    return { ...FAST_PACE, kind: 'none', visualMs: 0 };
   }
   const list = Array.isArray(events) ? events : [];
   if (list.some((e) => e?.kind === 'supporter')) {
     return {
-      aiLead: 520,
-      aiStep: 1180,
-      handoff: actorSide === 0 ? 940 : 0,
+      aiLead: 540,
+      aiStep: SUPPORTER_CUTIN_MS + 200,
+      handoff: actorSide === 0 ? SUPPORTER_CUTIN_MS - 100 : 0,
+      visualMs: SUPPORTER_CUTIN_MS,
       kind: 'supporter'
     };
   }
-  if (list.some((e) => e?.kind === 'attack' || e?.kind === 'ko')) {
+  const atkSummary = summarizeAttackEvents(list);
+  const hasKo = list.some((e) => e?.kind === 'ko');
+  if (atkSummary || hasKo) {
+    const dmg = atkSummary ? Math.max(atkSummary.damage, atkSummary.totalDamage || 0) : 60;
+    const isKo = Boolean(atkSummary?.isKo || hasKo);
+    const visualMs = getMoveDurationMs(dmg, isKo, { animMode, reducedMotion });
     return {
       aiLead: 520,
-      aiStep: 1080,
-      handoff: actorSide === 0 ? 840 : 0,
+      aiStep: visualMs + 160,
+      handoff: actorSide === 0 ? Math.max(1020, visualMs - 60) : 0,
+      visualMs,
       kind: 'attack'
     };
   }
   if (list.some((e) => e?.kind === 'trainer' && e?.subType === 'stadium')) {
     return {
       aiLead: 520,
-      aiStep: 940,
-      handoff: actorSide === 0 ? 640 : 0,
+      aiStep: 1000,
+      handoff: actorSide === 0 ? 680 : 0,
+      visualMs: 920,
       kind: 'stadium'
     };
   }
   if (list.some((e) => e?.kind === 'trainer' || e?.kind === 'play_basic' || e?.kind === 'evolve' || e?.kind === 'retreat' || e?.kind === 'ability' || e?.kind === 'stadium_use')) {
     return {
       aiLead: 500,
-      aiStep: 780,
-      handoff: actorSide === 0 ? 380 : 0,
+      aiStep: 820,
+      handoff: actorSide === 0 ? 400 : 0,
+      visualMs: 760,
       kind: 'action'
     };
   }
   if (list.some((e) => e?.kind === 'energy' || e?.kind === 'heal')) {
     return {
       aiLead: 480,
-      aiStep: 680,
-      handoff: actorSide === 0 ? 300 : 0,
+      aiStep: 700,
+      handoff: actorSide === 0 ? 320 : 0,
+      visualMs: 680,
       kind: 'energy'
     };
   }
@@ -65,6 +122,7 @@ export function getActionPace(events, { actorSide = 1, animMode = 'anim', reduce
     aiLead: 500,
     aiStep: 580,
     handoff: 0,
+    visualMs: 0,
     kind: 'idle'
   };
 }
@@ -88,13 +146,32 @@ function actionStampFor(ev) {
 
 export function pickFeaturedEvent(events) {
   const list = Array.isArray(events) ? events : [];
-  const prio = ['supporter', 'trainer', 'evolve', 'play_basic', 'ability', 'stadium_use', 'retreat', 'energy'];
+  const prio = ['supporter', 'attack', 'trainer', 'evolve', 'play_basic', 'ability', 'stadium_use', 'retreat', 'energy'];
   for (const kind of prio) {
+    if (kind === 'attack') {
+      const atk = summarizeAttackEvents(list);
+      if (atk) return atk;
+      continue;
+    }
     const found = list.find((e) => e?.kind === kind);
     if (found) return found;
   }
   return null;
 }
+
+const MOVE_ENERGY_COLORS = {
+  grass:     { bar: '#16a34a', rim: '#86efac', deep: '#14532d' },
+  fire:      { bar: '#ea580c', rim: '#fde047', deep: '#7c2d12' },
+  water:     { bar: '#0284c7', rim: '#bae6fd', deep: '#0c4a6e' },
+  lightning: { bar: '#ca8a04', rim: '#fef08a', deep: '#422006' },
+  psychic:   { bar: '#9333ea', rim: '#f3e8ff', deep: '#3b0764' },
+  fairy:     { bar: '#db2777', rim: '#fce7f3', deep: '#831843' },
+  fighting:  { bar: '#c2410c', rim: '#fed7aa', deep: '#431407' },
+  darkness:  { bar: '#6d28d9', rim: '#e9d5ff', deep: '#1e1b4b' },
+  metal:     { bar: '#b45309', rim: '#fef3c7', deep: '#451a03' },
+  dragon:    { bar: '#b45309', rim: '#fef08a', deep: '#1e3a8a' },
+  colorless: { bar: '#d62828', rim: '#ffffff', deep: '#141414' }
+};
 
 export function createPlayCutinController() {
   let supporterMap = {};
@@ -131,7 +208,7 @@ export function createPlayCutinController() {
     }
   }
 
-  function showSupporterCutin(ev, card, durationMs = 1040) {
+  function showSupporterCutin(ev, card, durationMs = SUPPORTER_CUTIN_MS) {
     const root = ensureLayer();
     if (!root) return;
     if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
@@ -187,12 +264,69 @@ export function createPlayCutinController() {
     }, durationMs + 40);
   }
 
-  function showActionToast(ev, card, durationMs = 740) {
+  function showMoveCutin(ev, card, { durationMs = 1280, spriteMap = null } = {}) {
+    const root = ensureLayer();
+    if (!root) return;
+    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+
+    const side = Number(ev.attackerSide ?? ev.side ?? 1) === 0 ? 0 : 1;
+    const sideCls = side === 0 ? 'is-me' : 'is-ai';
+    const eKey = String(ev.energyType || 'colorless').toLowerCase();
+    const palette = MOVE_ENERGY_COLORS[eKey] || MOVE_ENERGY_COLORS.colorless;
+    const rawDmg = Math.max(0, Number(ev.totalDamage ?? ev.damage) || 0);
+    const tierCls = rawDmg >= 120 ? 'tier-max' : (rawDmg >= 60 ? 'tier-heavy' : 'tier-light');
+    const atkName = String(ev.attackerName || card?.name || '');
+    const moveName = String(ev.moveName || '招式');
+    const slug = card ? getPokemonSpriteSlug(card, spriteMap) : (atkName ? getPokemonSpriteSlug(atkName, spriteMap) : '');
+    const spriteUrl = slug ? getPokemonSpriteUrl(slug) : '';
+    const spriteHtml = spriteUrl
+      ? `<div class="cutin-move-sprite-box"><img class="cutin-move-sprite" src="${esc(spriteUrl)}" alt="" decoding="sync"></div>`
+      : (card
+          ? `<div class="cutin-move-sprite-box is-card-fallback">${renderCardImgTag(card, 'cutin-move-card-img', { eager: true, alt: atkName })}</div>`
+          : '');
+    const dmgHtml = rawDmg > 0
+      ? `<span class="cutin-move-dmg">${Math.round(rawDmg)}</span>`
+      : '';
+    const koHtml = ev.isKo
+      ? '<span class="cutin-move-ko">KO</span>'
+      : '';
+    const runId = ++seq;
+    root.classList.add('is-active');
+    root.innerHTML = `
+      <div
+        class="cutin-move ${sideCls} ${tierCls}"
+        data-run="${runId}"
+        style="--move-ms:${durationMs}ms;--mv-bar:${palette.bar};--mv-rim:${palette.rim};--mv-deep:${palette.deep}"
+      >
+        <div class="cutin-move-stripe"></div>
+        ${spriteHtml}
+        <div class="cutin-move-body">
+          <span class="cutin-move-actor">
+            ${renderEnergyToken(eKey, 'sm')}
+            <span>${esc(atkName || (side === 0 ? '我方' : '對手'))}</span>
+          </span>
+          <strong class="cutin-move-title">${esc(moveName)}</strong>
+        </div>
+        ${(dmgHtml || koHtml) ? `<div class="cutin-move-power">${dmgHtml}${koHtml}</div>` : ''}
+        <div class="cutin-move-bar"><span class="cutin-move-bar-fill"></span></div>
+      </div>
+    `;
+    cutinTimer = setTimeout(() => {
+      if (root.querySelector(`[data-run="${runId}"]`)) {
+        root.innerHTML = '';
+        root.classList.remove('is-active');
+      }
+      cutinTimer = null;
+    }, durationMs + 40);
+  }
+
+  function showActionToast(ev, card, durationMs = 760) {
     const stamp = actionStampFor(ev);
     if (!stamp) return;
     const root = ensureLayer();
     if (!root) return;
-    // Never interrupt an active Supporter C-spot cut-in with a smaller toast.
+    // Never interrupt an active Supporter or Move cut-in with a smaller toast.
     if (cutinTimer) return;
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
 
@@ -237,7 +371,7 @@ export function createPlayCutinController() {
       const q = session?.fxQueue || [];
       lastFxId = q.length ? Number(q[q.length - 1].id || 0) : 0;
     },
-    processFxEvents(session, { actorSide = 1, animMode = 'anim', cardById = null } = {}) {
+    processFxEvents(session, { actorSide = 1, animMode = 'anim', cardById = null, spriteMap = null } = {}) {
       const reduced = prefersReducedMotion();
       if (!session) {
         clear();
@@ -265,11 +399,20 @@ export function createPlayCutinController() {
 
       const featured = pickFeaturedEvent(unseen);
       if (!featured) return pace;
-      const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
       if (featured.kind === 'supporter') {
-        showSupporterCutin(featured, card, 1040);
+        const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
+        showSupporterCutin(featured, card, SUPPORTER_CUTIN_MS);
+      } else if (featured.kind === 'attack') {
+        const card = featured.attackerCardId && cardById?.get ? cardById.get(featured.attackerCardId) : null;
+        const moveMs = getMoveDurationMs(
+          Math.max(featured.damage || 0, featured.totalDamage || 0),
+          Boolean(featured.isKo),
+          { animMode, reducedMotion: reduced }
+        );
+        showMoveCutin(featured, card, { durationMs: moveMs, spriteMap });
       } else {
-        showActionToast(featured, card, featured.kind === 'trainer' && featured.subType === 'stadium' ? 880 : 720);
+        const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
+        showActionToast(featured, card, featured.kind === 'trainer' && featured.subType === 'stadium' ? 920 : 760);
       }
       return pace;
     }

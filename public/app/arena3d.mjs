@@ -1,13 +1,16 @@
 // Pocket Lab 3D Arena Diorama & Elemental Attack VFX Engine
 
 import { ARENA_3D_THEMES, paintVenue, venuePreview } from './venues.mjs';
+import { getMoveDurationMs } from './play-cutin.mjs';
 export { ARENA_3D_THEMES };
 
 const VALID_THEME_IDS = new Set(ARENA_3D_THEMES.map((t) => t.id));
 
-export function attackImpactDelay(energyType) {
+export function attackImpactDelay(energyType, damage = 0) {
   const type = String(energyType || '').toLowerCase();
-  return type === 'psychic' || type === 'fairy' ? 440 : 120;
+  const base = type === 'psychic' || type === 'fairy' ? 460 : 180;
+  const bonus = Math.min(260, Math.round(Math.max(0, Number(damage) || 0) * 1.1));
+  return base + bonus;
 }
 
 const ENERGY_PALETTES = {
@@ -201,7 +204,40 @@ const VFX_SPRITE_FILES = {
   cb_energyorb: 'cb_energyorb.png',
   cb_godray: 'cb_godray.png',
   cb_shockburst: 'cb_shockburst.png',
-  cb_megalightning: 'cb_megalightning.png'
+  cb_megalightning: 'cb_megalightning.png',
+  cb_disc: 'cb_disc.png',
+  cb_cut: 'cb_cut.png',
+  cb_scratch: 'cb_scratch.png',
+  cb_bite: 'cb_bite.png',
+  cb_fang: 'cb_fang.png',
+  cb_drill: 'cb_drill.png',
+  cb_dashburst: 'cb_dashburst.png',
+  cb_explosion: 'cb_explosion.png',
+  cb_scorch: 'cb_scorch.png',
+  cb_cloudyfire: 'cb_cloudyfire.png',
+  cb_firewisp: 'cb_firewisp.png',
+  cb_waterjet_head: 'cb_waterjet_head.png',
+  cb_giantsplash: 'cb_giantsplash.png',
+  cb_boltsheet: 'cb_boltsheet.png',
+  cb_elec_yellow: 'cb_elec_yellow.png',
+  cb_razorleaf: 'cb_razorleaf.png',
+  cb_sprout: 'cb_sprout.png',
+  cb_iceshard: 'cb_iceshard.png',
+  cb_psyspiral: 'cb_psyspiral.png',
+  cb_psyring: 'cb_psyring.png',
+  cb_ooze: 'cb_ooze.png',
+  cb_xlring: 'cb_xlring.png',
+  cb_warblingring: 'cb_warblingring.png',
+  cb_bigsparkle: 'cb_bigsparkle.png',
+  cb_rainbow_sparkle: 'cb_rainbow_sparkle.png',
+  cb_wind: 'cb_wind.png',
+  cb_thunder_big: 'cb_thunder_big.png',
+  cb_psychicsend: 'cb_psychicsend.png',
+  cb_shuriken: 'cb_shuriken.png',
+  cb_pursuit: 'cb_pursuit.png',
+  cb_meteor: 'cb_meteor.png',
+  cb_wishstar: 'cb_wishstar.png',
+  cb_gust: 'cb_gust.png'
 };
 
 const vfxImgCache = new Map();
@@ -309,10 +345,10 @@ function drawSwordShieldContrastPool(ctx, x, y, radius, alpha, deepRgb = '12, 18
   if (alpha <= 0.01 || radius <= 2) return;
   ctx.save();
   ctx.globalCompositeOperation = 'source-over';
-  const g = ctx.createRadialGradient(x, y, radius * 0.06, x, y, radius);
-  g.addColorStop(0, `rgba(10, 14, 28, ${(alpha * 0.62).toFixed(3)})`);
-  g.addColorStop(0.38, `rgba(${deepRgb}, ${(alpha * 0.48).toFixed(3)})`);
-  g.addColorStop(0.72, `rgba(${midRgb}, ${(alpha * 0.24).toFixed(3)})`);
+  const g = ctx.createRadialGradient(x, y, radius * 0.08, x, y, radius);
+  g.addColorStop(0, `rgba(10, 14, 28, ${(alpha * 0.30).toFixed(3)})`);
+  g.addColorStop(0.42, `rgba(${deepRgb}, ${(alpha * 0.24).toFixed(3)})`);
+  g.addColorStop(0.75, `rgba(${midRgb}, ${(alpha * 0.14).toFixed(3)})`);
   g.addColorStop(1, 'rgba(0, 0, 0, 0)');
   ctx.fillStyle = g;
   ctx.beginPath();
@@ -449,17 +485,28 @@ function drawSwordShieldHitBurst(ctx, x, y, prog, mainRgb = '214, 40, 40', accen
 function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
   const type = String(ev.energyType || 'colorless').toLowerCase();
   const pal = ENERGY_PALETTES[type] || ENERGY_PALETTES.colorless;
-  const duration = type === 'psychic' || type === 'fairy'
-    ? 960
-    : (type === 'metal' || type === 'dragon' ? 880 : 780);
+  const dmg = Math.max(0, Number(ev.damage) || 0);
+  const isKo = Boolean(ev.isKo);
+  const scaledMs = getMoveDurationMs(dmg, isKo, { animMode: 'anim', reducedMotion: false });
+  const duration = Math.max(
+    scaledMs,
+    type === 'psychic' || type === 'fairy' ? 1240 : (type === 'metal' || type === 'dragon' ? 1160 : 1080)
+  );
+  const powerScale = clamp(0.84 + Math.min(200, dmg) / 180, 0.84, 1.50) + (isKo ? 0.16 : 0);
+  const footY = dst.y + (dst.h || 120) * 0.30;
+  const bodyY = dst.y - (dst.h || 120) * 0.06;
+  const srcBodyY = src.y - (src.h || 120) * 0.06;
 
   const fx = {
     kind: 'attack',
     element: type,
     pal,
-    src,
-    dst,
+    src: { ...src, bodyY: srcBodyY },
+    dst: { ...dst, bodyY, footY },
     benchPoints,
+    damage: dmg,
+    isKo,
+    powerScale,
     startMs,
     duration,
     particles: []
@@ -662,169 +709,174 @@ function buildAttackEffect(ev, src, dst, benchPoints, startMs) {
 
 function renderAttackEffect(ctx, fx, elapsedMs) {
   const t = clamp(elapsedMs / fx.duration, 0, 1);
-  const { element, src, dst } = fx;
+  const { element, src, dst, powerScale = 1, isKo = false } = fx;
+  const sc = powerScale;
+  const sx = src.x;
+  const sy = src.bodyY ?? src.y;
+  const dx = dst.x;
+  const dy = dst.bodyY ?? dst.y;
+  const fy = dst.footY ?? (dst.y + 34);
 
   ctx.save();
 
   if (element === 'fire') {
-    if (t < 0.48) {
-      const bt = easeOutCubic(clamp(t / 0.36, 0, 1));
-      const ba = 1 - clamp((t - 0.30) / 0.18, 0, 1);
+    if (t < 0.46) {
+      const bt = easeOutCubic(clamp(t / 0.34, 0, 1));
+      const ba = 1 - clamp((t - 0.28) / 0.18, 0, 1);
       drawContrastBeam(
         ctx,
-        src.x, src.y,
-        lerp(src.x, dst.x, 0.5), Math.min(src.y, dst.y) - 52,
-        lerp(src.x, dst.x, bt), lerp(src.y, dst.y, bt),
-        `rgba(127, 29, 29, ${(ba * 0.72).toFixed(3)})`,
-        `rgba(249, 115, 22, ${(ba * 0.92).toFixed(3)})`,
-        18, 8
+        sx, sy,
+        lerp(sx, dx, 0.5), Math.min(sy, dy) - 52,
+        lerp(sx, dx, bt), lerp(sy, dy, bt),
+        `rgba(127, 29, 29, ${(ba * 0.68).toFixed(3)})`,
+        `rgba(249, 115, 22, ${(ba * 0.94).toFixed(3)})`,
+        16 * sc, 7 * sc
       );
     }
     if (t >= 0.14) {
-      const it = clamp((t - 0.14) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, it, '234, 88, 12', '254, 240, 138', '127, 29, 29');
-      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', it, dst.x, dst.y + 12, 240, 146, { alpha: 1 - it * 0.55 });
-      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', it, dst.x, dst.y, 184, 184, { alpha: 1 - it * 0.35 });
+      const it = clamp((t - 0.14) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, it, '234, 88, 12', '254, 240, 138', '127, 29, 29');
+      drawSprite(ctx, 'cb_scorch', dx, fy, 148 * sc, 68 * sc, { alpha: (1 - it) * 0.44, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', it, dx, fy, 206 * sc, 112 * sc, { alpha: 1 - it * 0.55, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_explosion', 9, 'v', it, dx, dy, 168 * sc, 168 * sc, { alpha: 1 - it * 0.25, pixelated: true });
+      drawFlipbook(ctx, 'cb_cloudyfire', 10, 'h', it, dx, dy - 18 * sc, 164 * sc, 148 * sc, { alpha: (1 - it * 0.4) * 0.85, pixelated: true });
       if (it < 0.72) {
-        const sf = 1 - it / 0.72;
-        drawSpritePair(ctx, 'impact', dst.x, dst.y, 168 * (0.7 + it * 0.8), 156 * (0.7 + it * 0.8), { alpha: sf });
+        drawSpritePair(ctx, 'impact', dx, dy, 138 * sc * (0.72 + it * 0.55), 130 * sc * (0.72 + it * 0.55), { alpha: 1 - it / 0.72 });
       }
     }
     for (const p of fx.particles) {
       if (p.subkind === 'volley') {
-        const pt = clamp((t - p.delay) / 0.36, 0, 1);
+        const pt = clamp((t - p.delay) / 0.34, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
         const u = 1 - pt;
-        const ctrlX = lerp(src.x, dst.x, 0.5) + p.arcSide;
-        const ctrlY = Math.min(src.y, dst.y) - 58;
-        const px = u * u * src.x + 2 * u * pt * ctrlX + pt * pt * dst.x;
-        const py = u * u * src.y + 2 * u * pt * ctrlY + pt * pt * dst.y;
-        const s = p.size * 1.35 * (0.8 + pt * 0.4);
-        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * 10, alpha: 0.98 });
+        const ctrlX = lerp(sx, dx, 0.5) + p.arcSide;
+        const ctrlY = Math.min(sy, dy) - 56;
+        const px = u * u * sx + 2 * u * pt * ctrlX + pt * pt * dx;
+        const py = u * u * sy + 2 * u * pt * ctrlY + pt * pt * dy;
+        const s = p.size * 1.18 * sc * (0.8 + pt * 0.35);
+        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * 10, alpha: 0.96 });
       } else if (p.subkind === 'ember') {
         const pt = clamp((t - p.delay) / 0.68, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
-        const px = dst.x + p.vx * pt * 0.84;
-        const py = dst.y + p.vy * pt * 0.88;
-        const s = p.size * 1.35 * (1 - pt * 0.32);
-        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * p.spin, alpha: 1 - pt * 0.85 });
+        const px = dx + p.vx * pt * 0.84 * sc;
+        const py = dy + p.vy * pt * 0.88 * sc;
+        const s = p.size * 1.2 * (1 - pt * 0.30);
+        drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * p.spin, alpha: 1 - pt * 0.82 });
       }
     }
   } else if (element === 'water') {
-    if (t < 0.46) {
-      const bt = easeOutCubic(clamp(t / 0.36, 0, 1));
-      const ba = 1 - clamp((t - 0.28) / 0.18, 0, 1);
+    if (t < 0.44) {
+      const bt = easeOutCubic(clamp(t / 0.34, 0, 1));
+      const ba = 1 - clamp((t - 0.26) / 0.18, 0, 1);
+      const bx = lerp(sx, dx, bt);
+      const by = lerp(sy, dy, bt);
       drawContrastBeam(
         ctx,
-        src.x, src.y,
-        lerp(src.x, dst.x, 0.5), Math.min(src.y, dst.y) - 58,
-        lerp(src.x, dst.x, bt), lerp(src.y, dst.y, bt),
-        `rgba(12, 74, 110, ${(ba * 0.72).toFixed(3)})`,
+        sx, sy,
+        lerp(sx, dx, 0.5), Math.min(sy, dy) - 52,
+        bx, by,
+        `rgba(12, 74, 110, ${(ba * 0.68).toFixed(3)})`,
         `rgba(56, 189, 248, ${(ba * 0.95).toFixed(3)})`,
-        20, 9
+        18 * sc, 8 * sc
       );
+      drawFlipbook(ctx, 'cb_waterjet_head', 4, 'v', (t * 6) % 1, bx, by, 72 * sc, 72 * sc, {
+        rot: Math.atan2(dy - sy, dx - sx) + Math.PI * 0.5,
+        alpha: ba,
+        pixelated: true
+      });
     }
     if (t >= 0.14) {
-      const wt = clamp((t - 0.14) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, wt, '2, 132, 199', '224, 242, 254', '12, 74, 110');
-      drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', wt, dst.x, dst.y + 18, 224, 116, { alpha: 1 - wt * 0.45 });
-      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', wt, dst.x, dst.y + 12, 212, 128, { alpha: 1 - wt * 0.5 });
-      if (wt < 0.65) {
-        drawSpritePair(ctx, 'hitmarker', dst.x, dst.y, 148 * (0.75 + wt * 0.65), 148 * (0.75 + wt * 0.65), { alpha: 1 - wt / 0.65 });
-      }
+      const wt = clamp((t - 0.14) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, wt, '2, 132, 199', '224, 242, 254', '12, 74, 110');
+      drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', wt, dx, fy, 196 * sc, 94 * sc, { alpha: 1 - wt * 0.45, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_xlring', 8, 'h', wt, dx, fy, 182 * sc, 82 * sc, { alpha: 1 - wt * 0.48, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_giantsplash', 8, 'v', wt, dx, dy - 16 * sc, 132 * sc, 174 * sc, { alpha: 1 - wt * 0.32, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_shuriken', 4, 'h', (wt * 3.5) % 1, dx + Math.cos(wt * 8) * 18, dy + Math.sin(wt * 6) * 10, 82 * sc, 82 * sc, { rot: wt * 14, alpha: 1 - wt * 0.65, pixelated: true });
     }
     for (const p of fx.particles) {
       if (p.subkind === 'stream') {
-        const pt = clamp((t - p.delay) / 0.38, 0, 1);
+        const pt = clamp((t - p.delay) / 0.36, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
         const u = 1 - pt;
-        const ctrlX = lerp(src.x, dst.x, 0.5) + p.ctrlOff;
-        const ctrlY = Math.min(src.y, dst.y) - 64;
-        const px = u * u * src.x + 2 * u * pt * ctrlX + pt * pt * dst.x;
-        const py = u * u * src.y + 2 * u * pt * ctrlY + pt * pt * dst.y;
-        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.32, { rot: pt * 8, alpha: 0.96 });
+        const ctrlX = lerp(sx, dx, 0.5) + p.ctrlOff;
+        const ctrlY = Math.min(sy, dy) - 60;
+        const px = u * u * sx + 2 * u * pt * ctrlX + pt * pt * dx;
+        const py = u * u * sy + 2 * u * pt * ctrlY + pt * pt * dy;
+        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.15 * sc, p.size * 1.15 * sc, { rot: pt * 8, alpha: 0.96 });
       } else if (p.subkind === 'splash') {
         const pt = clamp((t - p.delay) / 0.68, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
-        const px = dst.x + p.vx * pt * 0.84;
-        const py = dst.y + p.vy * pt * 0.82 + pt * pt * 98;
-        const s = p.size * 1.32 * (1 - pt * 0.28);
+        const px = dx + p.vx * pt * 0.84 * sc;
+        const py = dy + p.vy * pt * 0.82 * sc + pt * pt * 94;
+        const s = p.size * 1.16 * (1 - pt * 0.28);
         drawSpritePair(ctx, p.sprite, px, py, s, s, { rot: pt * 6, alpha: 1 - pt * 0.85 });
       }
     }
   } else if (element === 'lightning') {
     if (t >= 0.04) {
-      const lt = clamp((t - 0.04) / 0.74, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, lt, '234, 179, 8', '254, 249, 195', '30, 27, 75');
-      drawSpritePair(ctx, 'electroball', dst.x, dst.y, 166 * (0.65 + lt * 0.55), 166 * (0.65 + lt * 0.55), {
-        rot: t * 14,
-        alpha: 1 - lt * 0.75
+      const lt = clamp((t - 0.04) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, lt, '234, 179, 8', '254, 249, 195', '30, 27, 75');
+      drawFlipbookPair(ctx, 'cb_elec_yellow', 6, 'v', (lt * 2.4) % 1, dx, dy, 166 * sc, 166 * sc, { alpha: 1 - lt * 0.42, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', lt, dx, dy, 162 * sc, 162 * sc, { alpha: 1 - lt * 0.45, pixelated: true });
+      drawSprite(ctx, 'cb_thunder_big', dx, Math.max(96, dy - 78 * sc), 178 * sc, 132 * sc, {
+        alpha: lt < 0.72 ? (Math.sin(lt * 46) > -0.4 ? 0.95 : 0.45) : (1 - lt) / 0.28,
+        pixelated: true
       });
-      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', lt, dst.x, dst.y, 192, 192, { alpha: 1 - lt * 0.5 });
     }
     for (const p of fx.particles) {
       if (p.subkind === 'bolt') {
-        const bt = clamp((t - p.delay) / 0.54, 0, 1);
+        const bt = clamp((t - p.delay) / 0.56, 0, 1);
         if (bt <= 0 || bt >= 1) continue;
-        const flicker = bt < 0.7 ? (Math.sin(bt * 58) > -0.45 ? 1 : 0.45) : (1 - bt) / 0.3;
-        const bx = dst.x + p.xOff;
-        const by = dst.y - 88 * p.scale;
-        drawContrastBeam(
-          ctx,
-          bx - 12 * p.flip, Math.max(48, by - 84),
-          bx + 24 * p.flip, by - 4,
-          bx, dst.y + 8,
-          `rgba(30, 27, 75, ${(flicker * 0.78).toFixed(3)})`,
-          `rgba(250, 204, 21, ${(flicker * 0.96).toFixed(3)})`,
-          11 * p.scale, 5 * p.scale
-        );
-        drawSpritePair(ctx, 'lightning', bx, by, 126 * p.scale, 245 * p.scale, {
-          alpha: flicker,
-          scaleX: p.flip
+        const flicker = bt < 0.7 ? (Math.sin(bt * 58) > -0.45 ? 1 : 0.42) : (1 - bt) / 0.3;
+        const bx = dx + p.xOff;
+        const by = Math.max(82, dy - 80 * p.scale * sc);
+        drawFlipbookPair(ctx, 'cb_boltsheet', 2, 'h', (bt * 8) % 1, bx, by, 128 * p.scale * sc, 148 * p.scale * sc, {
+          alpha: flicker * 0.92,
+          scaleX: p.flip,
+          pixelated: true
         });
-        drawSpritePair(ctx, 'cb_megalightning', bx, dst.y - 82 * p.scale, 26 * p.scale, 224 * p.scale, {
-          alpha: flicker * 0.94,
+        drawSpritePair(ctx, 'cb_megalightning', bx, Math.max(96, dy - 78 * p.scale * sc), 24 * p.scale, 198 * p.scale * sc, {
+          alpha: flicker * 0.9,
           pixelated: true
         });
       } else if (p.subkind === 'spark') {
         const pt = clamp((t - p.delay) / 0.65, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
-        const px = dst.x + p.vx * pt * 0.78;
-        const py = dst.y + p.vy * pt * 0.78;
-        drawSpritePair(ctx, 'shine', px, py, p.size * 1.35, p.size * 1.65, { rot: pt * 8, alpha: 1 - pt * 0.8 });
+        const px = dx + p.vx * pt * 0.78 * sc;
+        const py = dy + p.vy * pt * 0.78 * sc;
+        drawFlipbookPair(ctx, 'cb_bigsparkle', 6, 'v', pt, px, py, p.size * 1.45, p.size * 1.45, { alpha: 1 - pt * 0.78, pixelated: true });
       }
     }
   } else if (element === 'grass') {
     if (t >= 0.12) {
-      const gt = clamp((t - 0.12) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, gt, '22, 163, 74', '240, 253, 244', '20, 83, 45');
-      drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', gt, dst.x, dst.y + 10, 224, 134, { alpha: 1 - gt * 0.55 });
-      if (gt < 0.65) {
-        drawSpritePair(ctx, 'impact', dst.x, dst.y, 152, 142, { alpha: 1 - gt / 0.65 });
-      }
+      const gt = clamp((t - 0.12) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, gt, '22, 163, 74', '240, 253, 244', '20, 83, 45');
+      drawFlipbookPair(ctx, 'cb_xlring', 8, 'h', gt, dx, fy, 186 * sc, 88 * sc, { alpha: 1 - gt * 0.52, pixelated: true });
+      drawFlipbook(ctx, 'cb_sprout', 6, 'h', gt, dx, fy - 14, 118 * sc, 108 * sc, { alpha: 1 - gt * 0.35, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_razorleaf', 8, 'v', (gt * 2.5) % 1, dx, dy, 128 * sc, 128 * sc, { rot: gt * 9, alpha: 1 - gt * 0.4, pixelated: true });
     }
-    const travel = easeOutCubic(clamp(t / 0.36, 0, 1));
-    if (t < 0.44) {
-      const oa = 1 - clamp((t - 0.28) / 0.16, 0, 1);
-      const ex = lerp(src.x, dst.x, travel);
-      const ey = lerp(src.y, dst.y, travel) - Math.sin(travel * Math.PI) * 44;
-      drawSpritePair(ctx, 'energyball', ex, ey, 94, 94, { rot: t * 12, alpha: oa });
+    const travel = easeOutCubic(clamp(t / 0.34, 0, 1));
+    if (t < 0.42) {
+      const oa = 1 - clamp((t - 0.26) / 0.16, 0, 1);
+      const ex = lerp(sx, dx, travel);
+      const ey = lerp(sy, dy, travel) - Math.sin(travel * Math.PI) * 42;
+      drawSpritePair(ctx, 'energyball', ex, ey, 84 * sc, 84 * sc, { rot: t * 12, alpha: oa });
     }
     for (const p of fx.particles) {
       const pt = clamp((t - p.delay) / 0.84, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
       const ang = p.baseAngle + pt * p.spin;
-      const rad = p.radius * (0.5 + easeOutCubic(pt) * 1.05);
-      const px = dst.x + Math.cos(ang) * rad;
-      const py = dst.y + p.heightOff - pt * 58 + Math.sin(ang) * rad * 0.38;
-      drawSprite(ctx, p.sprite, px, py, p.size * 1.38, p.size * 1.38, {
+      const rad = p.radius * sc * (0.48 + easeOutCubic(pt) * 0.96);
+      const px = dx + Math.cos(ang) * rad;
+      const py = dy + p.heightOff - pt * 52 + Math.sin(ang) * rad * 0.36;
+      drawSprite(ctx, p.sprite, px, py, p.size * 1.24, p.size * 1.24, {
         rot: ang + pt * 5,
         alpha: 1 - clamp((pt - 0.6) / 0.4, 0, 1)
       });
     }
   } else if (element === 'psychic' || element === 'fairy') {
-    const moonHomeX = src.x;
-    const moonHomeY = src.y - 36;
+    const moonHomeX = sx;
+    const moonHomeY = sy - 32;
     if (t < 0.46) {
       for (const p of fx.particles) {
         if (p.subkind !== 'gather') continue;
@@ -833,188 +885,178 @@ function renderAttackEffect(ctx, fx, elapsedMs) {
         const u = 1 - gt;
         const px = u * u * p.ox + 2 * u * gt * p.ctrlX + gt * gt * moonHomeX;
         const py = u * u * p.oy + 2 * u * gt * p.ctrlY + gt * gt * moonHomeY;
-        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.32, { rot: gt * 9, alpha: 0.96 });
+        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.18, p.size * 1.18, { rot: gt * 9, alpha: 0.92 });
       }
     }
-    if (t < 0.60) {
-      let mx = moonHomeX;
-      let my = moonHomeY;
-      let mr = 54 + easeOutCubic(clamp(t / 0.34, 0, 1)) * 72;
-      if (t >= 0.34) {
-        const lf = easeInOutQuad((t - 0.34) / 0.24);
-        mx = lerp(moonHomeX, dst.x, lf);
-        my = lerp(moonHomeY, dst.y, lf) - Math.sin(lf * Math.PI) * 42;
-        mr = lerp(124, 146, lf);
+    if (t < 0.56) {
+      const lf = t >= 0.32 ? easeInOutQuad((t - 0.32) / 0.24) : 0;
+      const mx = lerp(moonHomeX, dx, lf);
+      const my = lerp(moonHomeY, dy, lf) - Math.sin(lf * Math.PI) * 38;
+      drawFlipbookPair(ctx, 'cb_psychicsend', 24, 'h', clamp(t / 0.56, 0, 1), mx, my, 128 * sc, 128 * sc, { alpha: 0.94, pixelated: true });
+      if (element === 'fairy') {
+        drawSpritePair(ctx, 'cb_rainbow_sparkle', mx, my, 88 * sc, 56 * sc, { alpha: 0.9, pixelated: true });
       }
-      drawSwordShieldContrastPool(ctx, mx, my, mr * 1.05, 0.72, '59, 7, 100', '192, 132, 252');
-      drawSpritePair(ctx, 'mistball', mx, my, mr * 1.24, mr * 1.24, { rot: -t * 6, alpha: 0.92 });
-      drawSpritePair(ctx, 'moon', mx, my, mr, mr, { rot: t * 3.5, alpha: 0.98 });
     }
-    if (t >= 0.46) {
-      const dt = clamp((t - 0.46) / 0.54, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, dt, '168, 85, 247', '254, 240, 138', '59, 7, 100');
-      drawFlipbookPair(ctx, 'cb_psychichit', 22, 'h', dt, dst.x, dst.y, 212, 212, { alpha: 1 - dt * 0.25 });
-      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', dt, dst.x, dst.y, 186, 186, { alpha: 1 - dt * 0.45 });
+    if (t >= 0.42) {
+      const dt = clamp((t - 0.42) / 0.58, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, dt, '168, 85, 247', '254, 240, 138', '59, 7, 100');
+      drawFlipbookPair(ctx, 'cb_psyspiral', 8, 'h', dt, dx, dy, 178 * sc, 178 * sc, { rot: dt * 2.5, alpha: 1 - dt * 0.25, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_psyring', 9, 'h', dt, dx, fy, 184 * sc, 94 * sc, { alpha: 1 - dt * 0.38, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_psychichit', 22, 'h', dt, dx, dy, 188 * sc, 188 * sc, { alpha: 1 - dt * 0.22, pixelated: true });
       for (const p of fx.particles) {
         if (p.subkind !== 'burst') continue;
-        const px = dst.x + p.vx * dt * 0.85;
-        const py = dst.y + p.vy * dt * 0.85;
-        drawSpritePair(ctx, p.sprite, px, py, p.size * 1.32, p.size * 1.48, { rot: dt * 7, alpha: 1 - dt * 0.8 });
+        const px = dx + p.vx * dt * 0.85 * sc;
+        const py = dy + p.vy * dt * 0.85 * sc;
+        drawFlipbookPair(ctx, 'cb_wishstar', 2, 'v', (dt * 4) % 1, px, py, p.size * 1.18, p.size * 1.18, { rot: dt * 6, alpha: 1 - dt * 0.8, pixelated: true });
       }
     }
   } else if (element === 'darkness') {
     const travel = easeOutCubic(clamp(t / 0.34, 0, 1));
     if (t < 0.38) {
-      const ox = lerp(src.x, dst.x, travel);
-      const oy = lerp(src.y, dst.y, travel) - Math.sin(travel * Math.PI) * 36;
-      drawSpritePair(ctx, 'shadowball', ox, oy, 106, 106, { rot: -t * 12, alpha: 1 - clamp((t - 0.24) / 0.14, 0, 1) });
+      const ox = lerp(sx, dx, travel);
+      const oy = lerp(sy, dy, travel) - Math.sin(travel * Math.PI) * 32;
+      drawSpritePair(ctx, 'shadowball', ox, oy, 92 * sc, 92 * sc, { rot: -t * 12, alpha: 1 - clamp((t - 0.24) / 0.14, 0, 1) });
     }
     if (t >= 0.14) {
-      const st = clamp((t - 0.14) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, st, '147, 51, 234', '243, 232, 255', '30, 27, 75');
-      drawFlipbookPair(ctx, 'cb_shadowimpact', 8, 'h', st, dst.x, dst.y, 206, 206, { alpha: 1 - st * 0.35 });
+      const st = clamp((t - 0.14) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, st, '147, 51, 234', '243, 232, 255', '30, 27, 75');
+      drawFlipbookPair(ctx, 'cb_pursuit', 10, 'h', st, dx, dy, 184 * sc, 136 * sc, { alpha: 1 - st * 0.35, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_shadowimpact', 8, 'h', st, dx, dy, 190 * sc, 190 * sc, { alpha: 1 - st * 0.32, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_bite', 10, 'v', clamp(st * 1.4, 0, 1), dx, dy, 148 * sc, 148 * sc, { alpha: 1 - st * 0.48, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_ooze', 7, 'v', st, dx, fy - 12, 132 * sc, 118 * sc, { alpha: 1 - st * 0.55, pixelated: true });
       if (st < 0.62) {
         const sl = clamp(st / 0.50, 0, 1);
-        drawFlipbookPair(ctx, 'cb_slash', 5, 'v', sl, dst.x, dst.y, 196, 196, { rot: -0.45, alpha: 1 - sl * 0.35 });
-        drawSprite(ctx, 'leftclaw', dst.x - 16 + sl * 24, dst.y - 12 + sl * 20, 114, 152, { alpha: 1 - sl * 0.85, rot: -0.25 });
-        drawSprite(ctx, 'rightclaw', dst.x + 16 - sl * 24, dst.y - 12 + sl * 20, 114, 152, { alpha: 1 - sl * 0.85, rot: 0.25 });
+        drawFlipbookPair(ctx, 'cb_cut', 7, 'v', sl, dx, dy, 178 * sc, 178 * sc, { rot: -0.42, alpha: 1 - sl * 0.32, pixelated: true });
       }
       for (const p of fx.particles) {
         const pt = clamp((t - p.delay) / 0.68, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
-        drawSprite(ctx, p.sprite, dst.x + p.vx * pt * 0.82, dst.y + p.vy * pt * 0.82, p.size * 1.32, p.size * 1.32, {
+        drawSprite(ctx, p.sprite, dx + p.vx * pt * 0.82 * sc, dy + p.vy * pt * 0.82 * sc, p.size * 1.18, p.size * 1.18, {
           rot: pt * 7,
-          alpha: 1 - pt * 0.85
+          alpha: 1 - pt * 0.84
         });
       }
     }
   } else if (element === 'fighting') {
     if (t >= 0.12) {
-      const ft = clamp((t - 0.12) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, ft, '234, 88, 12', '254, 215, 170', '124, 45, 18');
-      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', ft, dst.x, dst.y + 18, 256, 148, { alpha: 1 - ft * 0.45 });
-      drawFlipbook(ctx, 'cb_bigfist', 9, 'h', clamp(ft * 1.25, 0, 1), dst.x, dst.y - 6, 168, 168, { alpha: 1 - ft * 0.85 });
-      if (ft < 0.65) {
-        drawSpritePair(ctx, 'impact', dst.x, dst.y, 158, 148, { alpha: 1 - ft / 0.65 });
-      }
+      const ft = clamp((t - 0.12) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, ft, '234, 88, 12', '254, 215, 170', '124, 45, 18');
+      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', ft, dx, fy, 224 * sc, 114 * sc, { alpha: 1 - ft * 0.42, pixelated: true });
+      drawFlipbook(ctx, 'cb_dashburst', 5, 'h', clamp(ft * 1.4, 0, 1), dx, dy, 198 * sc, 142 * sc, { alpha: 1 - ft * 0.55, pixelated: true });
+      drawFlipbook(ctx, 'cb_bigfist', 9, 'h', clamp(ft * 1.25, 0, 1), dx, dy - 8, 152 * sc, 152 * sc, { alpha: 1 - ft * 0.72, pixelated: true });
     }
     for (const p of fx.particles) {
       if (p.subkind === 'punch') {
         const pt = clamp((t - p.delay) / 0.30, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
         const pop = Math.sin(pt * Math.PI);
-        drawSprite(ctx, 'fist', dst.x + p.ox, dst.y + p.oy, p.size * 1.35 * (0.75 + pop * 0.45), p.size * 1.35 * (0.75 + pop * 0.45), {
+        drawSprite(ctx, 'fist', dx + p.ox * sc, dy + p.oy * sc, p.size * 1.18 * sc * (0.78 + pop * 0.4), p.size * 1.18 * sc * (0.78 + pop * 0.4), {
           rot: p.rot,
           alpha: pop
         });
       } else if (p.subkind === 'rock') {
         const pt = clamp((t - p.delay) / 0.68, 0, 1);
         if (pt <= 0 || pt >= 1) continue;
-        const px = dst.x + p.vx * pt * 0.82;
-        const py = dst.y + p.vy * pt * 0.82 + pt * pt * 195;
-        drawSprite(ctx, p.sprite, px, py, p.size * 1.34, p.size * 1.54, {
+        const px = dx + p.vx * pt * 0.82 * sc;
+        const py = dy + p.vy * pt * 0.82 * sc + pt * pt * 185;
+        drawSprite(ctx, p.sprite, px, py, p.size * 1.2, p.size * 1.38, {
           rot: p.rot + p.vRot * pt,
           alpha: 1 - clamp((pt - 0.6) / 0.4, 0, 1)
         });
       }
     }
   } else if (element === 'metal') {
-    // Sword & Shield Behemoth Blade X-cleave + golden-crimson steel sparks
     if (t >= 0.14) {
-      const mt = clamp((t - 0.14) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, mt, '214, 40, 40', '254, 240, 138', '15, 23, 42');
-      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', mt, dst.x, dst.y, 198, 198, { alpha: 1 - mt * 0.45 });
-      drawSpritePair(ctx, 'shine', dst.x, dst.y, 152 * (0.65 + mt * 0.7), 184 * (0.65 + mt * 0.7), { rot: mt * 3.2, alpha: 1 - mt * 0.65 });
+      const mt = clamp((t - 0.14) / 0.80, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, mt, '214, 40, 40', '254, 240, 138', '15, 23, 42');
+      drawFlipbookPair(ctx, 'cb_xlring', 8, 'h', mt, dx, fy, 198 * sc, 94 * sc, { alpha: 1 - mt * 0.45, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', mt, dx, dy, 174 * sc, 174 * sc, { alpha: 1 - mt * 0.4, pixelated: true });
     }
     if (t >= 0.05 && t < 0.72) {
       const st = clamp((t - 0.05) / 0.56, 0, 1);
       const ease = easeOutCubic(st);
       const a = Math.sin(st * Math.PI);
-      const sOff = lerp(-76, 56, ease);
-      // High-contrast Sword & Shield tapered X-cleave crescent blades
+      const span = 122 * sc;
       drawTaperedSlashArc(
         ctx,
-        dst.x - 132, dst.y - 102,
-        lerp(dst.x - 132, dst.x + 132, ease), lerp(dst.y - 102, dst.y + 102, ease),
-        -18, 17,
-        'rgba(15, 23, 42, 0.92)',
+        dx - span, dy - span * 0.76,
+        lerp(dx - span, dx + span, ease), lerp(dy - span * 0.76, dy + span * 0.76, ease),
+        -16, 15 * sc,
+        'rgba(15, 23, 42, 0.9)',
         '#dc2626',
         '#ffffff',
         a
       );
       drawTaperedSlashArc(
         ctx,
-        dst.x + 132, dst.y - 102,
-        lerp(dst.x + 132, dst.x - 132, ease), lerp(dst.y - 102, dst.y + 102, ease),
-        18, 17,
-        'rgba(15, 23, 42, 0.92)',
+        dx + span, dy - span * 0.76,
+        lerp(dx + span, dx - span, ease), lerp(dy - span * 0.76, dy + span * 0.76, ease),
+        16, 15 * sc,
+        'rgba(15, 23, 42, 0.9)',
         '#f59e0b',
         '#fef9c3',
         a
       );
-      drawSpritePair(ctx, 'sword', dst.x + sOff, dst.y - 46 + sOff * 0.55, 82, 168, { rot: -0.78, alpha: a });
-      drawSpritePair(ctx, 'sword', dst.x - sOff, dst.y - 46 + sOff * 0.55, 82, 168, { rot: 0.78, alpha: a });
-      drawSpritePair(ctx, 'leftslash', dst.x, dst.y, 166 * (0.75 + st * 0.45), 166 * (0.75 + st * 0.45), { alpha: a });
-      drawSpritePair(ctx, 'rightslash', dst.x, dst.y, 166 * (0.75 + st * 0.45), 166 * (0.75 + st * 0.45), { alpha: a });
-      drawFlipbookPair(ctx, 'cb_slash', 5, 'v', st, dst.x, dst.y, 206, 206, { rot: -0.55, alpha: a });
+      drawFlipbookPair(ctx, 'cb_cut', 7, 'v', st, dx, dy, 186 * sc, 186 * sc, { rot: -0.5, alpha: a, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_scratch', 7, 'v', st, dx, dy, 186 * sc, 186 * sc, { rot: 0.5, alpha: a * 0.9, pixelated: true });
     }
     for (const p of fx.particles) {
       const pt = clamp((t - p.delay) / 0.65, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
-      drawSpritePair(ctx, 'shine', dst.x + p.vx * pt * 0.82, dst.y + p.vy * pt * 0.82, p.size * 1.36, p.size * 1.62, {
-        rot: p.rot + pt * 5,
-        alpha: 1 - pt * 0.78
+      drawFlipbookPair(ctx, 'cb_bigsparkle', 6, 'v', pt, dx + p.vx * pt * 0.82 * sc, dy + p.vy * pt * 0.82 * sc, p.size * 1.4, p.size * 1.4, {
+        alpha: 1 - pt * 0.78,
+        pixelated: true
       });
     }
   } else if (element === 'dragon') {
-    // Draco Meteor descending cerulean & crimson dragonfire barrage
     if (t >= 0.16) {
-      const dt = clamp((t - 0.16) / 0.76, 0, 1);
-      drawSwordShieldHitBurst(ctx, dst.x, dst.y, dt, '14, 165, 233', '254, 240, 138', '15, 23, 42');
-      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', dt, dst.x, dst.y + 16, 240, 140, { alpha: 1 - dt * 0.45 });
-      drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', dt, dst.x, dst.y, 192, 192, { alpha: 1 - dt * 0.45 });
-      if (dt < 0.62) {
-        drawSpritePair(ctx, 'impact', dst.x, dst.y, 166, 156, { alpha: 1 - dt / 0.62 });
-      }
+      const dt = clamp((t - 0.16) / 0.78, 0, 1);
+      drawSwordShieldHitBurst(ctx, dx, dy, dt, '14, 165, 233', '254, 240, 138', '15, 23, 42');
+      drawSprite(ctx, 'cb_scorch', dx, fy, 158 * sc, 72 * sc, { alpha: (1 - dt) * 0.46, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_groundquake', 10, 'h', dt, dx, fy, 218 * sc, 114 * sc, { alpha: 1 - dt * 0.45, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_wind', 27, 'h', dt, dx, dy, 198 * sc, 152 * sc, { alpha: 1 - dt * 0.35, pixelated: true });
+      drawFlipbookPair(ctx, 'cb_explosion', 9, 'v', dt, dx, dy, 174 * sc, 174 * sc, { alpha: 1 - dt * 0.25, pixelated: true });
     }
     for (const p of fx.particles) {
-      const pt = clamp((t - p.delay) / 0.44, 0, 1);
-      if (pt <= 0) continue;
-      if (pt < 1) {
-        const q = easeInOutQuad(pt);
-        const mx = lerp(p.startX, p.endX, q);
-        const my = lerp(p.startY, p.endY, q);
-        drawContrastBeam(
-          ctx,
-          p.startX, p.startY,
-          lerp(p.startX, mx, 0.5), lerp(p.startY, my, 0.5),
-          mx, my,
-          'rgba(15, 23, 42, 0.72)',
-          'rgba(56, 189, 248, 0.92)',
-          12, 5
-        );
-        drawSpritePair(ctx, p.sprite, mx, my, p.size * 1.32, p.size * 1.32, { rot: pt * 12, alpha: 0.98 });
-      }
+      const pt = clamp((t - p.delay) / 0.42, 0, 1);
+      if (pt <= 0 || pt >= 1) continue;
+      const q = easeInOutQuad(pt);
+      const startX = p.startX;
+      const startY = Math.max(24, p.startY);
+      const mx = lerp(startX, p.endX, q);
+      const my = lerp(startY, p.endY - 12, q);
+      drawContrastBeam(
+        ctx,
+        startX, startY,
+        lerp(startX, mx, 0.5), lerp(startY, my, 0.5),
+        mx, my,
+        'rgba(15, 23, 42, 0.65)',
+        'rgba(56, 189, 248, 0.92)',
+        11 * sc, 4.5 * sc
+      );
+      drawSpritePair(ctx, 'cb_meteor', mx, my, p.size * 1.18 * sc, p.size * 1.18 * sc, { rot: pt * 8, alpha: 0.98, pixelated: true });
     }
   } else {
-    // Colorless: Sword & Shield kinetic flash strike
-    const kt = clamp(t / 0.76, 0, 1);
-    drawSwordShieldHitBurst(ctx, dst.x, dst.y, kt, '214, 40, 40', '255, 255, 255', '15, 23, 42');
-    drawFlipbookPair(ctx, 'cb_hit', 5, 'v', clamp(kt * 1.35, 0, 1), dst.x, dst.y, 174, 174, { alpha: 1 - kt * 0.5 });
-    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', kt, dst.x, dst.y + 10, 224, 134, { alpha: 1 - kt * 0.5 });
-    if (kt < 0.65) {
-      const sa = 1 - kt / 0.65;
-      drawSpritePair(ctx, 'hitmarker', dst.x, dst.y, 154 * (0.7 + kt * 0.65), 154 * (0.7 + kt * 0.65), { alpha: sa });
-      drawSpritePair(ctx, 'impact', dst.x, dst.y, 148, 142, { alpha: sa * 0.9 });
-    }
+    const kt = clamp(t / 0.80, 0, 1);
+    drawSwordShieldHitBurst(ctx, dx, dy, kt, '214, 40, 40', '255, 255, 255', '15, 23, 42');
+    drawFlipbook(ctx, 'cb_dashburst', 5, 'h', clamp(kt * 1.4, 0, 1), dx, dy, 188 * sc, 134 * sc, { alpha: 1 - kt * 0.55, pixelated: true });
+    drawFlipbookPair(ctx, 'cb_hit', 5, 'v', clamp(kt * 1.35, 0, 1), dx, dy, 162 * sc, 162 * sc, { alpha: 1 - kt * 0.45, pixelated: true });
+    drawFlipbookPair(ctx, 'cb_warblingring', 24, 'h', kt, dx, fy, 198 * sc, 94 * sc, { alpha: 1 - kt * 0.48, pixelated: true });
+    drawFlipbookPair(ctx, 'cb_scratch', 7, 'v', clamp(kt * 1.3, 0, 1), dx, dy, 154 * sc, 154 * sc, { rot: -0.35, alpha: 1 - kt * 0.42, pixelated: true });
     for (const p of fx.particles) {
       const pt = clamp((t - p.delay) / 0.65, 0, 1);
       if (pt <= 0 || pt >= 1) continue;
-      drawSpritePair(ctx, 'shine', dst.x + p.vx * pt * 0.8, dst.y + p.vy * pt * 0.8, p.size * 1.36, p.size * 1.56, {
-        rot: p.rot + pt * 6,
-        alpha: 1 - pt * 0.8
+      drawFlipbookPair(ctx, 'cb_bigsparkle', 6, 'v', pt, dx + p.vx * pt * 0.8 * sc, dy + p.vy * pt * 0.8 * sc, p.size * 1.35, p.size * 1.35, {
+        alpha: 1 - pt * 0.78,
+        pixelated: true
       });
     }
+  }
+
+  if (isKo && t >= 0.42) {
+    const kt = clamp((t - 0.42) / 0.58, 0, 1);
+    drawFlipbookPair(ctx, 'cb_explosion', 9, 'v', kt, dx, dy, 212 * sc, 212 * sc, { alpha: 1 - kt * 0.25, pixelated: true });
+    drawFlipbookPair(ctx, 'cb_xlring', 8, 'h', kt, dx, fy, 240 * sc, 118 * sc, { alpha: 1 - kt * 0.35, pixelated: true });
   }
 
   ctx.restore();
@@ -1044,7 +1086,7 @@ function renderHealEffect(ctx, fx, elapsedMs) {
   const rt = clamp(t / 0.78, 0, 1);
   if (rt < 1) {
     drawSwordShieldHitBurst(ctx, dst.x, dst.y, rt, '22, 163, 74', '220, 252, 231', '6, 78, 59');
-    drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', rt, dst.x, dst.y + 14, 198, 98, { alpha: 1 - rt * 0.4 });
+    drawFlipbookPair(ctx, 'cb_water_ripple', 9, 'h', rt, dst.x, dst.y + 18, 196, 94, { alpha: 1 - rt * 0.4, pixelated: true });
   }
   for (const p of fx.particles) {
     const pt = clamp((t - p.delay) / 0.72, 0, 1);
@@ -1117,7 +1159,7 @@ function renderEnergyEffect(ctx, fx, elapsedMs) {
       const ox = u * u * src.x + 2 * u * f * ctrlX + f * f * dst.x;
       const oy = u * u * src.y + 2 * u * f * ctrlY + f * f * dst.y;
       drawSwordShieldContrastPool(ctx, ox, oy, 44, 0.72, '15, 23, 42', '56, 189, 248');
-      drawFlipbookPair(ctx, 'cb_energyorb', 4, 'v', (t * 4) % 1, ox, oy, 72, 72);
+      drawFlipbookPair(ctx, 'cb_energyorb', 4, 'v', (t * 4) % 1, ox, oy, 68, 68, { pixelated: true });
       drawSpritePair(ctx, fx.sprite, ox, oy, 56, 56, { rot: t * 12 });
     }
   }
@@ -1125,7 +1167,7 @@ function renderEnergyEffect(ctx, fx, elapsedMs) {
   if (t >= travelFrac) {
     const bt = clamp((t - travelFrac) / (1 - travelFrac), 0, 1);
     drawSwordShieldContrastPool(ctx, dst.x, dst.y, 118, (1 - bt) * 0.78, '15, 23, 42', '251, 191, 36');
-    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, dst.x, dst.y + 6, 174, 104, { alpha: 1 - bt * 0.45 });
+    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, dst.x, dst.y + 16, 168, 86, { alpha: 1 - bt * 0.45, pixelated: true });
     for (const sp of fx.sparks) {
       const sx = dst.x + Math.cos(sp.ang) * sp.dist * easeOutCubic(bt);
       const sy = dst.y + Math.sin(sp.ang) * sp.dist * easeOutCubic(bt) * 0.72;
@@ -1178,7 +1220,7 @@ function renderEvolveEffect(ctx, fx, elapsedMs) {
     scaleX: -1,
     pixelated: true
   });
-  drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', t, dst.x, dst.y + 22, 210, 92, { alpha: pillarAlpha * 0.96 });
+  drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', t, dst.x, dst.y + 26, 206, 88, { alpha: pillarAlpha * 0.96, pixelated: true });
   drawSpritePair(ctx, 'shine', dst.x, dst.y - 36, 152 * (0.7 + Math.sin(t * Math.PI) * 0.4), 182 * (0.7 + Math.sin(t * Math.PI) * 0.4), {
     rot: t * 4,
     alpha: pillarAlpha * 0.95
@@ -1210,8 +1252,8 @@ function renderKoEffect(ctx, fx, elapsedMs) {
   const bt = clamp(t / 0.62, 0, 1);
   if (bt < 1) {
     drawSwordShieldHitBurst(ctx, src.x, src.y, bt, '214, 40, 40', '255, 255, 255', '15, 23, 42');
-    drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', bt, src.x, src.y, 192, 192, { alpha: 1 - bt * 0.45 });
-    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, src.x, src.y + 10, 206, 122, { alpha: 1 - bt * 0.45 });
+    drawFlipbookPair(ctx, 'cb_shockburst', 7, 'v', bt, src.x, src.y, 176, 176, { alpha: 1 - bt * 0.45, pixelated: true });
+    drawFlipbookPair(ctx, 'cb_giantring', 7, 'h', bt, src.x, src.y + 18, 198, 102, { alpha: 1 - bt * 0.45, pixelated: true });
     drawSprite(ctx, 'pokeball', src.x, src.y, 68 * (1 - bt * 0.22), 68 * (1 - bt * 0.22), {
       rot: bt * 6,
       alpha: Math.min(1, Math.sin(bt * Math.PI) * 1.3)
@@ -1749,28 +1791,34 @@ function createArenaController(initialShellEl, opts = {}) {
         .filter((sIdx) => sIdx >= 1 && sIdx <= 3)
         .map((sIdx) => resolveSlotCenter(shell, canvasRect, aSide, sIdx));
 
-      state.activeFx.push(buildAttackEffect(event, src, dst, benchPoints, tMs));
+      const attackFx = buildAttackEffect(event, src, dst, benchPoints, tMs);
+      state.activeFx.push(attackFx);
 
-      // Trigger CSS combat choreography classes
-      state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + 320, cls: 'is-3d-lunge' });
-      const hitDelay = attackImpactDelay(element);
-      state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + 360, cls: 'is-3d-hit' });
-      if (dmg >= 80 && !state.reduced) {
-        state.domFx.push({ kind: 'shell', side: 0, slot: 0, startMs: tMs + hitDelay, endMs: tMs + hitDelay + 260, cls: 'is-3d-shake' });
+      // Trigger CSS combat choreography classes scaled cleanly with move duration
+      const hitDelay = attackImpactDelay(element, dmg);
+      const lungeMs = Math.min(540, Math.max(320, Math.round(attackFx.duration * 0.32)));
+      const hitMs = Math.min(560, Math.max(360, Math.round(attackFx.duration * 0.36)));
+      state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + lungeMs, cls: 'is-3d-lunge' });
+      state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + hitMs, cls: 'is-3d-hit' });
+      if ((dmg >= 80 || event.isKo) && !state.reduced) {
+        const shakeMs = Math.min(480, event.isKo ? 420 : 280);
+        state.domFx.push({ kind: 'shell', side: 0, slot: 0, startMs: tMs + hitDelay, endMs: tMs + hitDelay + shakeMs, cls: 'is-3d-shake' });
       }
       reapplyActiveDomFx(tMs);
 
       if (dmg > 0) {
-        const numDelay = (element === 'psychic' || element === 'fairy') ? 470 : 160;
-        state.floatingNums.push(buildFloatingNumber(
+        const numDelay = hitDelay + 40;
+        const floatNum = buildFloatingNumber(
           dst.x + randRange(-10, 10),
-          dst.y - 18,
+          dst.y - (dst.h || 120) * 0.16,
           String(Math.round(dmg)),
           'damage',
           tMs,
           numDelay,
           dmg
-        ));
+        );
+        floatNum.duration = Math.max(980, Math.min(1480, attackFx.duration - numDelay + 240));
+        state.floatingNums.push(floatNum);
       }
     } else if (kind === 'heal') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;

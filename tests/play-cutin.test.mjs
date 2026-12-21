@@ -3,8 +3,11 @@ import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import {
   getActionPace,
+  getCoinBannerDurationMs,
+  getMoveDurationMs,
   normalizePlayAnimMode,
-  pickFeaturedEvent
+  pickFeaturedEvent,
+  SUPPORTER_CUTIN_MS
 } from '../public/app/play-cutin.mjs';
 import { setCardMechanicsDb } from '../public/app/core.mjs';
 import {
@@ -15,45 +18,74 @@ import {
 
 const readPub = (p) => readFileSync(new URL('../public/' + p, import.meta.url));
 
-test('play animation mode pacing keeps fast mode exact and spaces out animated actions', () => {
+test('play animation mode pacing extends supporters and scales attacks by damage', () => {
   assert.equal(normalizePlayAnimMode('fast'), 'fast');
   assert.equal(normalizePlayAnimMode('anim'), 'anim');
   assert.equal(normalizePlayAnimMode('invalid'), 'anim');
 
   const supEv = [{ kind: 'supporter', side: 1, name: '竹蘭' }];
-  const atkEv = [{ kind: 'attack', attackerSide: 1, damage: 60 }];
+  const lightAtk = [{ kind: 'attack', attackerSide: 1, damage: 20, moveName: '撞擊' }];
+  const heavyAtk = [{ kind: 'attack', attackerSide: 1, damage: 150, moveName: '破壞光線' }];
+  const koAtk = [{ kind: 'attack', attackerSide: 1, damage: 150, isKo: true, moveName: '破壞光線' }];
   const stadEv = [{ kind: 'trainer', subType: 'stadium', side: 1, name: '甜薰森林' }];
   const itemEv = [{ kind: 'trainer', subType: 'item', side: 1, name: '精靈球' }];
   const engEv = [{ kind: 'energy', side: 1, slot: 0 }];
 
-  assert.deepEqual(getActionPace(supEv, { actorSide: 1, animMode: 'fast' }), { aiLead: 380, aiStep: 420, handoff: 0, kind: 'none' });
-  assert.deepEqual(getActionPace(supEv, { actorSide: 0, animMode: 'anim', reducedMotion: true }), { aiLead: 380, aiStep: 420, handoff: 0, kind: 'none' });
+  assert.deepEqual(getActionPace(supEv, { actorSide: 1, animMode: 'fast' }), { aiLead: 380, aiStep: 420, handoff: 0, kind: 'none', visualMs: 0 });
+  assert.deepEqual(getActionPace(supEv, { actorSide: 0, animMode: 'anim', reducedMotion: true }), { aiLead: 380, aiStep: 420, handoff: 0, kind: 'none', visualMs: 0 });
+
+  assert.equal(getMoveDurationMs(60, false, { animMode: 'fast' }), 0);
+  const d0 = getMoveDurationMs(0, false);
+  const d30 = getMoveDurationMs(30, false);
+  const d120 = getMoveDurationMs(120, false);
+  const d120Ko = getMoveDurationMs(120, true);
+  assert.ok(d0 >= 1000 && d30 > d0 && d120 > d30 && d120Ko > d120);
+  assert.ok(getMoveDurationMs(999, true) <= 2880);
 
   const pSup = getActionPace(supEv, { actorSide: 1, animMode: 'anim' });
-  const pAtk = getActionPace(atkEv, { actorSide: 1, animMode: 'anim' });
+  const pLight = getActionPace(lightAtk, { actorSide: 1, animMode: 'anim' });
+  const pHeavy = getActionPace(heavyAtk, { actorSide: 1, animMode: 'anim' });
+  const pKo = getActionPace(koAtk, { actorSide: 1, animMode: 'anim' });
   const pStad = getActionPace(stadEv, { actorSide: 1, animMode: 'anim' });
   const pItem = getActionPace(itemEv, { actorSide: 1, animMode: 'anim' });
   const pEng = getActionPace(engEv, { actorSide: 1, animMode: 'anim' });
-  assert.ok(pSup.aiStep > pAtk.aiStep);
-  assert.ok(pAtk.aiStep > pStad.aiStep);
+
+  assert.ok(SUPPORTER_CUTIN_MS >= 1650 && pSup.aiStep > SUPPORTER_CUTIN_MS);
+  assert.ok(pHeavy.aiStep > pLight.aiStep);
+  assert.ok(pKo.aiStep > pHeavy.aiStep);
+  assert.ok(pLight.aiStep > pStad.aiStep);
   assert.ok(pStad.aiStep > pItem.aiStep);
   assert.ok(pItem.aiStep > pEng.aiStep);
-  assert.ok(pSup.aiStep <= 1300, 'supporter pause stays crisp and short');
 
   const hSup = getActionPace(supEv, { actorSide: 0, animMode: 'anim' });
-  const hAtk = getActionPace(atkEv, { actorSide: 0, animMode: 'anim' });
-  assert.ok(hSup.handoff >= 700 && hAtk.handoff >= 700);
+  const hHeavy = getActionPace(heavyAtk, { actorSide: 0, animMode: 'anim' });
+  assert.ok(hSup.handoff >= 1400 && hHeavy.handoff >= 1600);
+
+  const coin1 = getCoinBannerDurationMs({ flips: [true] }, { animMode: 'anim' });
+  const coin6 = getCoinBannerDurationMs({ flips: [true, false, true, true, false, true] }, { animMode: 'anim' });
+  const coinFast = getCoinBannerDurationMs({ flips: [true, true] }, { animMode: 'fast' });
+  assert.ok(coin1 >= 1200 && coin6 > coin1 && coin6 <= 2600 && coinFast <= 900);
 });
 
-test('pickFeaturedEvent prioritizes supporter silhouette cut-ins over secondary effects', () => {
+test('pickFeaturedEvent prioritizes supporter > attack > secondary actions and aggregates multi-hit attacks', () => {
   const chosen = pickFeaturedEvent([
     { kind: 'energy', side: 1 },
     { kind: 'trainer', subType: 'item', side: 1, name: '傷藥' },
+    { kind: 'attack', attackerSide: 1, damage: 40, moveName: '火花' },
     { kind: 'supporter', side: 1, name: '小霞' }
   ]);
   assert.equal(chosen?.kind, 'supporter');
   assert.equal(chosen?.name, '小霞');
-  assert.equal(pickFeaturedEvent([{ kind: 'attack' }, { kind: 'ko' }]), null);
+
+  const multiAtk = pickFeaturedEvent([
+    { kind: 'energy', side: 1 },
+    { kind: 'attack', attackerSide: 1, attackerCardId: 'A1-035', attackerName: '噴火龍', damage: 30, isKo: false, moveName: '暴風' },
+    { kind: 'attack', attackerSide: 1, attackerCardId: 'A1-035', attackerName: '噴火龍', damage: 60, isKo: true, moveName: '暴風' }
+  ]);
+  assert.equal(multiAtk?.kind, 'attack');
+  assert.equal(multiAtk?.damage, 60);
+  assert.equal(multiAtk?.totalDamage, 90);
+  assert.equal(multiAtk?.isKo, true);
 });
 
 test('every unique supporter card in cards.json maps to a local silhouette PNG', () => {
@@ -71,7 +103,7 @@ test('every unique supporter card in cards.json maps to a local silhouette PNG',
   }
 });
 
-test('play-engine emits supporter, trainer, and play_basic FX events', () => {
+test('play-engine emits supporter, trainer, play_basic, and enriched attack FX events', () => {
   const cards = JSON.parse(readPub('data/cards.json'));
   const cardById = new Map(cards.map((c) => [c.id, c]));
   setCardMechanicsDb(JSON.parse(readPub('data/card-mechanics.json')));
@@ -108,15 +140,102 @@ test('play-engine emits supporter, trainer, and play_basic FX events', () => {
     applyPlayAction(s, s.cur, basicAct);
     assert.ok(s.fxQueue.some((e) => e.kind === 'play_basic' && e.cardId === 'A1-001'));
   }
+
+  // Verify attack event emits attackerCardId, attackerName, moveName, and isKo
+  const pCard = createPlaySession({ playerDeck: { cards: [{ id: 'A1-001', count: 1 }], energy: ['grass'] }, cardById }).originDecks[0][0];
+  s.board[s.cur][0].card = { ...pCard, uid: 950 };
+  s.board[s.cur][0].hp = 70;
+  s.board[s.cur][0].maxHp = 70;
+  s.board[s.cur][0].energy = 2;
+  s.board[s.cur][0].ePack = 2;
+  s.board[s.cur][0].status = 0;
+  s.board[1 - s.cur][0].hp = 30;
+  const atkAct = getLegalActions(s).find((a) => a.kind === 'attack');
+  assert.ok(atkAct);
+  applyPlayAction(s, s.cur, atkAct);
+  const atkEv = s.fxQueue.find((e) => e.kind === 'attack');
+  assert.ok(atkEv);
+  assert.equal(atkEv.attackerCardId, 'A1-001');
+  assert.ok(atkEv.attackerName);
+  assert.ok(atkEv.moveName);
+  assert.equal(atkEv.isKo, true);
 });
 
-test('speed mode toggles stay present with zero glassmorphism', () => {
+test('A4a-068 Memory Light exposes pre-evolution attacks in play-engine and views.mjs without overwriting active moves', () => {
+  const cards = JSON.parse(readPub('data/cards.json'));
+  const cardById = new Map(cards.map((c) => [c.id, c]));
+  setCardMechanicsDb(JSON.parse(readPub('data/card-mechanics.json')));
+
+  const makeCard = (cid) => ({ ...createPlaySession({ playerDeck: { cards: [{ id: cid, count: 1 }], energy: ['grass'] }, cardById }).originDecks[0][0] });
+  const bulb = makeCard('A1-001');
+  const ivy = makeCard('A1-002');
+  const memLight = makeCard('A4a-068');
+  const foeCard = makeCard('A1-001');
+
+  const deck = {
+    cards: ['A1-001', 'A1-002', 'A4a-068', 'P-A-005', 'P-A-007', 'A1-033', 'A1-053', 'A1-094', 'A1-129', 'A1-183']
+      .map((id) => ({ id, count: 2 })),
+    energy: ['grass']
+  };
+  const s = createPlaySession({ playerDeck: deck, aiDeck: deck, cardById, seed: 7, firstPlayer: 0, autoSetup: true });
+  s.turn = 3;
+  s.sideTurns[0] = 2;
+  s.board[0][0].card = { ...ivy, uid: 1101 };
+  s.board[0][0].prevCards = [{ ...bulb, uid: 1100 }];
+  s.board[0][0].hp = ivy.hp;
+  s.board[0][0].maxHp = ivy.hp;
+  s.board[0][0].energy = 3;
+  s.board[0][0].ePack = 3;
+  s.board[0][0].tool = 0;
+  s.board[0][0].status = 0;
+  s.board[1][0].card = { ...foeCard, uid: 1200 };
+  s.board[1][0].hp = 100;
+  s.board[1][0].maxHp = 100;
+
+  // Before attaching Memory Light, only Ivysaur's own attack is available
+  const beforeAtks = getLegalActions(s, 0).filter((a) => a.kind === 'attack');
+  assert.equal(beforeAtks.every((a) => !a.atkCard), true);
+
+  // Attach Memory Light (A4a-068)
+  s.hands[0] = [{ ...memLight, uid: 1300 }];
+  const attachAct = getLegalActions(s, 0).find((a) => a.kind === 'trainer' && a.card.cardId === 'A4a-068');
+  assert.ok(attachAct, 'Memory Light must be playable');
+  applyPlayAction(s, 0, { ...attachAct, targetSlot: 0 });
+  assert.equal(s.board[0][0].tool, 28, 'Memory Light must register tool id 28');
+
+  // After attaching Memory Light, BOTH Ivysaur's attack AND Bulbasaur's pre-evo attack must exist
+  const afterAtks = getLegalActions(s, 0).filter((a) => a.kind === 'attack');
+  const ownAtk = afterAtks.find((a) => !a.atkCard);
+  const prevAtk = afterAtks.find((a) => a.atkCard?.cardId === 'A1-001');
+  assert.ok(ownAtk, 'Own attack must remain available');
+  assert.ok(prevAtk, 'Pre-evolution attack must be unlocked by Memory Light');
+  assert.match(prevAtk.key, /^atk:prev:0:\d+$/);
+
+  // Executing the pre-evolution attack deals Bulbasaur's damage (40), NOT Ivysaur's (60)
+  const foeBefore = s.board[1][0].hp;
+  applyPlayAction(s, 0, prevAtk);
+  assert.equal(foeBefore - s.board[1][0].hp, bulb.a1Dmg);
+
+  // views.mjs must separate own attacks and pre-evolution attacks instead of overwriting Map by atkIdx
+  const viewsSrc = readPub('app/views.mjs').toString();
+  assert.match(viewsSrc, /legalOwnAttacks/);
+  assert.match(viewsSrc, /legalPrevAttacks/);
+  assert.match(viewsSrc, /is-memory-move/);
+});
+
+test('speed mode toggles, VFX layer order, and off-center non-blocking overlays stay clean', () => {
   const views = readPub('app/views.mjs').toString();
   const css = readPub('app/site.css').toString();
   assert.match(views, /data-action="play-set-anim"/);
   assert.match(views, /data-action="play-toggle-anim"/);
+  assert.match(views, /ptcgp-coin-timer-bar/);
   assert.match(views, /動畫模式/);
   assert.match(views, /快速模式/);
   const cutinCss = css.slice(css.indexOf('.ptcgp-cutin-layer'));
   assert.doesNotMatch(cutinCss, /backdrop-filter/i);
+  assert.match(css, /\.cutin-move\b/);
+  // VFX canvas must stay BELOW overlay layer (z-index 28)
+  const vfxZ = Number(css.match(/\.ptcgp-3d-vfx-canvas\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+  const overlayZ = Number(css.match(/\.ptcgp-3d-overlay-layer\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
+  assert.ok(vfxZ > 14 && vfxZ < overlayZ, `VFX z-index (${vfxZ}) must sit above HUD (14) and below overlays (${overlayZ})`);
 });

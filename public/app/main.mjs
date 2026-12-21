@@ -104,6 +104,8 @@ import { attackImpactDelay, syncArena3D } from './arena3d.mjs';
 import {
   PLAY_ANIM_STORAGE_KEY,
   createPlayCutinController,
+  getCoinBannerDurationMs,
+  getMoveDurationMs,
   normalizePlayAnimMode
 } from './play-cutin.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
@@ -546,23 +548,38 @@ function reposition3DUiLayers() {
   const matR = mat ? mat.getBoundingClientRect() : null;
   const menuBtn = b.shell.querySelector('.ptcgp-menu-btn');
   const btnR = menuBtn ? menuBtn.getBoundingClientRect() : null;
-  const coinOv = b.overlays.find((o) => o.kind === 'coin' && o.el.isConnected);
-  const coinTop = matR ? Math.max(12, matR.top + 38) : 38;
+  const isWide = window.innerWidth >= 900;
+  const bannerOv = !isWide ? b.overlays.find((o) => o.kind === 'banner' && o.el.isConnected) : null;
   for (const ov of b.overlays) {
     if (!ov.el.isConnected) continue;
     if (ov.kind === 'coin') {
       if (matR && matR.width > 40) {
-        ov.el.style.left = `${matR.left + matR.width * 0.5}px`;
+        const rightGap = Math.max(8, window.innerWidth - matR.right + (isWide ? 10 : 6));
+        const banBottom = bannerOv ? bannerOv.el.getBoundingClientRect().bottom : 0;
+        const coinTop = isWide
+          ? Math.max(42, matR.top + 44)
+          : Math.max(40, matR.top + 38, banBottom > 4 ? banBottom + 8 : 0);
+        ov.el.style.left = 'auto';
+        ov.el.style.right = `${rightGap}px`;
         ov.el.style.top = `${coinTop}px`;
-        ov.el.style.maxWidth = `${Math.min(400, Math.max(220, window.innerWidth - 16))}px`;
+        ov.el.style.bottom = 'auto';
+        ov.el.style.maxWidth = `${Math.min(isWide ? 280 : 220, Math.max(176, matR.width - 16))}px`;
       }
     } else if (ov.kind === 'banner') {
       if (matR && matR.width > 40) {
-        const coinH = coinOv ? coinOv.el.getBoundingClientRect().height : 0;
-        const bannerTop = coinH > 4 ? coinTop + coinH + 10 : Math.max(12, matR.top + 34);
-        ov.el.style.left = `${matR.left + matR.width * 0.5}px`;
-        ov.el.style.top = `${bannerTop}px`;
-        ov.el.style.maxWidth = `${Math.min(420, Math.max(220, window.innerWidth - 16))}px`;
+        if (isWide) {
+          ov.el.style.left = `${Math.max(10, matR.left + 10)}px`;
+          ov.el.style.right = 'auto';
+          ov.el.style.top = 'auto';
+          ov.el.style.bottom = `${Math.max(12, window.innerHeight - matR.bottom + 124)}px`;
+          ov.el.style.maxWidth = `${Math.min(340, Math.max(220, matR.width * 0.44))}px`;
+        } else {
+          ov.el.style.left = '6px';
+          ov.el.style.right = '6px';
+          ov.el.style.top = `${Math.max(4, matR.top + 4)}px`;
+          ov.el.style.bottom = 'auto';
+          ov.el.style.maxWidth = `${Math.max(220, window.innerWidth - 12)}px`;
+        }
       }
     } else if (ov.kind === 'menu') {
       const anchorLeft = btnR && btnR.width > 4 ? btnR.left : (matR ? matR.left + 10 : 12);
@@ -857,10 +874,13 @@ function syncPlayArena3D() {
         const atkRole = ev.attackerSlot > 0 ? `bench-${ev.attackerSlot - 1}` : 'active';
         const defRole = ev.targetSlot > 0 ? `bench-${ev.targetSlot - 1}` : 'active';
         const useSpecial = ['psychic', 'fire', 'water', 'lightning', 'dragon', 'darkness'].includes(ev.energyType);
-        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial, ev.attackerUid || '');
+        const mvDur = getMoveDurationMs(ev.damage || 0, Boolean(ev.isKo), { animMode: uiState.battle.playAnimMode });
+        const lungeDur = mvDur > 0 ? Math.min(920, Math.max(420, Math.round(mvDur * 0.42))) : 0;
+        const hitDur = mvDur > 0 ? Math.min(820, Math.max(380, Math.round(mvDur * 0.38))) : 0;
+        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, useSpecial, ev.attackerUid || '', lungeDur);
         const liveTarget = session.board?.[ev.targetSide]?.[ev.targetSlot];
         if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
-          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType), ev.targetUid || '');
+          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0), ev.targetUid || '', hitDur);
         }
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
@@ -1011,13 +1031,53 @@ function mutateDraftCard(id, delta) {
 }
 
 let playAiTimer = null;
+let playCoinTimer = null;
+let playCoinAutoId = null;
 const playCutin = createPlayCutinController();
+
+function clearPlayCoinTimer() {
+  if (playCoinTimer) {
+    clearTimeout(playCoinTimer);
+    playCoinTimer = null;
+  }
+  playCoinAutoId = null;
+}
+
+function schedulePlayCoinAutoDismiss(session) {
+  const coinFlip = session?.lastCoinFlip;
+  const shouldShow = Boolean(
+    coinFlip
+    && Array.isArray(coinFlip.flips)
+    && coinFlip.flips.length > 0
+    && uiState.battle.playCoinDismissedId !== coinFlip.id
+    && session.phase !== 'finished'
+    && !(session.phase === 'need_choice' && Array.isArray(session.pendingChoice?.coins) && session.pendingChoice.coins.length > 0)
+  );
+  if (!shouldShow) {
+    if (playCoinTimer) clearPlayCoinTimer();
+    return;
+  }
+  if (playCoinAutoId === coinFlip.id && playCoinTimer) return;
+  clearPlayCoinTimer();
+  const coinId = coinFlip.id;
+  playCoinAutoId = coinId;
+  const ms = getCoinBannerDurationMs(coinFlip, { animMode: uiState.battle.playAnimMode || 'anim' });
+  playCoinTimer = setTimeout(() => {
+    playCoinTimer = null;
+    playCoinAutoId = null;
+    if (uiState.battle.playSession?.lastCoinFlip?.id === coinId && uiState.battle.playCoinDismissedId !== coinId) {
+      uiState.battle.playCoinDismissedId = coinId;
+      refreshPlayView();
+    }
+  }, ms + 40);
+}
 
 function processPostPlayFx(session, actorSide) {
   return playCutin.processFxEvents(session, {
     actorSide,
     animMode: uiState.battle.playAnimMode,
-    cardById: state.cardsById
+    cardById: state.cardsById,
+    spriteMap: state.spriteMap
   });
 }
 let playDrag = null;
@@ -1166,6 +1226,7 @@ function refreshPlayView() {
   cancelPlayDrag();
   syncPtCgpFullscreenClass();
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
+    clearPlayCoinTimer();
     destroyBattlefield3DModels();
     return;
   }
@@ -1177,6 +1238,7 @@ function refreshPlayView() {
     bindFoilEffects(mainEl);
     bindCardImageFallback(mainEl);
     syncPlayArena3D();
+    schedulePlayCoinAutoDismiss(uiState.battle.playSession);
   } else {
     renderRoute();
   }
@@ -1270,6 +1332,7 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playCoinDismissedId = null;
+  clearPlayCoinTimer();
   uiState.battle.playSession = createPlaySession({
     playerDeck,
     aiDeck,
@@ -2730,6 +2793,7 @@ async function handleAction(el) {
   }
 
   if (action === 'play-dismiss-coin') {
+    clearPlayCoinTimer();
     uiState.battle.playCoinDismissedId = Number(el.dataset.coinId || 0);
     refreshPlayView();
     return;
@@ -2859,6 +2923,7 @@ async function handleAction(el) {
 
   if (action === 'play-exit') {
     stopPlayAiLoop();
+    clearPlayCoinTimer();
     playCutin.clear();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;
@@ -3690,6 +3755,7 @@ window.addEventListener('hashchange', () => {
   if (currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
     cancelPlayTraining();
     stopPlayAiLoop();
+    clearPlayCoinTimer();
     playCutin.clear();
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;

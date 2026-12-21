@@ -3390,23 +3390,28 @@ body.is-ptcgp-fullscreen .route-stage {
   justify-items: center;
 }
 
-/* 瑞士紅白精靈球 × 寶可夢像素擲硬幣劇場（100% 不透明・零模糊・階段翻轉） */
+/* 瑞士紅白精靈球 × 寶可夢像素擲硬幣劇場（靠右上角停靠・自動收起・零玻璃・不遮中場） */
 @keyframes ptcgpCoinFlip {
-  0%   { transform: perspective(260px) translateY(-12px) rotateY(90deg) scale(1.12); }
-  35%  { transform: perspective(260px) translateY(-16px) rotateY(220deg) scale(1.18); }
-  70%  { transform: perspective(260px) translateY(-4px) rotateY(340deg) scale(1.04); }
+  0%   { transform: perspective(260px) translateY(-10px) rotateY(90deg) scale(1.1); }
+  35%  { transform: perspective(260px) translateY(-14px) rotateY(220deg) scale(1.15); }
+  70%  { transform: perspective(260px) translateY(-3px) rotateY(340deg) scale(1.03); }
   100% { transform: perspective(260px) translateY(0) rotateY(360deg) scale(1); }
+}
+@keyframes ptcgpCoinTimer {
+  0%   { transform: scaleX(1); }
+  100% { transform: scaleX(0); }
 }
 .ptcgp-coin-banner {
   position: absolute;
-  top: 38px;
-  left: 50%;
-  transform: translateX(-50%);
+  top: 40px;
+  right: 10px;
+  left: auto;
+  transform: none;
   z-index: 24;
   width: max-content;
-  min-width: 196px;
-  max-width: min(350px, calc(100% - 20px));
-  padding: 7px 10px;
+  min-width: 176px;
+  max-width: min(270px, calc(100% - 16px));
+  padding: 6px 9px 9px;
   border-radius: 2px;
   border: 2.5px solid #141414;
   border-top: 5px solid #d62828;
@@ -3414,9 +3419,26 @@ body.is-ptcgp-fullscreen .route-stage {
   color: #141414;
   box-shadow: 4px 4px 0 #141414;
   display: grid;
-  gap: 6px;
+  gap: 5px;
   cursor: pointer;
+  overflow: hidden;
   transition: box-shadow 0.08s ease;
+}
+.ptcgp-coin-timer {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #e5e5e0;
+}
+.ptcgp-coin-timer-bar {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: #d62828;
+  transform-origin: left center;
+  animation: ptcgpCoinTimer var(--coin-ms, 1500ms) linear forwards;
 }
 .ptcgp-coin-banner:hover {
   box-shadow: 4px 4px 0 #d62828;
@@ -3552,12 +3574,13 @@ body.is-ptcgp-fullscreen .route-stage {
 
 .ptcgp-mat-overlay.is-banner {
   position: absolute;
-  top: 34px;
-  left: 50%;
-  transform: translateX(-50%);
+  left: 10px;
+  bottom: 124px;
+  top: auto;
+  transform: none;
   z-index: 25;
-  width: calc(100% - 16px);
-  max-width: 400px;
+  width: auto;
+  max-width: min(340px, calc(100% - 20px));
   pointer-events: none;
 }
 .ptcgp-mat-overlay.is-banner > .play-prompt-strip {
@@ -5660,11 +5683,16 @@ button.ptcgp-pile:active {
     box-shadow: inset 0 0 0 6px #d62828, inset 0 0 0 8px #141414, 5px 5px 0 #141414;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner {
-    top: 44px;
-    width: min(90%, 420px);
+    left: 12px;
+    bottom: 128px;
+    top: auto;
+    width: auto;
+    max-width: min(340px, 46%);
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-coin-banner {
     top: 44px;
+    right: 12px;
+    left: auto;
   }
   body:not(.is-ptcgp-mobile-play) .ptcgp-mat-overlay.is-banner > .play-prompt-strip {
     padding: 8px 14px;
@@ -5982,7 +6010,8 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   transition: opacity 0.16s ease-out;
 }
 .play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-models-canvas,
-.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-hud-layer {
+.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-hud-layer,
+.play-arena.is-arena-3d:has(.ptcgp-mat-overlay.is-result, .ptcgp-active-sheet) .ptcgp-3d-vfx-canvas {
   opacity: 0;
   pointer-events: none;
 }
@@ -6029,8 +6058,8 @@ body.is-ptcgp-mobile-play .play-rail-hud {
 }
 .ptcgp-3d-overlay-layer .ptcgp-mat-overlay.is-banner {
   position: fixed;
-  transform: translateX(-50%);
-  transform-origin: center top;
+  transform: none;
+  transform-origin: left bottom;
   pointer-events: none;
 }
 .ptcgp-3d-overlay-layer .ptcgp-mat-overlay.is-banner > .play-prompt-strip,
@@ -6040,8 +6069,8 @@ body.is-ptcgp-mobile-play .play-rail-hud {
 }
 .ptcgp-3d-overlay-layer .ptcgp-coin-banner {
   position: fixed;
-  transform: translateX(-50%);
-  transform-origin: center top;
+  transform: none;
+  transform-origin: right top;
 }
 .ptcgp-3d-overlay-layer .ptcgp-menu-pop {
   position: fixed;
@@ -6054,7 +6083,7 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 35;
+  z-index: 20;
   pointer-events: none;
   display: block;
 }
@@ -6063,7 +6092,7 @@ body.is-ptcgp-mobile-play .play-rail-hud {
   inset: 0;
   width: 100%;
   height: 100%;
-  z-index: 36;
+  z-index: 24;
   pointer-events: none;
   overflow: visible;
 }
@@ -7059,32 +7088,222 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   display: block;
 }
 
-/* 一般出牌動作提示條（物品 / 道具 / 競技場 / 登場 / 進化 / 附能 / 特性 / 撤退） */
-.cutin-toast {
+/* 記憶燈泡 / 進化前招式標籤 */
+.play-atk-btn.is-memory-move {
+  border-left: 5px solid #ca8a04;
+  background: #fefce8;
+}
+.play-atk-btn.is-memory-move:hover:not(:disabled) {
+  background: #141414;
+  color: #fef08a;
+}
+.play-atk-btn .play-atk-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.play-atk-from {
+  display: inline-block;
+  margin-left: 5px;
+  padding: 1px 4px;
+  border: 1.5px solid #141414;
+  background: #fef08a;
+  color: #141414;
+  font-size: 0.62rem;
+  font-weight: 900;
+  line-height: 1.1;
+  vertical-align: middle;
+}
+
+/* 寶可夢招式浮出徽章（側翼角標・依傷害量與屬性變色縮放・與支援者 C 位橫條截然不同） */
+.cutin-move {
   position: absolute;
-  left: 50%;
-  top: 48%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+  min-width: 224px;
+  max-width: min(370px, calc(100vw - 24px));
+  padding: 8px 14px 12px 10px;
+  background: #141414;
+  color: #ffffff;
+  border: 3px solid #141414;
+  box-shadow: 6px 6px 0 var(--mv-bar, #d62828), 9px 9px 0 #141414;
+  clip-path: polygon(0 0, calc(100% - 14px) 0, 100% 14px, 100% 100%, 14px 100%, 0 calc(100% - 14px));
+  overflow: hidden;
+  --mv-dir: 1;
+  animation: cutin-move-pop var(--move-ms, 1280ms) cubic-bezier(0.16, 1, 0.3, 1) forwards;
+}
+.cutin-move.is-ai {
+  top: 56px;
+  left: 16px;
+  --mv-dir: -1;
+}
+.cutin-move.is-me {
+  bottom: 146px;
+  right: 16px;
+  --mv-dir: 1;
+}
+.cutin-move.tier-heavy {
+  box-shadow: 7px 7px 0 var(--mv-bar, #d62828), 11px 11px 0 #141414;
+}
+.cutin-move.tier-max {
+  border-color: var(--mv-rim, #fde047);
+  box-shadow: 8px 8px 0 var(--mv-bar, #d62828), 12px 12px 0 #141414;
+}
+.cutin-move-stripe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  background:
+    linear-gradient(125deg, var(--mv-bar, #d62828) 0 18%, transparent 18% 100%),
+    repeating-linear-gradient(-45deg, transparent 0 14px, rgba(255, 255, 255, 0.06) 14px 19px);
+  pointer-events: none;
+}
+.cutin-move.tier-max .cutin-move-stripe {
+  background:
+    linear-gradient(125deg, var(--mv-bar, #d62828) 0 26%, transparent 26% 100%),
+    repeating-linear-gradient(-45deg, transparent 0 10px, rgba(255, 255, 255, 0.12) 10px 15px);
+}
+.cutin-move-sprite-box {
+  position: relative;
+  z-index: 2;
+  width: 58px;
+  height: 58px;
+  display: grid;
+  place-items: center;
+  background: #ffffff;
+  border: 2.5px solid #141414;
+  transform: rotate(-4deg);
+  box-shadow: 3px 3px 0 #141414;
+  flex-shrink: 0;
+}
+.cutin-move.tier-max .cutin-move-sprite-box {
+  width: 66px;
+  height: 66px;
+}
+.cutin-move-sprite {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.cutin-move-card-img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.cutin-move-body {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.cutin-move-actor {
   display: inline-flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 16px 8px 10px;
+  gap: 5px;
+  font-size: 0.72rem;
+  font-weight: 800;
+  color: var(--mv-rim, #fde047);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cutin-move-actor .energy-token {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.cutin-move-title {
+  font-size: 1.18rem;
+  line-height: 1.08;
+  font-weight: 900;
+  color: #ffffff;
+  text-shadow: 2px 2px 0 #000000;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cutin-move.tier-max .cutin-move-title {
+  font-size: 1.32rem;
+}
+.cutin-move-power {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+.cutin-move-dmg {
+  font-family: var(--font-num);
+  font-size: 1.48rem;
+  line-height: 1;
+  font-weight: 900;
+  color: var(--mv-rim, #fde047);
+  text-shadow: 2px 2px 0 #000000;
+}
+.cutin-move.tier-max .cutin-move-dmg {
+  font-size: 1.82rem;
+}
+.cutin-move-ko {
+  padding: 1px 6px;
+  background: #d62828;
+  color: #ffffff;
+  border: 1.5px solid #ffffff;
+  font-family: var(--font-num);
+  font-size: 0.68rem;
+  font-weight: 900;
+  letter-spacing: 0.08em;
+}
+.cutin-move-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 4px;
+  background: #2b2b27;
+}
+.cutin-move-bar-fill {
+  display: block;
+  width: 100%;
+  height: 100%;
+  background: var(--mv-rim, #fde047);
+  transform-origin: left center;
+  animation: ptcgpCoinTimer var(--move-ms, 1280ms) linear forwards;
+}
+
+/* 一般出牌動作提示條（物品 / 道具 / 競技場 / 登場 / 進化 / 附能 / 特性 / 撤退 — 停靠左側邊欄，不遮中場） */
+.cutin-toast {
+  position: absolute;
+  left: 14px;
+  top: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(280px, calc(100vw - 24px));
+  padding: 7px 14px 7px 8px;
   background: #ffffff;
   color: #141414;
   border: 3px solid #141414;
-  box-shadow: 6px 6px 0 #141414;
-  transform: translate(-50%, -50%);
-  --toast-dir: 1;
-  animation: cutin-toast-pop var(--toast-ms, 720ms) cubic-bezier(0.18, 0.9, 0.25, 1) forwards;
+  box-shadow: 5px 5px 0 #141414;
+  transform: none;
+  animation: cutin-toast-slide var(--toast-ms, 760ms) cubic-bezier(0.18, 0.9, 0.25, 1) forwards;
 }
 .cutin-toast.is-me {
-  top: 56%;
-  --toast-dir: 1;
-  border-left: 8px solid #141414;
+  bottom: 140px;
+  top: auto;
+  border-left: 7px solid #141414;
 }
 .cutin-toast.is-ai {
-  top: 34%;
-  --toast-dir: -1;
-  border-left: 8px solid #d62828;
+  top: 56px;
+  bottom: auto;
+  border-left: 7px solid #d62828;
 }
 .cutin-toast-card {
   width: 48px;
@@ -7167,10 +7386,16 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   24%, 78% { opacity: 1; transform: translateX(0) rotate(6deg) scale(1); }
   100% { opacity: 0; transform: translateX(calc(var(--cutin-dir, 1) * -40px)) rotate(-4deg) scale(0.88); }
 }
-@keyframes cutin-toast-pop {
-  0% { opacity: 0; transform: translate(-50%, calc(-50% + var(--toast-dir, 1) * 28px)) scale(0.86); }
-  18%, 74% { opacity: 1; transform: translate(-50%, -50%) scale(1); }
-  100% { opacity: 0; transform: translate(-50%, calc(-50% - var(--toast-dir, 1) * 18px)) scale(0.94); }
+@keyframes cutin-toast-slide {
+  0% { opacity: 0; transform: translateX(-28px) scale(0.94); }
+  16%, 78% { opacity: 1; transform: translateX(0) scale(1); }
+  100% { opacity: 0; transform: translateX(-18px) scale(0.96); }
+}
+@keyframes cutin-move-pop {
+  0% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * 44px)) skewX(-6deg) scale(0.88); }
+  12% { opacity: 1; transform: translateX(0) skewX(-4deg) scale(1.04); }
+  20%, 82% { opacity: 1; transform: translateX(0) skewX(-4deg) scale(1); }
+  100% { opacity: 0; transform: translateX(calc(var(--mv-dir, 1) * -28px)) skewX(-4deg) scale(0.94); }
 }
 
 @media (max-width: 768px) {
@@ -7184,7 +7409,21 @@ body.is-ptcgp-mobile-play .venue-marks svg:last-child { bottom: 25%; left: 8%; }
   .cutin-meta { gap: 5px; padding: 0 2px; }
   .cutin-name { font-size: clamp(1.45rem, 6.2vw, 2rem); }
   .cutin-card-peek { width: 62px; margin-left: 2px; }
-  .cutin-toast { padding: 6px 12px 6px 8px; gap: 8px; }
-  .cutin-toast-card { width: 38px; }
-  .cutin-toast-title { font-size: 0.92rem; }
+  .cutin-toast { left: 8px; max-width: min(210px, 56vw); padding: 5px 10px 5px 6px; gap: 7px; }
+  .cutin-toast.is-ai { top: 44px; }
+  .cutin-toast.is-me { bottom: 130px; }
+  .cutin-toast-card { width: 32px; }
+  .cutin-toast-title { font-size: 0.84rem; }
+  .cutin-move { min-width: 182px; max-width: calc(100vw - 16px); gap: 8px; padding: 6px 10px 10px 8px; }
+  .cutin-move.is-ai { top: 44px; left: 8px; }
+  .cutin-move.is-me { bottom: 132px; right: 8px; }
+  .cutin-move-sprite-box { width: 44px; height: 44px; }
+  .cutin-move.tier-max .cutin-move-sprite-box { width: 50px; height: 50px; }
+  .cutin-move-sprite { width: 40px; height: 40px; }
+  .cutin-move-title { font-size: 0.98rem; }
+  .cutin-move-dmg { font-size: 1.24rem; }
+  .cutin-move.tier-max .cutin-move-dmg { font-size: 1.48rem; }
+  .ptcgp-coin-banner { min-width: 150px; max-width: min(220px, calc(100% - 14px)); padding: 5px 7px 8px; }
+  .ptcgp-mat-overlay.is-banner { left: 6px; right: 6px; top: 4px; bottom: auto; max-width: calc(100% - 12px); }
+  .ptcgp-mat-overlay.is-banner > .play-prompt-strip { padding: 4px 8px; font-size: 0.7rem; }
 }
