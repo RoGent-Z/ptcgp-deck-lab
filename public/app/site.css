@@ -6738,19 +6738,30 @@ dialog:has(.modal-3d-stage) {
     width: 17px; height: 2px;
     animation-name: venue-surf;
   }
-  :is([data-arena-theme="forest"],[data-arena-theme="plains"],[data-arena-theme="trail"]) .venue-air i {
+  :is([data-arena-theme="plains"],[data-arena-theme="trail"]) .venue-air i {
     border-radius: 90% 10% 85% 15%;
     width: 10px; height: 6px; box-shadow: none;
     background: linear-gradient(35deg,#83b331,#fcfcac);
     animation-name: venue-drift;
   }
   [data-arena-theme="forest"] .venue-air i {
-    background: linear-gradient(35deg,#ff8aaa,#fff6e6);
+    background: #ffffad;
+    box-shadow: 0 0 6px #fffd77, 0 0 11px #f6ff54;
+    animation-name: venue-scent;
   }
-  :is([data-arena-theme="prism"],[data-arena-theme="crater"],[data-arena-theme="barrier"],[data-arena-theme="arcade"]) .venue-air i {
+  [data-arena-theme="barrier"] .venue-air i {
+    background: #fff9c4; width: 2px; height: 7px;
+    box-shadow: 0 0 8px #ff4a1b;
+  }
+  [data-arena-theme="arcade"] .venue-air i {
     width: 12px; height: 15px; background: #fff;
     clip-path: polygon(50% 0,60% 40%,100% 50%,60% 60%,50% 100%,40% 60%,0 50%,40% 40%);
   }
+}
+@keyframes venue-scent {
+  0% { opacity: 0; transform: translate(-32px,10px) scale(.35); }
+  45% { opacity: .96; transform: translate(5px,-12px); }
+  100% { opacity: 0; transform: translate(58px,7px) scale(.7); }
 }
 @keyframes venue-rise {
   0% { opacity: 0; transform: translateY(35px) scale(.5); }

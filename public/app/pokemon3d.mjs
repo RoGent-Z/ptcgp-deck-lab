@@ -1807,9 +1807,9 @@ const lanternLight = {
 const THEME_LIGHT_PALETTES = {
   swiss: arenaLight, training: arenaLight, city: arenaLight,
   plains: sunlight, trail: sunlight, forest: sunlight,
-  plaza: lanternLight, antiquity: lanternLight, station: lanternLight, nursery: lanternLight,
-  prism: neonLight, barrier: neonLight, arcade: neonLight,
-  shore: oceanLight, crater: oceanLight, temple: oceanLight
+  barrier: lanternLight, antiquity: lanternLight, station: lanternLight, nursery: lanternLight,
+  prism: lanternLight, plaza: neonLight, arcade: neonLight,
+  shore: oceanLight, crater: sunlight, temple: oceanLight
 };
 
 function createStudioEnvMap(THREE, renderer) {

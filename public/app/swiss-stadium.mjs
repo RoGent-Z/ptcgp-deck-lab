@@ -1,13 +1,15 @@
 import { paintVenue } from './venues.mjs';
 import { buildVenue } from './venue-mesh.mjs';
+import { landscapePainters } from './venue-landscapes.mjs';
 import { natureVenue } from './venues-nature.mjs';
 import { fantasyVenue } from './venues-fantasy.mjs';
 import { heritageVenue } from './venues-heritage.mjs';
 
 const painters = new Map([
-  ...[1,2,6,12,14].map(id => [id, fantasyVenue]),
-  ...[3,7,8,9,13].map(id => [id, natureVenue]),
-  ...[4,5,10,11,15].map(id => [id, heritageVenue])
+  ...landscapePainters,
+  ...[2,12,14].map(id => [id, fantasyVenue]),
+  ...[3,7,8].map(id => [id, natureVenue]),
+  ...[5,10,15].map(id => [id, heritageVenue])
 ]);
 
 // A fixed camera sees the bowl from above the near touchline. Fold the seating,
@@ -201,12 +203,28 @@ export function createArenaStage(THREE, canvas, onRestore) {
           : buildBowl(THREE, w, h, width, top);
         try {
           renderer.render(view.scene, view.camera);
-          previous = { stadium, w, h, width, top, halos: view.halos };
+          let backdrop = canvas;
+          // Bake light shafts, haze and emissive lines once per camera. Apply
+          // them before portrait reframing so their anchors stay on the mesh.
+          if (view.atmosphere && canvas.ownerDocument) {
+            const next = canvas.ownerDocument.createElement('canvas');
+            next.width = pixelWidth;
+            next.height = pixelHeight;
+            const layer = next.getContext('2d');
+            if (layer) {
+              layer.drawImage(canvas, 0, 0);
+              layer.scale(pixelWidth / (w < 960 ? 1140 : 1440), pixelHeight / 900);
+              if (w < 960) layer.translate(-150, 0);
+              view.atmosphere(layer);
+              backdrop = next;
+            }
+          }
+          previous = { stadium, w, h, width, top, backdrop, halos: view.halos };
         } finally {
           view.dispose();
         }
       }
-      const band = paintVenue(ctx, canvas, w, h, top, stadium);
+      const band = paintVenue(ctx, previous.backdrop, w, h, top, stadium);
       if (previous.halos?.length && ctx.createRadialGradient) {
         // Only composite the luminous details when the static stage is repainted.
         const scale = pixelWidth / (w < 960 ? 1140 : 1440);

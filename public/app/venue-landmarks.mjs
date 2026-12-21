@@ -97,41 +97,6 @@ function plinth(g,x,y,z,r,stone,edge) {
   const profile=[[1,0],[1,.11],[.93,.16],[.72,.18],[.71,.29],[.81,.35],[.81,.41],[.75,.47],[0,.47]];
   g.lathe(x,y,z,profile.map(([a,b])=>[a*r,b*r]),(u,v)=>v>.33&&v<.64?edge:stone,36);
 }
-function spark(g,x,y,z,r,color) {
-  for(const sign of sides) {
-    g.face([[x-r*.65,y,z],[x,y,z+sign*r],[x+r*.65,y,z],[x,y,z+sign*r*.18]],color);
-  }
-  g.glow(x,y,z,2.5*r,color,.44);
-}
-
-function geode(g) {
-  for(let i=0;i<24;i++){
-    const x=725+(g.rand()-.5)*470,h=23+g.rand()*58;
-    const tint=['#4579cd','#9266d7','#1fa8c9'][i%3];
-    g.tower(x,85,5,17,9,h,tint,5,i);
-    g.tower(x,85,h+5,9,0,14,'#92edff',5,i);
-  }
-  const colors=['#fd5f9c','#ffaa66','#fbea77','#73ffc5','#30eaf3','#6496fa','#cb8fff'];
-  for(let i=0;i<7;i++) {
-    const x=720+(i-3)*43,h=148-19*Math.abs(i-3),z=12;
-    const gem=(u,v)=>{
-      const a=u*TAU, f=v===0?.52:v===1?0:1;
-      return [x+(i-3)*12*v+cos(a)*f*24,119+sin(a)*f*12,z+v*h];
-    };
-    for(let k=0;k<6;k++){
-      const u=k/6,w=(k+1)/6;
-      g.face([gem(u,0),gem(w,0),gem(w,.74),gem(u,.74)],k%2?colors[i]:'#8176cd');
-      g.face([gem(u,.74),gem(w,.74),gem(u,1)],k%2?'#efffff':colors[i]);
-      if(k===1)g.pipe([gem(u,0),gem(u,.74),gem(u,1)],1,'#f4ffff',4,4);
-    }
-    g.glow(x,124,z+h*.67,74,colors[i],.66);
-    spark(g,x+(i-3)*9,139,h*.88,9,ivory);
-  }
-  for(const x of [320,1120,242,1196])for(const y of [168,392,639,814])
-    g.glow(x,y,72,114,x<720?'#387bff':'#b759ff',.54);
-  for(let i=0;i<6;i++)g.ring(720,121,2+i*.05,139+i*10,141+i*10,'#53bcda',90);
-}
-
 function gym(g) {
   for (const side of sides) {
     const x=720+side*152;
@@ -179,31 +144,6 @@ function village(g) {
   }
 }
 
-function twilight(g) {
-  for(const side of sides) {
-    for(let i=0;i<3;i++){
-      const x=720+side*(122+i*61),y=102+9*i;
-      g.lathe(x,y,0,[[22,0],[21,11],[5,19],[3,67],[10,77]],'#493661');
-      g.orb(x,y,84,14,10,19,'#ffe69e');
-      g.tower(x,y,99,17,2,13,'#324578',12);
-      g.glow(x,y,84,68,'#ffad4c',.83);
-    }
-    g.pipe([[720,98,119],[720+side*168,93,69],[720+side*345,113,107]],2,'#391b44');
-    for(let i=1;i<13;i++){
-      const t=i/13,x=720+side*t*344,z=109-44*sin(t*PI);
-      g.orb(x,108,z,4,3,6,i%2?'#fff2ac':'#ff8a9d');
-      g.glow(x,108,z,22,'#ffba51',.65);
-    }
-  }
-  plinth(g,720,102,0,77,'#786ebc',brass);
-  for(let i=0;i<10;i++) {
-    const a=i*TAU/10;
-    g.pipe([[720,103,60],[720+42*cos(a),103+24*sin(a),90],[720+63*cos(a),103+38*sin(a),26]],2.6,'#90fbff');
-  }
-  g.glow(720,110,60,109,'#67bafa',.6);
-  crest(g,720,126,105,32,'#ff86ab',brass);
-  for(let i=0;i<11;i++)g.glow(720+340*cos(i*.62),363+332*sin(i*.62),41,94,'#ffbe70',.38);
-}
 function league(g) {
   // Fluted cup, gilded handles, side flame cauldrons and laurel.
   const gold='#f2b13a';
@@ -228,28 +168,6 @@ function league(g) {
   }
   crest(g,720,226,162,24,gold,'#935026');
   g.glow(706,211,172,74,'#ffdf87',.45);
-}
-function seal(g) {
-  for(let i=0;i<3;i++){
-    const w=132+i*68;
-    g.pipe([[720-w,137,36],[720-w*.63,96,86],[720,63,53],[720+w*.63,96,86],[720+w,137,36]],2-i*.5,i%2?'#b4beff':'#ffd984',36);
-  }
-  const lavender='#d1aaff';
-  for(let i=0;i<16;i++) {
-    const a=i*TAU/16;
-    const r=i%2?54:72;
-    const x=720+r*cos(a),y=144-r*.36*sin(a),z=99+r*.8*sin(a);
-    g.orb(x,y,z,4,3,4,i%2?ivory:brass);
-    if(i%2)g.glow(x,y,z,28,lavender,.72);
-  }
-  for(const r of [42,60,68])hoop(g,720,144,99,r,r===60?3:1.3,r===60?brass:lavender,.64);
-  for(const x of [335,1105])g.glow(x,176,99,135,'#a65bff',.87);
-  g.glow(720,144,98,138,'#7340fe',.93);
-  g.orb(720,144,99,33,20,33,'#8138c7',1);
-  for(const side of sides){
-    g.pipe([[720+side*30,163,113],[720+side*15,166,133],[720,166,131],[720-side*18,168,107],[720-side*10,169,85],[720,170,98]],3.8,'#ffdc84');
-  }
-  spark(g,720,177,119,11,ivory);
 }
 function bay(g) {
   // A sea rescue catamaran. Sail cloth bellies toward the camera.
@@ -308,40 +226,6 @@ function pass(g) {
     crest(g,x,153,h-68,10,'#e33c36');
   }
 }
-function grove(g) {
-  banks(g,true);
-  for(const side of sides){
-    const p=(x,y,z)=>[720+side*x,y,z];
-    const bark='#693754';
-    for(let k=0;k<4;k++) {
-      g.pipe([p(227+19*k,127,0),p(202+k*9,112,69),p(158,111,137),p(66,116,159),p(-14,102,173)],
-        v=>(21-18*v)*(k ? .6 : 1),k%2?bark:'#8d5357',23);
-    }
-    for(let i=0;i<7;i++){
-      const x=720+side*(45+i*37),y=108+g.rand()*44;
-      crown(g,x,y,151-4*i,39+g.rand()*29,true);
-      const tip=78-20*g.rand()+5*i;
-      g.pipe([[x,y,153],[x+side*8,y,118],[x,y,tip]],1.7,'#439a56');
-      for(let k=0;k<3;k++)flower(g,x+5*sin(k*3),y,tip+k*13,14,k===1?'#ef62a6':ivory);
-    }
-    g.glow(720+side*260,101,88,127,'#ff986a',.29);
-    for(let k=0;k<3;k++) {
-      const x=720+side*(163+27*k);
-      g.pipe([[x,169,126],[x-12*side,160,72],[x+6*side,150,42],[x+28*side,149,4]],2.5,'#417155');
-      for(let j=0;j<5;j++)leaf(g,x,159,92-j*10,j*2.4,23,9,3,7,j%2?'#9ad252':'#409762');
-      flower(g,x+10,171,60,14,ivory);
-    }
-  }
-  for(let i=0;i<7;i++)spray(g,590+i*45,105,2,.73,['#4a977c','#9cb943','#f6bc4b']);
-  // A honey-coloured bell hanging from the flowering arch.
-  g.pipe([[720,155,142],[720,155,103]],2,brass);
-  g.lathe(720,155,66,[[28,0],[27,4],[19,7],[18,25],[12,33],[1,35]],
-    (u,v)=>v===.2?'#a94b31':'#ffb62c',32);
-  g.orb(720,156,62,7,5,7,'#b25b2b');
-  crest(g,720,170,85,11,'#fe5362');
-  g.glow(720,103,68,93,'#ffbc73',.53);
-}
-
 function campus(g) {
   // Glazed mosaic and clockwork sun over the upper courtyard.
   const blue='#256093',bronze='#b87630';
@@ -365,36 +249,6 @@ function campus(g) {
   for(const r of [40,46])hoop(g,720,122,78,r,4,brass,.63);
   crest(g,720,125,80,36,'#f48626',blue);
 }
-function depot(g) {
-  // Oxidised truss, platform clock, ropes and warm lamps.
-  const steel='#393238',rust='#b76139';
-  for (const side of sides) {
-    const edge=720+side*269;
-    for(const offset of [0,12]) {
-      g.pipe([[720,148,123+offset],[720+side*139,149,109+offset],[edge,150,55+offset]],4,steel);
-    }
-    for(let j=1;j<=11;j++){
-      const x=720+side*j*23,h=123-57*(j/11)**2;
-      g.beam([x,150,h-7],[x+side*12,150,h+10],2,rust);
-      if(j%3===0){
-        g.pipe([[x,150,h],[x,150,h-34]],1,steel);
-        g.tower(x,150,h-55,9,8,22,'#ffcd7c',12);
-        g.tower(x,150,h-33,15,3,9,steel,12);
-        g.glow(x,150,h-47,59,'#ffa034',.9);
-      }
-    }
-    for(let j=0;j<8;j++){
-      const x=720+side*(379+j*11),y=219+j*95;
-      spray(g,x,y,13,.55,['#be642b','#e6ad50','#855327']);
-    }
-  }
-  hoop(g,719,146,81,31,5,brass);
-  for(let i=0;i<12;i++) {
-    const t=i*TAU/12;
-    g.orb(719+23*cos(t),148,83+23*sin(t),1.7,1,2,steel);
-  }
-  g.glow(719,146,82,69,'#ffcf79',.36);
-}
 function neon(g) {
   const cyan='#3bf5ff',rose='#ff448c';
   feathers(g,720,141,100,1.5,cyan,'#5d4eea');
@@ -411,33 +265,6 @@ function neon(g) {
   hoop(g,720,144,98,54,4,rose,.64);
   crest(g,720,155,104,47,rose,'#381966',cyan);
   g.glow(720,155,103,115,'#ff3eaf',.52);
-}
-function rift(g) {
-  // Floating double-ended prism with tilted, intersecting orbits.
-  for (let i=0;i<38;i++) {
-    const x=495+g.rand()*450,h=20+g.rand()*89;
-    g.tower(x,72,1,16,9,h,i%3?'#45329b':'#247eb8',5,i);
-    g.tower(x,72,h,9,0,g.rand()*33,'#79f2ff',5,i);
-  }
-  for(const side of sides){
-    const x=720+side*113;
-    g.pipe([[x+side*59,94,0],[x,117,8],[x-side*33,130,48],[x,113,101],[x+side*51,97,152]],t=>3+12*sin(t*PI),'#98fafa',25,7);
-    g.glow(x,120,80,80,'#3aaafa',.63);
-    g.glow(720+side*389,128,55,145,'#4af8ff',.47);
-  }
-  const n=9;
-  for(let i=0;i<n;i++){
-    const p=(j,d,z)=>[720+d*cos(TAU*j/n),144+.59*d*sin(TAU*j/n),z];
-    g.face([p(0,0,17),p(i,52,98),p(i+1,52,98)],i%2?'#3784ea':'#a8fcff');
-    g.face([p(0,0,180),p(i+1,52,98),p(i,52,98)],i%2?'#dbb8ff':'#37e9ff');
-    g.beam(p(i,52,98),p(0,0,180),1.5,'#f7fdff');
-  }
-  for(const s of sides) {
-    const track=t=>[720+99*cos(t),144+56*sin(t),91+25*s*cos(t)];
-    for(let i=0;i<40;i++)g.beam(track(i*TAU/40),track((i+1)*TAU/40),1.8,'#ccfcff');
-  }
-  g.glow(720,150,83,134,'#67faff',.59);
-  spark(g,741,178,134,13,ivory);
 }
 function playroom(g) {
   // A basket of speckled eggs, with woven reeds, toys and a little pinwheel.
@@ -501,7 +328,7 @@ function ocean(g) {
   }
 }
 
-const details = [null,geode,gym,village,twilight,league,seal,bay,pass,grove,campus,depot,neon,rift,playroom,ocean];
+const details = {2:gym, 3:village, 5:league, 7:bay, 8:pass, 10:campus, 12:neon, 14:playroom, 15:ocean};
 export function sculptLandmarks(id,g) {
-  details[id](g);
+  details[id]?.(g);
 }

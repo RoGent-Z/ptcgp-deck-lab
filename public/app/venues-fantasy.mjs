@@ -7,75 +7,6 @@ function floor(g, color) {
   g.box(720, 450, -10, 1700, 1160, 9, color);
 }
 
-function sparkle(g, x, y, z, size, color) {
-  const p = [x, y, z];
-  for (const dx of [-1, 1]) {
-    for (const dz of [-1, 1]) {
-      g.face([p, [x + size * dx * 0.68, y, z], [x + size * dx * 0.17, y, z + size * dz * 0.22]], color);
-      g.face([p, [x + size * dx * 0.17, y, z + size * dz * 0.22], [x, y, z + size * dz]], color);
-    }
-  }
-}
-
-// Faceted prismatic points. The darker root is partly submerged in the pool.
-function quartz(g, x, y, w, h, tilt, colors) {
-  const corner = (i, t, r) => [
-    x + tilt * t + w * r * cos(TAU * i / 6 + 0.17),
-    y + w * r * sin(TAU * i / 6 + 0.17),
-    h * t
-  ];
-  const tip = corner(0, 1, 0);
-  for (let i = 0; i < 6; i++) {
-    const a = corner(i, 0.73, 0.82), b = corner(i + 1, 0.73, 0.82);
-    const c = corner(i, 0.01, 1), d = corner(i + 1, 0.01, 1);
-    g.face([a, b, tip], i === 2 ? '#ffffff' : colors[0]);
-    g.face([a, c, d], colors[1 + i % 3]);
-    g.face([a, d, b], colors[i % 3]);
-  }
-}
-
-function cave(g) {
-  floor(g, '#154579');
-  const gems = [
-    ['#d3ffff', '#22dcbc', '#50eef5', '#1786cf'],
-    ['#eee8ff', '#6374fb', '#948fff', '#5630ab'],
-    ['#ffedff', '#e441a3', '#ff92f6', '#8228b3'],
-    ['#fffbd3', '#f78d4e', '#ffdc82', '#c73e88']
-  ];
-  // The lake opens between staggered ledges of blue basalt.
-  for (let i = 0; i < 100; i++) {
-    const x = g.rand() * 1440, y = g.rand() * 935;
-    g.box(x, y, 0, 12 + 45 * g.rand(), 1 + 2 * g.rand(), 0.3, i % 4 === 0 ? '#55b3e5' : '#22669e');
-  }
-  for (let i = 0; i < 29; i++) {
-    const x = 50 * i, y = 32 + 22 * sin(i * 0.8);
-    g.tower(x, y, 0, 76, 47, 15 + g.rand() * 31, ['#302661', '#193269', '#251e4a'][i % 3], 6, i);
-    g.tower(x + 25, y - 32, 0, 55, 34, 36 + g.rand() * 35, '#161a3a', 5, i);
-    if (i % 3 === 0) quartz(g, x, y + 49, 12, 53, 12, gems[i % 4]);
-  }
-  function cluster(x, y, s, i) {
-    g.ring(x, y, 0.8, 84 * s, 86 * s, '#65cfef', 32);
-    g.ring(x, y, 0.9, 68 * s, 73 * s, '#34a4d8', 32);
-    g.tower(x, y, 1, 64 * s, 45 * s, 12 * s, '#182349', 8, i);
-    for (const [dx, dy, r, h, lean, k] of [[-29, 1, 19, 109, -32, 1], [26, 0, 18, 124, 30, 3],
-      [-6, 6, 29, 181, 8, 0], [23, 23, 15, 76, 18, 2], [-19, 31, 12, 50, -6, 1]]) {
-      quartz(g, x + dx * s, y + dy * s, r * s, h * s, lean * s, gems[(i + k) % 4]);
-    }
-    sparkle(g, x - 12 * s, y + 48 * s, 181 * s, 14 * s, '#ffffff');
-    sparkle(g, x + 38 * s, y + 50 * s, 126 * s, 7 * s, '#fff8bc');
-  }
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 12; i++) {
-      const x = 720 + side * (548 + 21 * sin(i * 1.9)), y = 158 + i * 70;
-      g.orb(x, y, 5, 80, 59, 41 + g.rand() * 48, i % 2 ? '#2b2964' : '#172347');
-    }
-    for (const [distance, y, size, hue] of [[395, 175, 1.05, 0], [255, 99, 0.52, 1], [418, 356, 0.64, 2],
-      [440, 588, 0.55, 1], [457, 773, 0.67, 3], [282, 940, 0.68, 0]]) {
-      cluster(720 + side * distance, y, size, side === -1 ? hue : (hue + 2) % 4);
-    }
-  }
-}
-
 // A track around a striped practice pitch with padded targets and jump bars.
 function training(g) {
   floor(g, '#cc4637');
@@ -133,65 +64,6 @@ function training(g) {
   for (let i = 0; i < 26; i++) {
     for (let j = 0; j < 2; j++) {
       g.box(495 + i * 18, 845 + j * 18, 1, 18, 18, 1, (i + j) % 2 ? ink : white);
-    }
-  }
-}
-
-function boundary(g) {
-  const gold = '#ffd687', pale = '#ffefc1', lilac = '#ccbaff', violet = '#8b69cc';
-  floor(g, '#231b48');
-  const center = [720, 480, 0];
-  const at = (a, r, z) => [center[0] + r * cos(a), center[1] + r * sin(a), z];
-  for (const [radius, band, color] of [[390, 18, '#3f3273'], [417, 3, lilac], [424, 1, pale],
-    [446, 2, violet], [478, 4, gold], [485, 1, gold], [511, 24, '#492f71'], [540, 3, violet]]) {
-    g.ring(720, 480, 0, radius, radius + band, color, 96);
-  }
-  for (let i = 0; i < 48; i++) {
-    const a = TAU * i / 48, b = a + TAU / 48;
-    g.face([at(a, 428, 1), at(a + TAU / 96, 464, 1), at(b, 428, 1)], i % 2 ? '#714685' : '#5c4190');
-    g.face([at(a - 0.019, 470, 1), at(a, 449, 1), at(a + 0.019, 470, 1), at(a, 493, 1)], gold);
-    if (i % 3 === 0) {
-      g.beam(at(a, 510, 2), at(a + TAU * 3 / 16, 510, 2), 1.4, violet, 4);
-    }
-  }
-  for (let i = 0; i < 120; i++) {
-    const x = g.rand() * 1440, y = g.rand() * 953;
-    if (Math.hypot(x - 720, y - 480) < 360) continue;
-    sparkle(g, x, y, 7 + g.rand() * 100, 3 + g.rand() * 7, i % 2 ? pale : lilac);
-  }
-  // Two elevated astrolabes. The orbit planes cross in front and behind
-  // the central gem, so the bands remain legible at phone width.
-  for (const side of [-1, 1]) {
-    const x = 720 + side * 385, y = 172;
-    g.tower(x, y, 1, 67, 61, 12, '#574285', 10);
-    g.tower(x, y, 13, 61, 61, 5, gold, 10);
-    g.tower(x, y, 18, 61, 52, 14, '#433269', 10);
-    g.ring(x, y, 33, 36, 41, lilac);
-    g.tower(x, y, 32, 29, 13, 35, gold, 10);
-    g.orb(x, y, 114, 31, 21, 32, side === -1 ? '#ffab6b' : '#96c2ff', 1);
-    function orbit(t, r, tilt, depth) {
-      const u = r * cos(t), v = r * sin(t);
-      return [x + u * cos(tilt) - v * sin(tilt), y + v * depth,
-        114 + u * sin(tilt) + v * cos(tilt)];
-    }
-    for (const [r, w, tilt, depth, color] of [[77, 5, 0, -0.24, gold], [66, 3, 0.6 * side, 0.5, pale],
-      [79, 3, -0.5 * side, 0.53, lilac]]) {
-      for (let i = 0; i < 40; i++) {
-        const a = TAU * i / 40, b = TAU * (i + 1) / 40;
-        g.face([orbit(a, r, tilt, depth), orbit(a, r - w, tilt, depth),
-          orbit(b, r - w, tilt, depth), orbit(b, r, tilt, depth)], color);
-      }
-      g.orb(...orbit(side + tilt, r, tilt, depth), 7, 5, 7, color);
-    }
-    sparkle(g, x, y + 23, 144, 20, '#ffffff');
-    for (const [r, py] of [[435, 373], [466, 648], [265, 919]]) {
-      const px = 720 + side * r;
-      g.tower(px, py, 1, 35, 26, 17, '#55417a', 6);
-      g.tower(px, py, 18, 26, 24, 6, gold, 6);
-      g.tower(px, py, 24, 21, 9, 48, '#5c4392', 6);
-      g.tower(px, py, 72, 12, 19, 11, gold, 6);
-      g.tower(px, py, 90, 0.4, 16, 30, violet, 5);
-      g.tower(px, py, 120, 16, 0.4, 30, lilac, 5);
     }
   }
 }
@@ -370,9 +242,7 @@ function nursery(g) {
 
 export function fantasyVenue(id, g) {
   switch (id) {
-    case 1: return cave(g);
     case 2: return training(g);
-    case 6: return boundary(g);
     case 12: return arcade(g);
     case 14: return nursery(g);
   }

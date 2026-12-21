@@ -7,7 +7,7 @@ const TAU = Math.PI * 2;
 
 // Keep lighting in world space so patterns stay on the model at every resolution.
 function finishMaterial(THREE, id) {
-  const nocturnal = [1,4,6,12,13,15].includes(id);
+  const nocturnal = [12,15].includes(id);
   const material = new THREE.MeshPhongMaterial({
     vertexColors:true, side:THREE.DoubleSide, shininess:28,
     specular:nocturnal ? 0x48516a : 0x363039
@@ -46,25 +46,44 @@ function finishMaterial(THREE, id) {
       if(place==14.||place==11.) {
         textureAmount+=.08*sin(uvw.y*1.3+12.*noise2(uvw*vec2(.01,.06)));
       }
+      if (place==1.||place==4.||place==6.||place==9.||place==11.||place==13.) {
+        float stone=noise2(vec2(terrain.x*.031,terrain.y*.1)+drift*2.);
+        textureAmount*=.86+.21*stone+.075*noise2(uvw*.68);
+        if (place==6.||place==11.) {
+          textureAmount+=.13*sin(terrain.y*.7+drift*3.)*(1.-ground);
+        }
+      }
+      if (terrain.z < -1240. && (place==1.||place==4.||place==6.||place==9.||place==11.||place==13.)) textureAmount=1.;
       diffuseColor.rgb*=textureAmount;
-      bool water=place==15.||((place==1.||place==7.||place==8.||place==13.)
-                   && diffuseColor.b>1.27*diffuseColor.r && terrain.y<4.);
+      bool water=place==15.||(((place==7.||place==8.) && terrain.y<4.)
+                   || ((place==1.||place==13.) && terrain.y<1.8 && terrain.z>-1200.))
+                   && diffuseColor.b>1.27*diffuseColor.r;
       if(water) {
-        vec2 a=uvw*.066;
+        bool calm=(place==1.||place==13.);
+        vec2 a=uvw*(calm ? .042 : .066);
         for (int j=0;j<3;j++) a+=vec2(sin(a.y+float(j)),cos(a.x-.4*float(j)));
         float ripple=1.-abs(sin(a.x+a.y+.9*drift));
-        float gleam=pow(ripple,5.)*.45+pow(ripple,14.)*.35;
+        float gleam=pow(ripple,calm ? 4. : 5.)*(calm ? .18 : .45)+pow(ripple,calm ? 10. : 14.)*(calm ? .11 : .35);
         float ray=pow(noise2(vec2((terrain.x+.22*terrain.z)*.02,terrain.z*.001)),3.);
-        diffuseColor.rgb*=.68+.41*drift+ray*.44;
-        diffuseColor.rgb+=vec3(.43,.96,1.)*(gleam*(.16+.32*ground)+ray*.13);
+        diffuseColor.rgb*=(calm ? .78 : .68)+.36*drift+ray*(calm ? .22 : .44);
+        diffuseColor.rgb+=(calm ? vec3(.52,.94,.88) : vec3(.43,.96,1.))*(gleam*(calm ? .55 : (.16+.32*ground))+ray*(calm ? .08 : .13));
       }
     `).replace('#include <opaque_fragment>',`
       float rim=pow(max(0.,1.0-abs(dot(normal,normalize(vViewPosition)))),3.);
       outgoingLight+=rim*(diffuseColor.rgb+.09)*.44;
-      float dark= (place==1.||place==4.||place==6.||place==12.||place==13.||place==15.) ? 1. : 0.;
+      float dark= (place==12.||place==15.) ? 1. : 0.;
       float brightness=max(max(diffuseColor.r,diffuseColor.g),diffuseColor.b);
       outgoingLight+=dark*diffuseColor.rgb*smoothstep(.65,1.,brightness)*.33;
       outgoingLight*=1.-.17*smoothstep(410.,735.,abs(terrain.x));
+      if (place==1.||place==4.||place==6.||place==9.||place==11.||place==13.) {
+        // Distant ridgelines and canopies recede into the atmospheric colour.
+        float farFog=1.-smoothstep(-1100.,-635.,terrain.z);
+        vec3 skyTint = place==1. ? vec3(.02,.03,.04) :
+          place==4. ? vec3(.18,.045,.13) : place==6. ? vec3(.19,.12,.105) :
+          place==9. ? vec3(.03,.29,.33) : place==11. ? vec3(.64,.71,.86) : vec3(.39,.57,.76);
+        bool isSky = terrain.z < -1240.;
+        outgoingLight=isSky ? diffuseColor.rgb : mix(outgoingLight,skyTint,farFog*.54);
+      }
       #include <opaque_fragment>
     `);
   };
@@ -185,8 +204,29 @@ export function buildVenue(THREE, id, painter, mobile = false) {
     });
     solid(section(a),section(b),color);
   }
-  const kit = {box,tower,ring,beam,orb,face,rand,surface,lathe,pipe,glow};
-  painter(id,kit);
+  const translucent = [];
+  function dome(x,y,z,rx,depth,rz,color) {
+    const geometry = new THREE.SphereGeometry(1,64,32,0,TAU,0,Math.PI/2);
+    const material = new THREE.MeshPhongMaterial({
+      color, emissive:color, emissiveIntensity:.72, transparent:true, opacity:.43, depthWrite:false, shininess:20
+    });
+    const shell = new THREE.Mesh(geometry,material);
+    shell.scale.set(rx,rz,depth);
+    shell.position.set(x-720,z,(y-450)/.6);
+    translucent.push(shell);
+  }
+  // Rotate a complete building as a unit in the ground plane, before computing normals.
+  function group(x,y,dy,angle,draw) {
+    const start=vertices.length, c=Math.cos(angle), s=Math.sin(angle);
+    draw();
+    for(let i=start;i<vertices.length;i+=3) {
+      const a=vertices[i]-(x-720), b=vertices[i+2]-(y-450)/.6;
+      vertices[i]=x-720+c*a-s*b;
+      vertices[i+2]=(y+dy-450)/.6+s*a+c*b;
+    }
+  }
+  const kit = {box,tower,ring,beam,orb,face,rand,surface,lathe,pipe,glow,dome,group};
+  const atmosphere = painter(id,kit);
   sculptLandmarks(id,kit);
   const scene = new THREE.Scene();
   const camera = new THREE.OrthographicCamera(mobile ? -570 : -720, mobile ? 570 : 720, 450, -450, 1, 6000);
@@ -200,7 +240,7 @@ export function buildVenue(THREE, id, painter, mobile = false) {
   const material = finishMaterial(THREE,id);
   const mesh = new THREE.Mesh(geometry,material);
   mesh.castShadow = mesh.receiveShadow = true;
-  const night=[1,4,6,12,13,15].includes(id);
+  const night=[12,15].includes(id);
   const sky = new THREE.HemisphereLight(night ? 0xb0caff : 0xfff9ec,night ? 0x8e71ed : 0xaccaf5,night ? 1.27 : 1.62);
   const sun = new THREE.DirectionalLight(night ? 0xb3eaff : 0xffebc9,night ? 2.3 : 2.78);
   sun.position.set(-920,1280,-640);
@@ -213,10 +253,11 @@ export function buildVenue(THREE, id, painter, mobile = false) {
   sun.shadow.camera.updateProjectionMatrix();
   sun.shadow.bias = -0.0007;
   sun.shadow.normalBias = 1.2;
-  scene.add(mesh, sky, sun, bounce);
-  return {scene, camera, halos, dispose() {
+  scene.add(mesh, sky, sun, bounce,...translucent);
+  return {scene, camera, halos, atmosphere, dispose() {
     geometry.dispose();
     material.dispose();
     sun.shadow.dispose();
+    for (const layer of translucent) { layer.geometry.dispose(); layer.material.dispose(); }
   }};
 }

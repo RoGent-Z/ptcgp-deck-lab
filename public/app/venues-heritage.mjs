@@ -38,97 +38,6 @@ function arch(g, x, y, z, w, h, color) {
   g.face(points, color);
 }
 
-function clock(g, x, y, z, r, dark, dial) {
-  g.beam([x, y, z], [x, y + 2, z], r, dark, 16);
-  g.beam([x, y + 2, z], [x, y + 3, z], r * 0.85, dial, 16);
-  for (const [a, len] of [[-1, 0.47], [0.34, 0.72]]) {
-    g.beam([x, y + 4, z], [x + Math.sin(a) * len * r, y + 4, z + Math.cos(a) * len * r], 1.6, dark);
-  }
-}
-
-// Twilight square. The gilded skyline and festoon lights frame a pair of
-// different focal points, a stepped fountain and a clock with a copper spire.
-function plaza(g) {
-  ground(g, '#464569');
-  const gold = '#ffbf66', deep = '#332e59', glow = '#fff3b5';
-  for (let j = 0; j < 14; j++) {
-    for (let i = 0; i < 20; i++) {
-      if (j > 2 && j < 12 && i > 5 && i < 14) continue;
-      const x = 36 + i * 72, y = j * 68;
-      g.face([[x - 35, y + 33, 1], [x + 35, y + 33, 1], [x + 35, y - 33, 1], [x - 35, y - 33, 1]],
-        (i + j) % 2 ? '#67638d' : '#5a587f');
-    }
-  }
-  for (const r of [392, 400, 494]) g.ring(720, 470, 1.4, r, r + 3, gold, 72);
-  for (let i = 0; i < 36; i++) {
-    const a = i * TAU / 36;
-    g.box(720 + 442 * Math.cos(a), 470 + 442 * Math.sin(a), 1.1, 23, 23, 1, '#b8a2c1', a + PI / 4);
-  }
-  for (let i = 0; i < 15; i++) {
-    const x = 48 + i * 96;
-    const h = 46 + (i % 3) * 13;
-    g.box(x, 29, 1, 94, 72, h, ['#aa637e', '#8f72a5', '#826795'][i % 3]);
-    g.box(x, 67, h - 8, 92, 6, 3, gold);
-    roof(g, x, 29, h + 1, 98, 80, 36, i % 2 ? '#533f8a' : '#346589', '#282951');
-    for (const dx of [-31, 0, 31]) {
-      arch(g, x + dx, 66, 5, 20, 30, deep);
-      arch(g, x + dx, 67, 8, 14, 24, (i + dx) % 4 ? glow : '#ea9177');
-    }
-  }
-  for (const [x, y, h, r] of [[455, 116, 76, 27], [991, 116, 72, 27],
-    [1111, 185, 130, 46]]) {
-    g.tower(x, y, 1, r, r * 0.94, h, '#885789', 8, PI / 8);
-    g.tower(x, y, h - 10, r + 4, r + 4, 9, gold, 8);
-    g.tower(x, y, h, r + 13, r * 0.4, r * 0.7, '#3d96a4', 8);
-    g.tower(x, y, h + r * 0.7, r * 0.43, 1, r * 0.86, '#286582', 8);
-    g.orb(x, y, h + r * 1.56, 6, 6, 7, gold);
-    clock(g, x, y + r, h - 41, r * 0.54, deep, glow);
-  }
-  const x = 321, y = 152;
-  for (const [z, r] of [[1, 73], [40, 43], [77, 24]]) {
-    g.tower(x, y, z, r * 0.8, r, 12, '#abaade', 12);
-    g.ring(x, y, z + 13, r - 5, r, gold, 12);
-    g.tower(x, y, z + 12, r - 5, r - 5, 1, '#55dfec');
-    g.tower(x, y, z + 13, r * 0.27, r * 0.12, 27, '#7c81c7', 8);
-    for (const side of [-1, 1]) {
-      const lip = [x + side * r * 0.79, y, z + 14];
-      const tip = [x + side * r * 0.48, y, z + 37];
-      g.beam(lip, tip, 2.2, '#b6ffff');
-      g.beam(tip, [x, y, z + 30], 2.2, '#78faff');
-    }
-  }
-  g.tower(x, y, 114, 1, 14, 22, gold, 5);
-  g.tower(x, y, 136, 14, 1, 22, glow, 5);
-
-  for (const side of [-1, 1]) {
-    for (let i = 0; i < 6; i++) {
-      const px = 720 + side * (418 + 25 * i), py = 310 + i * 116;
-      const fabric = ['#ef567f', '#32c1bf', '#8755cd'][i % 3];
-      g.box(px, py, 1, 88, 52, 31, deep);
-      g.box(px, py, 30, 94, 56, 4, gold);
-      for (const dx of [-39, 39]) g.box(px + dx, py, 31, 4, 5, 39, gold);
-      for (let s = -3; s <= 3; s++) {
-        const color = s % 2 ? fabric : '#fff1d2';
-        const l = px + (s - 0.5) * 14;
-        for (const dy of [-37, 37]) {
-          g.face([[l, py, 87], [l + 14, py, 87], [l + 14, py + dy, 61], [l, py + dy, 61]], color);
-        }
-        g.face([[l, py + 37, 52], [l + 14, py + 37, 52], [l + 14, py + 37, 61], [l, py + 37, 61]], color);
-      }
-      for (let k = 0; k < 4; k++) g.orb(px - 26 + k * 17, py + 20, 38, 7, 6, 6, k % 2 ? '#eda3c9' : gold);
-    }
-  }
-  for (const yLine of [184, 943]) {
-    let prev;
-    for (let i = 0; i <= 48; i++) {
-      const p = [i * 30, yLine, 132 + 22 * Math.cos(i * PI / 5)];
-      if (prev) g.beam(prev, p, 1.5, deep, 4);
-      g.orb(p[0], yLine, p[2] - 7, 6, 6, 8, i % 3 ? glow : '#ff9080');
-      prev = p;
-    }
-  }
-}
-
 // The arch voussoirs follow an elliptical colonnade. Their reveals remain
 // visible as the arcade turns the corner onto the two sides of the arena.
 function colosseum(g) {
@@ -284,83 +193,6 @@ function academy(g) {
   for (let x = 0; x < 1440; x += 42) g.box(x, 887, 9, 13, 13, 1, ivory, PI / 4);
 }
 
-// Disused terminus with a rusting railcar, riveted tank and an empty siding.
-function station(g) {
-  const rust = '#ae5734', steel = '#596569', dark = '#303941', cream = '#ffda97';
-  ground(g, '#756758');
-  for (const x of [301, 1139]) {
-    for (let i = 0; i < 40; i++) {
-      g.box(x, i * 24, 0, 100, 11, 4, i % 3 ? '#544237' : '#5e4e44');
-    }
-    for (const dx of [-28, 28]) {
-      g.box(x + dx, 450, 4, 7, 970, 8, rust);
-      g.box(x + dx, 450, 12, 5, 970, 1, '#bdc0b0');
-    }
-    for (let j = 0; j < 55; j++) {
-      const offset = (j % 2 ? 1 : -1) * (42 + g.rand() * 28);
-      g.orb(x + offset, g.rand() * 900, 2, 5, 8, 5, j % 3 ? '#9c9583' : '#514a48');
-    }
-    for (let j = 0; j < 42; j++) {
-      const px = x + (g.rand() - 0.5) * 170, py = g.rand() * 950;
-      for (let k = -1; k <= 1; k++) {
-        g.face([[px, py, 3], [px + 5, py, 3], [px + 14 * k, py, 21 + g.rand() * 25]], k ? '#e7b348' : '#aa863e');
-      }
-    }
-  }
-  g.box(720, 450, 0, 712, 961, 20, '#9b8872');
-  for (const x of [381, 1059]) {
-    g.box(x, 450, 20, 11, 961, 2, '#f1ae37');
-    for (let i = 0; i < 30; i++) g.box(x, i * 32, 22, 11, 14, 1, dark);
-  }
-  g.box(717, 67, 20, 615, 116, 77, '#b36746');
-  roof(g, 717, 67, 97, 648, 145, 55, '#587575', dark);
-  for (let x = 468; x < 1020; x += 62) {
-    arch(g, x, 126, 20, 42, 66, cream);
-    arch(g, x, 127, 20, 31, 58, dark);
-    g.box(x, 128, 20, 3, 3, 55, steel);
-  }
-  clock(g, 719, 141, 83, 29, dark, '#ffdb96');
-  // Long patched roof and observation windows at the front of the train.
-  for (const [x, y] of [[301, 199], [1139, 636]]) {
-    g.box(x, y, 13, 88, 244, 18, dark);
-    g.box(x, y, 31, 92, 240, 80, '#ba562c');
-    g.box(x, y, 57, 94, 242, 47, '#e3b476');
-    g.box(x, y, 104, 98, 250, 10, steel);
-    g.box(x, y, 114, 83, 247, 7, '#869592');
-    for (const dy of [-81, 0, 81]) {
-      g.box(x, y + dy, 121, 48, 40, 7, dark);
-      for (let i = -2; i <= 2; i++) g.box(x, y + dy + 7 * i, 128, 46, 4, 2, steel);
-    }
-    for (const dx of [-21, 21]) {
-      g.box(x + dx, y + 122, 66, 35, 3, 31, '#293a45');
-      g.beam([x + dx, y + 120, 43], [x + dx, y + 127, 43], 6, cream);
-    }
-    g.box(x, y + 124, 22, 108, 12, 10, dark);
-  }
-  // Water tower and low-pressure pipe.
-  for (const x of [1107, 145]) {
-    for (const dx of [-36, 36]) {
-      g.box(x + dx, 169, 14, 9, 10, 115, dark);
-      g.beam([x + dx, 169, 21], [x - dx, 169, 99], 3, rust);
-    }
-    g.tower(x, 165, 102, 54, 54, 60, '#a36440', 12);
-    for (const z of [102, 131, 160]) g.tower(x, 165, z, 56, 56, 5, dark, 12);
-    g.tower(x, 165, 165, 61, 4, 28, '#548185', 12);
-  }
-  for (const y of [204, 532, 924]) {
-    for (const x of [252, 1188]) {
-      g.box(x, y, 1, 9, 12, 134, dark);
-      g.box(x, y, 124, 71, 7, 5, '#865843');
-      g.box(x, y, 64, 23, 9, 46, dark);
-      for (const z of [76, 98]) g.beam([x, y + 4, z], [x, y + 10, z], 8, z === 98 ? '#ff4c27' : '#536356', 8);
-    }
-    for (let i = 0; i < 12; i++) {
-      const wire = k => [252 + 78 * k, y, 130 - 43 * Math.sin(PI * k / 12)];
-      g.beam(wire(i), wire(i + 1), 1.6, dark, 4);
-    }
-  }
-}
-
 // A submerged stepped sanctuary, broken porticoes and fans of scarlet coral.
 function temple(g) {
   const jade = '#368d8a', teal = '#176179', gold = '#fac574', edge = '#7ce8dd', dark = '#103b56';
@@ -440,7 +272,7 @@ function temple(g) {
   }
 }
 
-const landmarks = { 4: plaza, 5: colosseum, 10: academy, 11: station, 15: temple };
+const landmarks = { 5: colosseum, 10: academy, 15: temple };
 
 export function heritageVenue(id, g) {
   landmarks[id](g);
