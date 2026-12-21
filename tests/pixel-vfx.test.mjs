@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
+import * as THREE from '../public/assets/three-0.170.0/three.module.min.js';
 import { getBattleSlotElevation } from '../public/app/pokemon3d.mjs';
+import { createVfx3d } from '../public/app/vfx3d.mjs';
 import {
   buildPixelAttackEffect,
   buildPixelEnergyEffect,
@@ -236,4 +238,68 @@ test('vfx-pixel.mjs smoke renders key archetypes, lifecycle FX, +20 weakness, an
   assert.ok(weakMock.ops.length > plainMock.ops.length, 'Weakness +20 badge must emit extra badge pixels');
   assert.ok(weakMock.colors.has('#b91c1c'), 'Weakness +20 badge must use crimson outline color');
   assert.ok(shieldMock.colors.has('#38bdf8'), 'Shielded floating number must draw cyan shieldHex icon');
+});
+
+test('ability-vfx.json covers 100% of unique Pokemon abilities in cards.json and assigns continuous auras to passives', () => {
+  const cardsJson = JSON.parse(readFileSync(new URL('../public/data/cards.json', import.meta.url), 'utf8'));
+  const cards = Array.isArray(cardsJson) ? cardsJson : (cardsJson.cards || []);
+  const expected = new Set();
+  for (const card of cards) {
+    if (card?.type !== 'pokemon' || !Array.isArray(card.attacks) && !Array.isArray(card.abilities)) continue;
+    for (const ab of card.abilities || []) {
+      const name = String(ab?.name || '').trim();
+      if (name) expected.add(name);
+    }
+  }
+
+  const abJson = JSON.parse(readFileSync(new URL('../public/data/ability-vfx.json', import.meta.url), 'utf8'));
+  const abilities = abJson.abilities && typeof abJson.abilities === 'object' ? abJson.abilities : abJson;
+  const actualNames = Object.keys(abilities);
+  const actual = new Set(actualNames);
+  const missing = [...expected].filter((n) => !actual.has(n));
+  const extra = [...actual].filter((n) => !expected.has(n));
+  assert.deepEqual(missing, [], `Missing abilities in ability-vfx.json: ${missing.slice(0, 10).join(', ')}`);
+  assert.deepEqual(extra, [], `Extra abilities in ability-vfx.json: ${extra.slice(0, 10).join(', ')}`);
+  assert.equal(actualNames.length, expected.size, 'Exact unique ability count must match cards.json');
+  assert.equal(actualNames.length, 179, 'Expected 179 unique Pokemon abilities');
+
+  for (const name of actualNames) {
+    const spec = abilities[name];
+    assert.ok(spec && typeof spec === 'object', `Ability spec missing for ${name}`);
+    assert.ok(['active', 'passive', 'damage', 'passive_damage', 'triggered'].includes(spec.mode), `Invalid mode "${spec.mode}" for ${name}`);
+    if (spec.mode === 'passive' || spec.mode === 'passive_damage') {
+      assert.ok(spec.auraStyle && spec.auraStyle !== 'none', `Passive ability "${name}" must define a non-none auraStyle`);
+    }
+    assert.ok(Array.isArray(spec.palette) && spec.palette.length === 4, `Palette must have 4 hex colors for ${name}`);
+    assert.ok(['iris', 'prism', 'crest'].includes(spec.cutinStyle), `Invalid cutinStyle "${spec.cutinStyle}" for ${name}`);
+  }
+});
+
+test('vfx3d.mjs contains zero bitmap overlays/backdrop-filter and runs cleanly with Three.js across FX & passive auras', () => {
+  const forbidden = /\bdrawImage\b|assets\/vfx|\bVFX_ASSETS\b|\bVFX_SPRITE_FILES\b|\bdrawSpritePair\b|\bdrawFlipbookPair\b|backdrop-filter/;
+  const vfx3dCode = stripComments(readFileSync(new URL('../public/app/vfx3d.mjs', import.meta.url), 'utf8'));
+  assert.doesNotMatch(vfx3dCode, forbidden, 'vfx3d.mjs must not contain bitmap overlays or backdrop-filter');
+
+  const abJson = JSON.parse(readFileSync(new URL('../public/data/ability-vfx.json', import.meta.url), 'utf8'));
+  const vfx3d = createVfx3d(THREE);
+  const src = { x: 720, y: 580, w: 110, h: 148, side: 0, slot: 0 };
+  const dst = { x: 720, y: 260, w: 110, h: 148, side: 1, slot: 0 };
+  const discardDst = { x: 310, y: 220 };
+
+  const energyRes = vfx3d.triggerEnergy({ x: 1080, y: 760 }, src, 'fire', 1, 0);
+  const healRes = vfx3d.triggerHeal(src, 1, 0);
+  const evoRes = vfx3d.triggerEvolve(src, 1, 0);
+  const koRes = vfx3d.triggerKo(dst, discardDst, { targetSlug: 'pidgeot', isFlying: true, flyingLiftPx: 34 }, 1, 0);
+  const dmgAbRes = vfx3d.triggerAbilityBurst(abJson.abilities['飛水手裏劍'], src, dst, { heightM: 1.5, isFlying: true, flyingLiftPx: 34, damage: 20 }, 1, 0);
+  assert.ok(energyRes.duration > 0 && healRes.duration > 0 && evoRes.duration > 0 && koRes.duration > 0 && dmgAbRes.duration > 0);
+  assert.equal(vfx3d.hasActiveEffects(), true);
+
+  vfx3d.syncPassiveAuras([
+    { key: '0:0:u1', side: 0, slot: 0, role: 'active', auraStyle: 'shield_ring', palette: abJson.abilities['GUARD [防守]'].palette },
+    { key: '1:0:u2', side: 1, slot: 0, role: 'active', auraStyle: 'thorn_sparks', palette: abJson.abilities['粗糙皮膚'].palette },
+    { key: '1:1:u3', side: 1, slot: 1, role: 'bench-0', auraStyle: 'magnet_arcs', palette: abJson.abilities['伏特充能'].palette }
+  ]);
+  assert.equal(vfx3d.hasActiveEffects(), true);
+  vfx3d.dispose();
+  assert.equal(vfx3d.hasActiveEffects(), false);
 });

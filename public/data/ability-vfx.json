@@ -1,0 +1,2690 @@
+{
+  "count": 179,
+  "abilities": {
+    "CHECK[確認]": {
+      "name": "CHECK[確認]",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#38bdf8",
+        "#fde047",
+        "#f0f9ff",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "unown eye glyph deck scan",
+      "seed": 771969419
+    },
+    "GUARD [防守]": {
+      "name": "GUARD [防守]",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#60a5fa",
+        "#e2e8f0",
+        "#bfdbfe",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "floating rune stone guard ring",
+      "seed": 336114421
+    },
+    "POWER [力量]": {
+      "name": "POWER [力量]",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#f59e0b",
+        "#e879f9",
+        "#fef3c7",
+        "#451a03"
+      ],
+      "cutinStyle": "crest",
+      "motif": "unown crimson-gold power glyph halo",
+      "seed": 897289777
+    },
+    "不眠": {
+      "name": "不眠",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "sonic_wave",
+      "palette": [
+        "#d97706",
+        "#fef08a",
+        "#f8fafc",
+        "#451a03"
+      ],
+      "cutinStyle": "iris",
+      "motif": "alert owl-eye amber wakeful ring",
+      "seed": 890888779
+    },
+    "伏特充能": {
+      "name": "伏特充能",
+      "mode": "active",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "chain_arc",
+      "palette": [
+        "#facc15",
+        "#38bdf8",
+        "#ffffff",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "spinning horseshoe magnet charge coil",
+      "seed": 111832981
+    },
+    "傳說脈動": {
+      "name": "傳說脈動",
+      "mode": "triggered",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#38bdf8",
+        "#f97316",
+        "#fde047",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "legendary heartbeat prism pulse draw",
+      "seed": 528523770
+    },
+    "傳說進擊": {
+      "name": "傳說進擊",
+      "mode": "triggered",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "flare_blitz",
+      "palette": [
+        "#ef4444",
+        "#8b5cf6",
+        "#fde047",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "apex bike-engine surge energy gather",
+      "seed": 243774246
+    },
+    "免疫": {
+      "name": "免疫",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#f8fafc",
+        "#ef4444",
+        "#dbeafe",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "clean scarlet-white immunity ward",
+      "seed": 709499586
+    },
+    "冰雪場地": {
+      "name": "冰雪場地",
+      "mode": "passive_damage",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "blizzard",
+      "palette": [
+        "#7dd3fc",
+        "#e0f2fe",
+        "#38bdf8",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "swirling sub-zero diamond frost field",
+      "seed": 484261955
+    },
+    "分解鑰匙": {
+      "name": "分解鑰匙",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "gear_grind",
+      "palette": [
+        "#cbd5e1",
+        "#f43f5e",
+        "#fde047",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "jingle key-ring tool shatter snap",
+      "seed": 687142546
+    },
+    "力量連繫": {
+      "name": "力量連繫",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "judgment",
+      "palette": [
+        "#fde047",
+        "#4ade80",
+        "#ffffff",
+        "#14532d"
+      ],
+      "cutinStyle": "crest",
+      "motif": "arceus golden link strength tether",
+      "seed": 332637140
+    },
+    "加強毒性": {
+      "name": "加強毒性",
+      "mode": "passive",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "sludge_wave",
+      "palette": [
+        "#a855f7",
+        "#38bdf8",
+        "#f5d0fe",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "translucent jellyfish amplified toxin veil",
+      "seed": 702009032
+    },
+    "勝利之星": {
+      "name": "勝利之星",
+      "mode": "active",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "star_rain",
+      "palette": [
+        "#ef4444",
+        "#fde047",
+        "#fffbeb",
+        "#7f1d1d"
+      ],
+      "cutinStyle": "crest",
+      "motif": "victini golden V-star coin reroll",
+      "seed": 240701969
+    },
+    "化學之力": {
+      "name": "化學之力",
+      "mode": "passive",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "emp",
+      "palette": [
+        "#84cc16",
+        "#c026d3",
+        "#fef08a",
+        "#1a2e05"
+      ],
+      "cutinStyle": "iris",
+      "motif": "rainbow oil-slick ability mute fog",
+      "seed": 331456581
+    },
+    "厚脂肪": {
+      "name": "厚脂肪",
+      "mode": "passive",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#fb923c",
+        "#38bdf8",
+        "#fef3c7",
+        "#451a03"
+      ],
+      "cutinStyle": "iris",
+      "motif": "thermal dual-tone insulation barrier",
+      "seed": 670790700
+    },
+    "原始法則": {
+      "name": "原始法則",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "rockfall",
+      "palette": [
+        "#a8a29e",
+        "#d97706",
+        "#fef3c7",
+        "#292524"
+      ],
+      "cutinStyle": "iris",
+      "motif": "ancient amber lock blocking evolution",
+      "seed": 398075529
+    },
+    "反擊": {
+      "name": "反擊",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "water_jet",
+      "palette": [
+        "#38bdf8",
+        "#ef4444",
+        "#e0f2fe",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "reactive hydro shock counter flare",
+      "seed": 498242815
+    },
+    "反擊回去": {
+      "name": "反擊回去",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "rockfall",
+      "palette": [
+        "#dc2626",
+        "#fbbf24",
+        "#fef3c7",
+        "#450a0a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "savage wolf stone-fang recoil burst",
+      "seed": 510066068
+    },
+    "古代戰吼": {
+      "name": "古代戰吼",
+      "mode": "triggered",
+      "auraStyle": "dragon_scales",
+      "vfxArchetype": "sonic_wave",
+      "palette": [
+        "#ef4444",
+        "#6366f1",
+        "#fde047",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "crescent roar shockwave bench swap",
+      "seed": 858159629
+    },
+    "同命轟炸": {
+      "name": "同命轟炸",
+      "mode": "damage",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "explosion",
+      "palette": [
+        "#ef4444",
+        "#facc15",
+        "#ffffff",
+        "#450a0a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "voltorb finale crimson-gold detonation",
+      "seed": 290174639
+    },
+    "咒詛金屬": {
+      "name": "咒詛金屬",
+      "mode": "passive",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "steel_beam",
+      "palette": [
+        "#eab308",
+        "#a855f7",
+        "#f8fafc",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "gilded blade curse rune resonance",
+      "seed": 527191463
+    },
+    "嚴寒水流": {
+      "name": "嚴寒水流",
+      "mode": "active",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "surf_wave",
+      "palette": [
+        "#0284c7",
+        "#a5f3fc",
+        "#f0f9ff",
+        "#082f49"
+      ],
+      "cutinStyle": "prism",
+      "motif": "frigid tide sweep forcing switch",
+      "seed": 297913571
+    },
+    "回覆封鎖": {
+      "name": "回覆封鎖",
+      "mode": "passive",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#b45309",
+        "#f43f5e",
+        "#fef3c7",
+        "#1c1917"
+      ],
+      "cutinStyle": "iris",
+      "motif": "clay idol crimson heal-ban seal",
+      "seed": 231679878
+    },
+    "團結一陣": {
+      "name": "團結一陣",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#eab308",
+        "#ef4444",
+        "#fef9c3",
+        "#451a03"
+      ],
+      "cutinStyle": "crest",
+      "motif": "phalanx golden linked brass shields",
+      "seed": 152924577
+    },
+    "堅硬甲殼": {
+      "name": "堅硬甲殼",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#dc2626",
+        "#fde68a",
+        "#bbf7d0",
+        "#450a0a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "crimson spotted rock-hard shell dome",
+      "seed": 241727901
+    },
+    "堅硬膜": {
+      "name": "堅硬膜",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#94a3b8",
+        "#fbbf24",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "liquid chrome hexagonal membrane plate",
+      "seed": 37224294
+    },
+    "堅硬身軀": {
+      "name": "堅硬身軀",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#a8a29e",
+        "#f59e0b",
+        "#e7e5e4",
+        "#1c1917"
+      ],
+      "cutinStyle": "iris",
+      "motif": "granite golem dot-matrix armor ward",
+      "seed": 184759976
+    },
+    "堅韌芳香": {
+      "name": "堅韌芳香",
+      "mode": "passive",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#fef9c3",
+        "#14532d"
+      ],
+      "cutinStyle": "prism",
+      "motif": "blooming petal aura fortifying grass",
+      "seed": 207573128
+    },
+    "塗毒": {
+      "name": "塗毒",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sludge_wave",
+      "palette": [
+        "#a855f7",
+        "#22d3ee",
+        "#a3e635",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "graffiti brush flicking neon toxin",
+      "seed": 217207903
+    },
+    "壞蛋快遞": {
+      "name": "壞蛋快遞",
+      "mode": "passive",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#475569",
+        "#f43f5e",
+        "#e2e8f0",
+        "#09090b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "dark stork apron slip-stream retreat",
+      "seed": 241663558
+    },
+    "多變粉": {
+      "name": "多變粉",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "powder",
+      "palette": [
+        "#a3e635",
+        "#e879f9",
+        "#fb923c",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "tricolor moth shifting dust cloud",
+      "seed": 255445423
+    },
+    "夢魘": {
+      "name": "夢魘",
+      "mode": "passive_damage",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "nightmare",
+      "palette": [
+        "#334155",
+        "#ef4444",
+        "#c084fc",
+        "#020617"
+      ],
+      "cutinStyle": "prism",
+      "motif": "crimson crescent terror dream drain",
+      "seed": 880076327
+    },
+    "夢魘氣場": {
+      "name": "夢魘氣場",
+      "mode": "passive_damage",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "nightmare",
+      "palette": [
+        "#1e1b4b",
+        "#dc2626",
+        "#a855f7",
+        "#020617"
+      ],
+      "cutinStyle": "prism",
+      "motif": "abyssal pitch-black dark pulse lash",
+      "seed": 422595854
+    },
+    "天福": {
+      "name": "天福",
+      "mode": "triggered",
+      "auraStyle": "fairy_glint",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#f8fafc",
+        "#60a5fa",
+        "#f43f5e",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "angelic sky blessing coin ward",
+      "seed": 26194536
+    },
+    "天空支援": {
+      "name": "天空支援",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#f0fdf4",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "sky-forme buoyant emerald tailwind",
+      "seed": 689047686
+    },
+    "威嚇之牙": {
+      "name": "威嚇之牙",
+      "mode": "passive",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "fang",
+      "palette": [
+        "#38bdf8",
+        "#fde047",
+        "#0f172a",
+        "#082f49"
+      ],
+      "cutinStyle": "crest",
+      "motif": "glowing x-ray fang intimidation glare",
+      "seed": 546068200
+    },
+    "孤注移擲": {
+      "name": "孤注移擲",
+      "mode": "triggered",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#f59e0b",
+        "#38bdf8",
+        "#fef3c7",
+        "#451a03"
+      ],
+      "cutinStyle": "crest",
+      "motif": "parting coconut pass energy relay",
+      "seed": 121692371
+    },
+    "安寧之歌": {
+      "name": "安寧之歌",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#f9a8d4",
+        "#a5f3fc",
+        "#fff1f2",
+        "#831843"
+      ],
+      "cutinStyle": "prism",
+      "motif": "soft pastel lullaby heal melody",
+      "seed": 513869291
+    },
+    "密林霸主": {
+      "name": "密林霸主",
+      "mode": "passive",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#15803d",
+        "#fde047",
+        "#bbf7d0",
+        "#052e16"
+      ],
+      "cutinStyle": "prism",
+      "motif": "regal emerald vine double-energy crown",
+      "seed": 31025133
+    },
+    "對戰指導": {
+      "name": "對戰指導",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#2563eb",
+        "#facc15",
+        "#e0f2fe",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "lucario cobalt aura coaching flare",
+      "seed": 483834411
+    },
+    "就是愛吃": {
+      "name": "就是愛吃",
+      "mode": "triggered",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#0f766e",
+        "#fde68a",
+        "#f8fafc",
+        "#042f2e"
+      ],
+      "cutinStyle": "iris",
+      "motif": "sleepy berry snack tummy glow",
+      "seed": 132971744
+    },
+    "尾捉": {
+      "name": "尾捉",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#a855f7",
+        "#fbbf24",
+        "#f3e8ff",
+        "#3b0764"
+      ],
+      "cutinStyle": "iris",
+      "motif": "twin-tail palm snatch tool glint",
+      "seed": 494153738
+    },
+    "布布進化": {
+      "name": "布布進化",
+      "mode": "passive",
+      "auraStyle": "fairy_glint",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#f59e0b",
+        "#38bdf8",
+        "#f472b6",
+        "#451a03"
+      ],
+      "cutinStyle": "prism",
+      "motif": "eight-hue eevee DNA prism shimmer",
+      "seed": 68435431
+    },
+    "平和之風": {
+      "name": "平和之風",
+      "mode": "passive",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#22c55e",
+        "#fde047",
+        "#dcfce7",
+        "#052e16"
+      ],
+      "cutinStyle": "prism",
+      "motif": "masked teal breeze cleansing statuses",
+      "seed": 527101027
+    },
+    "幸福緞帶": {
+      "name": "幸福緞帶",
+      "mode": "triggered",
+      "auraStyle": "fairy_glint",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#f472b6",
+        "#a5f3fc",
+        "#fff1f2",
+        "#831843"
+      ],
+      "cutinStyle": "prism",
+      "motif": "fluttering silk ribbon twin card glow",
+      "seed": 263091563
+    },
+    "幸福補給": {
+      "name": "幸福補給",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#fda4af",
+        "#fef9c3",
+        "#ffffff",
+        "#9d174d"
+      ],
+      "cutinStyle": "prism",
+      "motif": "warm egg-pouch pastel status cleanse",
+      "seed": 45973461
+    },
+    "幻夢飄浮": {
+      "name": "幻夢飄浮",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#38bdf8",
+        "#f43f5e",
+        "#e0f2fe",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "twin jet dragon azure drift trail",
+      "seed": 399169503
+    },
+    "幻影戲法": {
+      "name": "幻影戲法",
+      "mode": "triggered",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#dc2626",
+        "#1e293b",
+        "#f8fafc",
+        "#09090b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "dissolving crimson mirage smoke veil",
+      "seed": 556015496
+    },
+    "引夢擺錘": {
+      "name": "引夢擺錘",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#facc15",
+        "#c084fc",
+        "#fef9c3",
+        "#3b0764"
+      ],
+      "cutinStyle": "prism",
+      "motif": "swinging brass hypnotist pendulum ring",
+      "seed": 643239371
+    },
+    "影子咒縛": {
+      "name": "影子咒縛",
+      "mode": "passive",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#7e22ce",
+        "#f43f5e",
+        "#e9d5ff",
+        "#0f172a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "grinning phantom veil locking supporters",
+      "seed": 506422182
+    },
+    "快攻": {
+      "name": "快攻",
+      "mode": "damage",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "water_jet",
+      "palette": [
+        "#38bdf8",
+        "#0284c7",
+        "#e0f2fe",
+        "#082f49"
+      ],
+      "cutinStyle": "crest",
+      "motif": "sniper finger-gun rapid hydro shot",
+      "seed": 256852922
+    },
+    "恩澤之鹽": {
+      "name": "恩澤之鹽",
+      "mode": "triggered",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#fb923c",
+        "#f8fafc",
+        "#bae6fd",
+        "#431407"
+      ],
+      "cutinStyle": "prism",
+      "motif": "healing pink mineral salt dust shower",
+      "seed": 399456014
+    },
+    "惑耳": {
+      "name": "惑耳",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#6366f1",
+        "#f472b6",
+        "#e0e7ff",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "flipped-ear psychic ripple trance wave",
+      "seed": 670979260
+    },
+    "愛打瞌睡": {
+      "name": "愛打瞌睡",
+      "mode": "triggered",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#f9a8d4",
+        "#cbd5e1",
+        "#fff1f2",
+        "#475569"
+      ],
+      "cutinStyle": "iris",
+      "motif": "floating comic Zzz nap cloud ring",
+      "seed": 273982558
+    },
+    "成長期": {
+      "name": "成長期",
+      "mode": "triggered",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#84cc16",
+        "#fde047",
+        "#f7fee7",
+        "#1a2e05"
+      ],
+      "cutinStyle": "prism",
+      "motif": "glowing emerald chrysalis molt burst",
+      "seed": 254174222
+    },
+    "戲法連繫": {
+      "name": "戲法連繫",
+      "mode": "damage",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#9333ea",
+        "#fde047",
+        "#f5d0fe",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "arceus-linked violet bat ambush bolt",
+      "seed": 38721236
+    },
+    "打劫門牙": {
+      "name": "打劫門牙",
+      "mode": "triggered",
+      "auraStyle": "none",
+      "vfxArchetype": "fang",
+      "palette": [
+        "#ef4444",
+        "#fbbf24",
+        "#f8fafc",
+        "#450a0a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "rocket rat jaw swipe stealing energy",
+      "seed": 265786679
+    },
+    "抓取": {
+      "name": "抓取",
+      "mode": "triggered",
+      "auraStyle": "none",
+      "vfxArchetype": "metal_claw",
+      "palette": [
+        "#94a3b8",
+        "#fbbf24",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "viking beard dagger snagging tools",
+      "seed": 826883835
+    },
+    "採蜜": {
+      "name": "採蜜",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#fde047",
+        "#f472b6",
+        "#fef9c3",
+        "#713f12"
+      ],
+      "cutinStyle": "prism",
+      "motif": "golden nectar puff gathering honey",
+      "seed": 184657723
+    },
+    "提升進化": {
+      "name": "提升進化",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#d97706",
+        "#fef08a",
+        "#f8fafc",
+        "#451a03"
+      ],
+      "cutinStyle": "prism",
+      "motif": "bright accelerated DNA sparkle halo",
+      "seed": 511421397
+    },
+    "撤退指令": {
+      "name": "撤退指令",
+      "mode": "passive",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#fb923c",
+        "#facc15",
+        "#fef3c7",
+        "#7c2d12"
+      ],
+      "cutinStyle": "iris",
+      "motif": "sushi dragon fin relay beacon",
+      "seed": 72728016
+    },
+    "收下傷害": {
+      "name": "收下傷害",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "drain",
+      "palette": [
+        "#a855f7",
+        "#fb923c",
+        "#f3e8ff",
+        "#3b0764"
+      ],
+      "cutinStyle": "iris",
+      "motif": "tumbleweed ghost drawing crimson aches",
+      "seed": 587207898
+    },
+    "新月羽衣": {
+      "name": "新月羽衣",
+      "mode": "triggered",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "moon_beam",
+      "palette": [
+        "#f9a8d4",
+        "#fde047",
+        "#60a5fa",
+        "#4a044e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "cresselia lunar veil healing shimmer",
+      "seed": 204822069
+    },
+    "旋風防守": {
+      "name": "旋風防守",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "tornado",
+      "palette": [
+        "#94a3b8",
+        "#ef4444",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "raptor gust deflection air ring",
+      "seed": 893011766
+    },
+    "日昇之路": {
+      "name": "日昇之路",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sun_flare",
+      "palette": [
+        "#f8fafc",
+        "#f59e0b",
+        "#38bdf8",
+        "#1e293b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "solar lion warp portal blitz swap",
+      "seed": 466367398
+    },
+    "時光回溯": {
+      "name": "時光回溯",
+      "mode": "passive",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "time_warp",
+      "palette": [
+        "#4ade80",
+        "#38bdf8",
+        "#fef08a",
+        "#064e3b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "celebi emerald clock-ring rewind halo",
+      "seed": 195007529
+    },
+    "暗影洞": {
+      "name": "暗影洞",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "shadow_tendril",
+      "palette": [
+        "#7e22ce",
+        "#facc15",
+        "#cbd5e1",
+        "#09090b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "dusknoir belly vortex absorbing damage",
+      "seed": 249594370
+    },
+    "暗黑追擊": {
+      "name": "暗黑追擊",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "shadow_claw",
+      "palette": [
+        "#facc15",
+        "#1e293b",
+        "#60a5fa",
+        "#020617"
+      ],
+      "cutinStyle": "crest",
+      "motif": "moonlight ring luring wounded target",
+      "seed": 601104986
+    },
+    "最後的吶喊": {
+      "name": "最後的吶喊",
+      "mode": "damage",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#a855f7",
+        "#4ade80",
+        "#f0abfc",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "spiritomb keystone echoing soul ring",
+      "seed": 494823707
+    },
+    "朋友搜索": {
+      "name": "朋友搜索",
+      "mode": "triggered",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#c084fc",
+        "#f9a8d4",
+        "#ffffff",
+        "#581c87"
+      ],
+      "cutinStyle": "prism",
+      "motif": "aristocat beckoning silk sparkle",
+      "seed": 659252454
+    },
+    "未來系統": {
+      "name": "未來系統",
+      "mode": "passive",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "psy_beam",
+      "palette": [
+        "#f43f5e",
+        "#22d3ee",
+        "#f8fafc",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "cybernetic future grid cost reducer",
+      "seed": 370544240
+    },
+    "果力全開": {
+      "name": "果力全開",
+      "mode": "passive",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#f472b6",
+        "#4ade80",
+        "#fef08a",
+        "#500724"
+      ],
+      "cutinStyle": "prism",
+      "motif": "twin cherry sunlit vitality spark",
+      "seed": 645868581
+    },
+    "棉花飛行": {
+      "name": "棉花飛行",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#60a5fa",
+        "#fde047",
+        "#f0f9ff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "iris",
+      "motif": "buoyant cotton puff drift breeze",
+      "seed": 449678910
+    },
+    "森林氣息": {
+      "name": "森林氣息",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#22c55e",
+        "#86efac",
+        "#fef9c3",
+        "#052e16"
+      ],
+      "cutinStyle": "prism",
+      "motif": "leafeon leaf-swirl forest energy bloom",
+      "seed": 448416936
+    },
+    "款待": {
+      "name": "款待",
+      "mode": "triggered",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#4ade80",
+        "#d97706",
+        "#ecfccb",
+        "#14532d"
+      ],
+      "cutinStyle": "prism",
+      "motif": "matcha teacup steam comforting heal",
+      "seed": 240125327
+    },
+    "毅力": {
+      "name": "毅力",
+      "mode": "triggered",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#f97316",
+        "#fde047",
+        "#cbd5e1",
+        "#451a03"
+      ],
+      "cutinStyle": "crest",
+      "motif": "unbreakable grit ember second-wind",
+      "seed": 675370179
+    },
+    "毒刺": {
+      "name": "毒刺",
+      "mode": "passive_damage",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "poison_fang",
+      "palette": [
+        "#7e22ce",
+        "#d97706",
+        "#f0abfc",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "kelp dragon stinging purple venom barbs",
+      "seed": 887745781
+    },
+    "毛皮大衣": {
+      "name": "毛皮大衣",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#cbd5e1",
+        "#60a5fa",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "plush silver coat cushion aura",
+      "seed": 299594893
+    },
+    "水嫩之軀": {
+      "name": "水嫩之軀",
+      "mode": "triggered",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "bubble",
+      "palette": [
+        "#38bdf8",
+        "#f472b6",
+        "#e0f2fe",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "elastic aqua veil splash rebound",
+      "seed": 9188358
+    },
+    "水晶之軀": {
+      "name": "水晶之軀",
+      "mode": "passive",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#bae6fd",
+        "#60a5fa",
+        "#ffffff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "faceted glacier mirror effect ward",
+      "seed": 180805833
+    },
+    "水流充能": {
+      "name": "水流充能",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "water_jet",
+      "palette": [
+        "#0284c7",
+        "#7dd3fc",
+        "#f0f9ff",
+        "#082f49"
+      ],
+      "cutinStyle": "prism",
+      "motif": "pressurized hydro spiral self charge",
+      "seed": 373125706
+    },
+    "水流變幻": {
+      "name": "水流變幻",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#2563eb",
+        "#f472b6",
+        "#e0f2fe",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "shinobi water-ripple decoy switch",
+      "seed": 765053886
+    },
+    "沖刷": {
+      "name": "沖刷",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "whirlpool",
+      "palette": [
+        "#0ea5e9",
+        "#bae6fd",
+        "#ffffff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "channeling azure current energy flow",
+      "seed": 466009179
+    },
+    "沙牢": {
+      "name": "沙牢",
+      "mode": "passive_damage",
+      "auraStyle": "dragon_scales",
+      "vfxArchetype": "tornado",
+      "palette": [
+        "#d97706",
+        "#4ade80",
+        "#fef3c7",
+        "#292524"
+      ],
+      "cutinStyle": "crest",
+      "motif": "flygon desert vortex sandstorm trap",
+      "seed": 280725866
+    },
+    "治癒波紋": {
+      "name": "治癒波紋",
+      "mode": "triggered",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#38bdf8",
+        "#f472b6",
+        "#e0f2fe",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "milotic rainbow-scale healing ripple",
+      "seed": 436379868
+    },
+    "治癒緞帶": {
+      "name": "治癒緞帶",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#f9a8d4",
+        "#67e8f9",
+        "#fff1f2",
+        "#831843"
+      ],
+      "cutinStyle": "prism",
+      "motif": "sylveon bow-spark gentle remedy glow",
+      "seed": 132789809
+    },
+    "泥偶封印": {
+      "name": "泥偶封印",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#78716c",
+        "#f43f5e",
+        "#fde68a",
+        "#1c1917"
+      ],
+      "cutinStyle": "iris",
+      "motif": "spinning clay seal blocking tools",
+      "seed": 46253009
+    },
+    "滅亡之軀": {
+      "name": "滅亡之軀",
+      "mode": "damage",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#e2e8f0",
+        "#9333ea",
+        "#f472b6",
+        "#0f172a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "galarian coral cursed bell mirror KO",
+      "seed": 232507051
+    },
+    "滲傷鱗粉": {
+      "name": "滲傷鱗粉",
+      "mode": "damage",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "spore_drift",
+      "palette": [
+        "#c026d3",
+        "#a3e635",
+        "#f5d0fe",
+        "#3b0764"
+      ],
+      "cutinStyle": "prism",
+      "motif": "venomoth stinging violet powder volley",
+      "seed": 700266894
+    },
+    "漏洞進化": {
+      "name": "漏洞進化",
+      "mode": "triggered",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#f43f5e",
+        "#38bdf8",
+        "#fde047",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "glitchy polygon digital flash evolve",
+      "seed": 335221571
+    },
+    "激流": {
+      "name": "激流",
+      "mode": "passive",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "surf_wave",
+      "palette": [
+        "#0284c7",
+        "#ef4444",
+        "#e0f2fe",
+        "#082f49"
+      ],
+      "cutinStyle": "crest",
+      "motif": "surging dancer crest tidal overdrive",
+      "seed": 391026166
+    },
+    "火焰氣場": {
+      "name": "火焰氣場",
+      "mode": "passive_damage",
+      "auraStyle": "flame_embers",
+      "vfxArchetype": "flame_wave",
+      "palette": [
+        "#f97316",
+        "#dc2626",
+        "#fef08a",
+        "#450a0a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "charizard blazing crown ember scorch",
+      "seed": 144636975
+    },
+    "無限增幅": {
+      "name": "無限增幅",
+      "mode": "passive",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "energy_ball",
+      "palette": [
+        "#4ade80",
+        "#e879f9",
+        "#ecfdf5",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "glowing gelatin cell layered HP spheres",
+      "seed": 529075545
+    },
+    "煥活茶": {
+      "name": "煥活茶",
+      "mode": "triggered",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "time_warp",
+      "palette": [
+        "#60a5fa",
+        "#e879f9",
+        "#fef3c7",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "spectral teapot swirling hand reset",
+      "seed": 432468542
+    },
+    "熱情歌聲": {
+      "name": "熱情歌聲",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#dc2626",
+        "#fde047",
+        "#fff7ed",
+        "#450a0a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "skeledirge blazing brass-bird song wave",
+      "seed": 788481958
+    },
+    "燃燒吐息": {
+      "name": "燃燒吐息",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "flame_wave",
+      "palette": [
+        "#f97316",
+        "#fde047",
+        "#fff7ed",
+        "#7c2d12"
+      ],
+      "cutinStyle": "crest",
+      "motif": "typhlosion collar flare sear puff",
+      "seed": 365937536
+    },
+    "燒起來": {
+      "name": "燒起來",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "flare_blitz",
+      "palette": [
+        "#ef4444",
+        "#fbbf24",
+        "#fff7ed",
+        "#7f1d1d"
+      ],
+      "cutinStyle": "crest",
+      "motif": "flareon hearth ember self-ignite rush",
+      "seed": 195346881
+    },
+    "爆大身軀": {
+      "name": "爆大身軀",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "slam",
+      "palette": [
+        "#0f766e",
+        "#fde68a",
+        "#94a3b8",
+        "#042f2e"
+      ],
+      "cutinStyle": "iris",
+      "motif": "giant dozing bulk blocking stadiums",
+      "seed": 243124812
+    },
+    "牽引身軀": {
+      "name": "牽引身軀",
+      "mode": "passive",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "gear_grind",
+      "palette": [
+        "#60a5fa",
+        "#cbd5e1",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "paired magnet pull gliding retreat",
+      "seed": 21122255
+    },
+    "犬面戒備": {
+      "name": "犬面戒備",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "sonic_wave",
+      "palette": [
+        "#d97706",
+        "#f8fafc",
+        "#fbbf24",
+        "#451a03"
+      ],
+      "cutinStyle": "iris",
+      "motif": "watchdog bark barrier taxing energy",
+      "seed": 637874232
+    },
+    "狂放不羈": {
+      "name": "狂放不羈",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "dragon_claw",
+      "palette": [
+        "#2563eb",
+        "#ef4444",
+        "#fde047",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "garchomp reckless jet-fin card cycle",
+      "seed": 628180994
+    },
+    "狂暴鉗": {
+      "name": "狂暴鉗",
+      "mode": "triggered",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "cross_slash",
+      "palette": [
+        "#ef4444",
+        "#38bdf8",
+        "#f8fafc",
+        "#7f1d1d"
+      ],
+      "cutinStyle": "crest",
+      "motif": "crawdaunt wild snap stripping energy",
+      "seed": 479617244
+    },
+    "瓦斯洩漏": {
+      "name": "瓦斯洩漏",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sludge_wave",
+      "palette": [
+        "#a855f7",
+        "#84cc16",
+        "#e9d5ff",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "weezing twin-vent toxic purple plume",
+      "seed": 525995048
+    },
+    "用臉防守": {
+      "name": "用臉防守",
+      "mode": "triggered",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#94a3b8",
+        "#eab308",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "bastiodon fortress iron-gate face block",
+      "seed": 331458291
+    },
+    "甲殼盾": {
+      "name": "甲殼盾",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#38bdf8",
+        "#94a3b8",
+        "#e0f2fe",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "iris",
+      "motif": "wartortle bench dome shell guard",
+      "seed": 44229381
+    },
+    "畫皮": {
+      "name": "畫皮",
+      "mode": "passive",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#fde68a",
+        "#a855f7",
+        "#f8fafc",
+        "#292524"
+      ],
+      "cutinStyle": "prism",
+      "motif": "mimikyu decoy cloth veil first-hit block",
+      "seed": 893604659
+    },
+    "療癒旋律": {
+      "name": "療癒旋律",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#38bdf8",
+        "#f9a8d4",
+        "#f0f9ff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "primarina sparkling ballad aqua heal",
+      "seed": 766896727
+    },
+    "發光": {
+      "name": "發光",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sun_flare",
+      "palette": [
+        "#f472b6",
+        "#a5f3fc",
+        "#fef9c3",
+        "#3b0764"
+      ],
+      "cutinStyle": "prism",
+      "motif": "shiinotic bioluminescent lure beacon",
+      "seed": 653796306
+    },
+    "皇家綻放": {
+      "name": "皇家綻放",
+      "mode": "passive",
+      "auraStyle": "leaf_motes",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#16a34a",
+        "#fde047",
+        "#ecfdf5",
+        "#052e16"
+      ],
+      "cutinStyle": "prism",
+      "motif": "serperior gilded collar royal HP bloom",
+      "seed": 302089202
+    },
+    "破空吶喊": {
+      "name": "破空吶喊",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "roar_time",
+      "palette": [
+        "#eab308",
+        "#ef4444",
+        "#6366f1",
+        "#09090b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "giratina void rift scream energy draw",
+      "seed": 894181846
+    },
+    "硬殼盔甲": {
+      "name": "硬殼盔甲",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#9333ea",
+        "#94a3b8",
+        "#e0f2fe",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "spiked bivalve slate defense aura",
+      "seed": 114157741
+    },
+    "碎裂結晶": {
+      "name": "碎裂結晶",
+      "mode": "triggered",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "prism_nova",
+      "palette": [
+        "#38bdf8",
+        "#e879f9",
+        "#fef08a",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "glimmora petal crystal shatter save",
+      "seed": 327192056
+    },
+    "神奇歌聲": {
+      "name": "神奇歌聲",
+      "mode": "triggered",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#fef9c3",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "meloetta musical staff harmonic summon",
+      "seed": 77998496
+    },
+    "神祕守護": {
+      "name": "神祕守護",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#facc15",
+        "#f43f5e",
+        "#fef9c3",
+        "#422006"
+      ],
+      "cutinStyle": "prism",
+      "motif": "oricorio pom-pom ex-proof golden halo",
+      "seed": 195856853
+    },
+    "神話輝光": {
+      "name": "神話輝光",
+      "mode": "passive",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "judgment",
+      "palette": [
+        "#fde047",
+        "#f8fafc",
+        "#38bdf8",
+        "#713f12"
+      ],
+      "cutinStyle": "prism",
+      "motif": "arceus radiant ring status immunity",
+      "seed": 209513821
+    },
+    "移形換影": {
+      "name": "移形換影",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "psy_beam",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#f0fdfa",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "gardevoir black-hole psi energy warp",
+      "seed": 199896067
+    },
+    "究極推進器": {
+      "name": "究極推進器",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "cannon",
+      "palette": [
+        "#4ade80",
+        "#cbd5e1",
+        "#fef08a",
+        "#052e16"
+      ],
+      "cutinStyle": "crest",
+      "motif": "celesteela bamboo thruster rocket swap",
+      "seed": 684093035
+    },
+    "穿透檢查": {
+      "name": "穿透檢查",
+      "mode": "triggered",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#c084fc",
+        "#f43f5e",
+        "#f5d0fe",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "misdreavus gem-bead peek sight wave",
+      "seed": 511574168
+    },
+    "窩居防守": {
+      "name": "窩居防守",
+      "mode": "triggered",
+      "auraStyle": "dragon_scales",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#c084fc",
+        "#cbd5e1",
+        "#f3e8ff",
+        "#334155"
+      ],
+      "cutinStyle": "iris",
+      "motif": "hisuian snail steel-shell recoil curl",
+      "seed": 491000953
+    },
+    "粉療": {
+      "name": "粉療",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "powder",
+      "palette": [
+        "#6ee7b7",
+        "#f9a8d4",
+        "#f0fdf4",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "butterfree wing glitter team heal mist",
+      "seed": 647212409
+    },
+    "粗糙皮膚": {
+      "name": "粗糙皮膚",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "dragon_claw",
+      "palette": [
+        "#dc2626",
+        "#2563eb",
+        "#fde047",
+        "#1e293b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "druddigon jagged red-scale counter bite",
+      "seed": 538028183
+    },
+    "精神治療": {
+      "name": "精神治療",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#c084fc",
+        "#f43f5e",
+        "#fae8ff",
+        "#3b0764"
+      ],
+      "cutinStyle": "prism",
+      "motif": "espeon ruby forehead healing sunbeam",
+      "seed": 442891719
+    },
+    "精神連結": {
+      "name": "精神連結",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "moon_beam",
+      "palette": [
+        "#818cf8",
+        "#facc15",
+        "#e0e7ff",
+        "#0f172a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "lunala astral crescent energy tether",
+      "seed": 742962504
+    },
+    "細燒慢烤": {
+      "name": "細燒慢烤",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "fire_spin",
+      "palette": [
+        "#a855f7",
+        "#f97316",
+        "#fde047",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "chandelure ghost-flame slow deck scorch",
+      "seed": 468474695
+    },
+    "結凍頭": {
+      "name": "結凍頭",
+      "mode": "passive",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#bae6fd",
+        "#38bdf8",
+        "#ffffff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "iris",
+      "motif": "eiscue crisp ice-cube helmet shield",
+      "seed": 464875246
+    },
+    "絕對睡眠": {
+      "name": "絕對睡眠",
+      "mode": "triggered",
+      "auraStyle": "psy_orbit",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#94a3b8",
+        "#c4b5fd",
+        "#f1f5f9",
+        "#334155"
+      ],
+      "cutinStyle": "iris",
+      "motif": "komala log-hug serene dream bubble",
+      "seed": 5077214
+    },
+    "肖像畫": {
+      "name": "肖像畫",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#fde047",
+        "#14532d"
+      ],
+      "cutinStyle": "prism",
+      "motif": "smeargle tail brush copying supporter",
+      "seed": 217281022
+    },
+    "臨場分身": {
+      "name": "臨場分身",
+      "mode": "triggered",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#38bdf8",
+        "#f8fafc",
+        "#1e3a8a",
+        "#082f49"
+      ],
+      "cutinStyle": "iris",
+      "motif": "frogadier mist double-team bench clone",
+      "seed": 605607820
+    },
+    "自動用武": {
+      "name": "自動用武",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "shadow_claw",
+      "palette": [
+        "#64748b",
+        "#ef4444",
+        "#22d3ee",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "iron jugulis cyber turret counter blast",
+      "seed": 407654758
+    },
+    "芳香花園": {
+      "name": "芳香花園",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#4ade80",
+        "#f9a8d4",
+        "#fef9c3",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "shaymin blooming gracidea team heal",
+      "seed": 396813436
+    },
+    "芳香陷阱": {
+      "name": "芳香陷阱",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "vine_slam",
+      "palette": [
+        "#84cc16",
+        "#f472b6",
+        "#fef08a",
+        "#14532d"
+      ],
+      "cutinStyle": "iris",
+      "motif": "victreebel pitcher scent lure swap",
+      "seed": 390860466
+    },
+    "蒸騰濁霧": {
+      "name": "蒸騰濁霧",
+      "mode": "triggered",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "sludge_wave",
+      "palette": [
+        "#7e22ce",
+        "#f97316",
+        "#a3e635",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "rocket weezing toxic ember smog cloud",
+      "seed": 587169388
+    },
+    "蛙皇聲援": {
+      "name": "蛙皇聲援",
+      "mode": "passive",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "sing_notes",
+      "palette": [
+        "#22c55e",
+        "#fde047",
+        "#38bdf8",
+        "#064e3b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "politoed curl-antenna hydro rally cheer",
+      "seed": 561224516
+    },
+    "融入黑暗": {
+      "name": "融入黑暗",
+      "mode": "triggered",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "ghost_curse",
+      "palette": [
+        "#475569",
+        "#a855f7",
+        "#e2e8f0",
+        "#020617"
+      ],
+      "cutinStyle": "iris",
+      "motif": "dusknoir fading abyss deny-point veil",
+      "seed": 676312638
+    },
+    "衝勁連繫": {
+      "name": "衝勁連繫",
+      "mode": "passive",
+      "auraStyle": "frost_halo",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#e0f2fe",
+        "#22c55e",
+        "#fde047",
+        "#064e3b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "abomasnow frosted link discount aura",
+      "seed": 217889630
+    },
+    "衝浪之尾": {
+      "name": "衝浪之尾",
+      "mode": "passive",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "surf_wave",
+      "palette": [
+        "#38bdf8",
+        "#fde047",
+        "#ffffff",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "alolan raichu floating tail surf arc",
+      "seed": 203202398
+    },
+    "裝甲": {
+      "name": "裝甲",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#ef4444",
+        "#fbbf24",
+        "#fff7ed",
+        "#450a0a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "armarouge crimson pauldrons blast ward",
+      "seed": 64043911
+    },
+    "製冰者": {
+      "name": "製冰者",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "frost_shard",
+      "palette": [
+        "#38bdf8",
+        "#bae6fd",
+        "#6366f1",
+        "#0c4a6e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "baxcalibur dorsal crystal ice ramp",
+      "seed": 349215634
+    },
+    "試探": {
+      "name": "試探",
+      "mode": "triggered",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#0284c7",
+        "#fbbf24",
+        "#e0f2fe",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "samurott seamitar guard-stance feint",
+      "seed": 579682167
+    },
+    "貼心": {
+      "name": "貼心",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#f472b6",
+        "#c4b5fd",
+        "#fdf2f8",
+        "#4a044e"
+      ],
+      "cutinStyle": "prism",
+      "motif": "indeedee warm attentive teacup glow",
+      "seed": 834722682
+    },
+    "資料掃描": {
+      "name": "資料掃描",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "copy_prism",
+      "palette": [
+        "#38bdf8",
+        "#f472b6",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "porygon wireframe grid top-deck scan",
+      "seed": 427612773
+    },
+    "跳躍指導": {
+      "name": "跳躍指導",
+      "mode": "passive",
+      "auraStyle": "flame_embers",
+      "vfxArchetype": "kick",
+      "palette": [
+        "#fb923c",
+        "#ef4444",
+        "#fde047",
+        "#7c2d12"
+      ],
+      "cutinStyle": "crest",
+      "motif": "raboot flame-juggle rhythm hop ring",
+      "seed": 593978589
+    },
+    "躍躍欲逃": {
+      "name": "躍躍欲逃",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#a855f7",
+        "#cbd5e1",
+        "#f0f9ff",
+        "#334155"
+      ],
+      "cutinStyle": "iris",
+      "motif": "wimpod skittish scuttle speed puff",
+      "seed": 472810727
+    },
+    "輝煌金幣": {
+      "name": "輝煌金幣",
+      "mode": "active",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "coin_toss",
+      "palette": [
+        "#fbbf24",
+        "#fde047",
+        "#fffbeb",
+        "#78350f"
+      ],
+      "cutinStyle": "prism",
+      "motif": "gholdengo dazzling bullion coin reroll",
+      "seed": 354568645
+    },
+    "迅雷閃光": {
+      "name": "迅雷閃光",
+      "mode": "triggered",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "bolt",
+      "palette": [
+        "#fde047",
+        "#22d3ee",
+        "#ffffff",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "zeraora turn-one lightning flash ramp",
+      "seed": 546498519
+    },
+    "速度連繫": {
+      "name": "速度連繫",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#f97316",
+        "#38bdf8",
+        "#fde047",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "arceus-linked turbo sprint halo",
+      "seed": 345987761
+    },
+    "造電": {
+      "name": "造電",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "bolt",
+      "palette": [
+        "#f97316",
+        "#fde047",
+        "#fffbeb",
+        "#431407"
+      ],
+      "cutinStyle": "crest",
+      "motif": "pawmot palm dynamo electric spark feed",
+      "seed": 477722797
+    },
+    "連首咆哮": {
+      "name": "連首咆哮",
+      "mode": "active",
+      "auraStyle": "shadow_runes",
+      "vfxArchetype": "roar_time",
+      "palette": [
+        "#2563eb",
+        "#9333ea",
+        "#f43f5e",
+        "#09090b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "hydreigon triple-head abyssal roar ramp",
+      "seed": 111021576
+    },
+    "進化衝擊": {
+      "name": "進化衝擊",
+      "mode": "triggered",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "emp",
+      "palette": [
+        "#facc15",
+        "#38bdf8",
+        "#ffffff",
+        "#422006"
+      ],
+      "cutinStyle": "crest",
+      "motif": "raichu cheek surge static stun burst",
+      "seed": 780556631
+    },
+    "遠古封印": {
+      "name": "遠古封印",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "quake",
+      "palette": [
+        "#a8a29e",
+        "#ef4444",
+        "#38bdf8",
+        "#1c1917"
+      ],
+      "cutinStyle": "iris",
+      "motif": "regigigas slow-start triple-dot seal",
+      "seed": 679441499
+    },
+    "邪惡點子": {
+      "name": "邪惡點子",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "psy_spiral",
+      "palette": [
+        "#a855f7",
+        "#f43f5e",
+        "#e9d5ff",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "rocket slowking sly purple bulb glint",
+      "seed": 203423555
+    },
+    "金屬搬運": {
+      "name": "金屬搬運",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "gear_grind",
+      "palette": [
+        "#94a3b8",
+        "#f43f5e",
+        "#fde047",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "revavroom turbo engine bay steel swap",
+      "seed": 320016550
+    },
+    "金屬聯防": {
+      "name": "金屬聯防",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "gear_grind",
+      "palette": [
+        "#cbd5e1",
+        "#f59e0b",
+        "#f8fafc",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "melmetal forged alloy team ward ring",
+      "seed": 638158524
+    },
+    "鋼刺": {
+      "name": "鋼刺",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "metal_claw",
+      "palette": [
+        "#94a3b8",
+        "#4ade80",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "iris",
+      "motif": "ferrothorn metallic barbed retaliation",
+      "seed": 541296146
+    },
+    "間諜行動": {
+      "name": "間諜行動",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#4ade80",
+        "#ef4444",
+        "#334155",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "rocket kecleon stealth lens card peek",
+      "seed": 763036212
+    },
+    "防守連繫": {
+      "name": "防守連繫",
+      "mode": "passive",
+      "auraStyle": "shield_ring",
+      "vfxArchetype": "shield_bash",
+      "palette": [
+        "#60a5fa",
+        "#fde047",
+        "#e0f2fe",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "arceus-linked golden magnetic barrier",
+      "seed": 37882474
+    },
+    "防蟲之風": {
+      "name": "防蟲之風",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#ef4444",
+        "#38bdf8",
+        "#f8fafc",
+        "#1e293b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "swellow razor gale pushing basics out",
+      "seed": 546949102
+    },
+    "陷阱之軀": {
+      "name": "陷阱之軀",
+      "mode": "passive_damage",
+      "auraStyle": "thorn_sparks",
+      "vfxArchetype": "chain_arc",
+      "palette": [
+        "#a16207",
+        "#facc15",
+        "#fef08a",
+        "#292524"
+      ],
+      "cutinStyle": "iris",
+      "motif": "stunfisk flat mud-pad shock trap",
+      "seed": 386049711
+    },
+    "陷阱地盤": {
+      "name": "陷阱地盤",
+      "mode": "passive",
+      "auraStyle": "toxic_mist",
+      "vfxArchetype": "web_net",
+      "palette": [
+        "#ef4444",
+        "#fde047",
+        "#a855f7",
+        "#450a0a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "ariados crimson sticky web anchor",
+      "seed": 170356489
+    },
+    "陽光治癒": {
+      "name": "陽光治癒",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sun_flare",
+      "palette": [
+        "#22c55e",
+        "#fde047",
+        "#f472b6",
+        "#052e16"
+      ],
+      "cutinStyle": "prism",
+      "motif": "venusaur warm zenith bloom heal",
+      "seed": 864962111
+    },
+    "隨興起舞": {
+      "name": "隨興起舞",
+      "mode": "triggered",
+      "auraStyle": "gold_aura",
+      "vfxArchetype": "coin_toss",
+      "palette": [
+        "#fbbf24",
+        "#f8fafc",
+        "#f472b6",
+        "#78350f"
+      ],
+      "cutinStyle": "prism",
+      "motif": "meowth jaunty coin-step dodge spin",
+      "seed": 809489222
+    },
+    "集寶": {
+      "name": "集寶",
+      "mode": "triggered",
+      "auraStyle": "none",
+      "vfxArchetype": "coin_toss",
+      "palette": [
+        "#fbbf24",
+        "#d97706",
+        "#fef9c3",
+        "#451a03"
+      ],
+      "cutinStyle": "iris",
+      "motif": "raticate hoard glint sorting top items",
+      "seed": 183810993
+    },
+    "雙重屬性": {
+      "name": "雙重屬性",
+      "mode": "passive",
+      "auraStyle": "dragon_scales",
+      "vfxArchetype": "aura_burst",
+      "palette": [
+        "#0284c7",
+        "#ef4444",
+        "#e0f2fe",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "urshifu yin-yang dual-element stance",
+      "seed": 317044892
+    },
+    "雙重改造": {
+      "name": "雙重改造",
+      "mode": "passive",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "gear_grind",
+      "palette": [
+        "#64748b",
+        "#f97316",
+        "#fde047",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "revavroom twin-slot chassis bolt glow",
+      "seed": 766196560
+    },
+    "電磁牆": {
+      "name": "電磁牆",
+      "mode": "passive_damage",
+      "auraStyle": "magnet_arcs",
+      "vfxArchetype": "chain_arc",
+      "palette": [
+        "#fde047",
+        "#38bdf8",
+        "#f8fafc",
+        "#0f172a"
+      ],
+      "cutinStyle": "crest",
+      "motif": "jolteon crackling wall zapping attach",
+      "seed": 21191388
+    },
+    "霸佔能量": {
+      "name": "霸佔能量",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "shadow_tendril",
+      "palette": [
+        "#4d7c0f",
+        "#9333ea",
+        "#e2e8f0",
+        "#09090b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "tyranitar greedy vortex pulling dark",
+      "seed": 809828696
+    },
+    "音速抽出": {
+      "name": "音速抽出",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "wing_gust",
+      "palette": [
+        "#f59e0b",
+        "#38bdf8",
+        "#fef3c7",
+        "#1e293b"
+      ],
+      "cutinStyle": "crest",
+      "motif": "pidgeot jet gust snatching top card",
+      "seed": 407297720
+    },
+    "音速隱形": {
+      "name": "音速隱形",
+      "mode": "triggered",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "retreat_dash",
+      "palette": [
+        "#2563eb",
+        "#f8fafc",
+        "#38bdf8",
+        "#0f172a"
+      ],
+      "cutinStyle": "iris",
+      "motif": "garchomp mach blur invulnerable veil",
+      "seed": 701028808
+    },
+    "順風聲援": {
+      "name": "順風聲援",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#f8fafc",
+        "#f43f5e",
+        "#60a5fa",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "togekiss jubilant tailwind basic boost",
+      "seed": 377473571
+    },
+    "額外治療": {
+      "name": "額外治療",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "heal_pulse",
+      "palette": [
+        "#4ade80",
+        "#fde047",
+        "#dcfce7",
+        "#14532d"
+      ],
+      "cutinStyle": "prism",
+      "motif": "arboliva rich olive-oil ex restoration",
+      "seed": 340532229
+    },
+    "飄浮": {
+      "name": "飄浮",
+      "mode": "passive",
+      "auraStyle": "wind_swirl",
+      "vfxArchetype": "time_warp",
+      "palette": [
+        "#fbbf24",
+        "#6366f1",
+        "#f8fafc",
+        "#1e1b4b"
+      ],
+      "cutinStyle": "prism",
+      "motif": "giratina ghostly levitating rift drift",
+      "seed": 691754787
+    },
+    "飛出的內在物": {
+      "name": "飛出的內在物",
+      "mode": "damage",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "splash",
+      "palette": [
+        "#f472b6",
+        "#38bdf8",
+        "#fef9c3",
+        "#831843"
+      ],
+      "cutinStyle": "crest",
+      "motif": "pyukumuku pink fist pop counter splat",
+      "seed": 214141331
+    },
+    "飛水手裏劍": {
+      "name": "飛水手裏劍",
+      "mode": "damage",
+      "auraStyle": "none",
+      "vfxArchetype": "shuriken",
+      "palette": [
+        "#0284c7",
+        "#38bdf8",
+        "#e0f2fe",
+        "#082f49"
+      ],
+      "cutinStyle": "crest",
+      "motif": "greninja spinning hydro shuriken snipe",
+      "seed": 28533668
+    },
+    "驅離": {
+      "name": "驅離",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "tornado",
+      "palette": [
+        "#d97706",
+        "#f8fafc",
+        "#38bdf8",
+        "#451a03"
+      ],
+      "cutinStyle": "crest",
+      "motif": "pidgeot sweeping crest cyclone drive",
+      "seed": 224038364
+    },
+    "魅惑節奏": {
+      "name": "魅惑節奏",
+      "mode": "active",
+      "auraStyle": "none",
+      "vfxArchetype": "sonic_wave",
+      "palette": [
+        "#15803d",
+        "#fde047",
+        "#f472b6",
+        "#052e16"
+      ],
+      "cutinStyle": "crest",
+      "motif": "rillaboom hypnotic drumbeat lure swap",
+      "seed": 735293701
+    },
+    "鮮花防守": {
+      "name": "鮮花防守",
+      "mode": "passive",
+      "auraStyle": "fairy_glint",
+      "vfxArchetype": "petal_storm",
+      "palette": [
+        "#4ade80",
+        "#f472b6",
+        "#fde047",
+        "#065f46"
+      ],
+      "cutinStyle": "prism",
+      "motif": "comfey floral lei ring cleansing status",
+      "seed": 266882091
+    },
+    "黏黏黏膜": {
+      "name": "黏黏黏膜",
+      "mode": "passive",
+      "auraStyle": "water_drops",
+      "vfxArchetype": "bubble",
+      "palette": [
+        "#c084fc",
+        "#86efac",
+        "#fae8ff",
+        "#581c87"
+      ],
+      "cutinStyle": "iris",
+      "motif": "goomy sticky slime bubble slowing foes",
+      "seed": 396910626
+    },
+    "點火": {
+      "name": "點火",
+      "mode": "triggered",
+      "auraStyle": "flame_embers",
+      "vfxArchetype": "flame_wave",
+      "palette": [
+        "#f97316",
+        "#fde047",
+        "#fff7ed",
+        "#7c2d12"
+      ],
+      "cutinStyle": "crest",
+      "motif": "charmeleon flaring tail spark ignition",
+      "seed": 223889364
+    },
+    "龍恩": {
+      "name": "龍恩",
+      "mode": "active",
+      "auraStyle": "dragon_scales",
+      "vfxArchetype": "moon_beam",
+      "palette": [
+        "#38bdf8",
+        "#fde047",
+        "#e0f2fe",
+        "#1e3a8a"
+      ],
+      "cutinStyle": "prism",
+      "motif": "dragonair pearl blessing energy bestow",
+      "seed": 195987001
+    }
+  }
+}

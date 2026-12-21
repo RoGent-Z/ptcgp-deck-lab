@@ -2864,7 +2864,8 @@ export function buildPixelAttackEffect(ev = {}, src = { x: 0, y: 0 }, dst = { x:
     hitstopMs,
     seed,
     angleBias,
-    reaction: resolveElementReaction(element, tCtx.targetType, spec.archetype)
+    reaction: resolveElementReaction(element, tCtx.targetType, spec.archetype),
+    hasVfx3d: Boolean(ev._hasVfx3d || targetCtx?.hasVfx3d)
   };
 }
 
@@ -2888,6 +2889,28 @@ export function renderPixelAttackEffect(ctx, fx, elapsedMs) {
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
+
+  // When Three.js 3D VFX prop + particle engine is active, keep Canvas2D razor-lean:
+  // subtle crisp impact hit-flash, weakness glint, bench crosshair tick, and status glyph
+  // (no doubled particle/beam confetti cluttering the sculpted 3D models!).
+  if (fx.hasVfx3d) {
+    const it = clamp((t - fx.impactFrac) / Math.max(0.16, 1 - fx.impactFrac), 0, 1);
+    if (it > 0 && it < 0.36) {
+      const sf = Math.sin((it / 0.36) * Math.PI);
+      pxStar(ctx, fx.dst.x, fx.dst.bodyY, 32 * fx.sc * sf, 6 * fx.sc * sf, g, '#ffffff', 0, sf * 0.92);
+      if (fx.targetCtx?.isWeakness) {
+        const len = 46 * fx.sc * sf;
+        pxLine(ctx, fx.dst.x - len, fx.dst.bodyY - len * 0.7, fx.dst.x + len, fx.dst.bodyY + len * 0.7, g, '#fde047', 1, sf);
+        pxLine(ctx, fx.dst.x + len, fx.dst.bodyY - len * 0.7, fx.dst.x - len, fx.dst.bodyY + len * 0.7, g, '#dc2626', 1, sf);
+      }
+    }
+    const st = fx.targetCtx?.appliedStatus || fx.appliedStatus;
+    if (st && it > 0.06 && it < 0.96) {
+      drawPixelStatusGlyph(ctx, st, fx.dst.x + 36 * fx.sc, fx.dst.bodyY - 24 * fx.sc - it * 14, it * 3.0, Math.min(1.15, fx.sc));
+    }
+    ctx.restore();
+    return;
+  }
 
   // DPR-safe logical viewport dimensions so mood bands stay crisp at 1x/2x/3x DPR!
   const mat = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;

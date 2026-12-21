@@ -1,4 +1,4 @@
-// Pocket Lab 3D Arena Diorama & Procedural Pixel-Art Battle VFX Engine
+// Pocket Lab 3D Arena Diorama & Hybrid 3D-Model + Procedural Pixel-Art Battle VFX Engine
 
 import { ARENA_3D_THEMES, paintVenue, venuePreview } from './venues.mjs';
 import { ENERGY_SPEED_FACTOR, MOVE_SPEED_FACTOR, PLAY_ANIM_SCALE } from './play-cutin.mjs';
@@ -24,6 +24,33 @@ import {
 export { ARENA_3D_THEMES, loadMoveVfxMap };
 
 const VALID_THEME_IDS = new Set(ARENA_3D_THEMES.map((t) => t.id));
+
+let cachedAbilityVfxMap = null;
+let abilityVfxPromise = null;
+
+export function getAbilityVfxMapSync() {
+  return cachedAbilityVfxMap;
+}
+
+export function loadAbilityVfxMap(url = 'data/ability-vfx.json') {
+  if (cachedAbilityVfxMap) return Promise.resolve(cachedAbilityVfxMap);
+  if (abilityVfxPromise) return abilityVfxPromise;
+  if (typeof fetch !== 'function') return Promise.resolve({});
+  abilityVfxPromise = fetch(url, { cache: 'default' })
+    .then((res) => (res && res.ok ? res.json() : null))
+    .then((json) => {
+      const abilities = json && typeof json === 'object'
+        ? (json.abilities && typeof json.abilities === 'object' ? json.abilities : json)
+        : {};
+      cachedAbilityVfxMap = abilities;
+      return cachedAbilityVfxMap;
+    })
+    .catch(() => {
+      cachedAbilityVfxMap = cachedAbilityVfxMap || {};
+      return cachedAbilityVfxMap;
+    });
+  return abilityVfxPromise;
+}
 
 // Bitmask constants matching play-engine.mjs slot status flags (kept local to avoid engine import coupling)
 const ST_POISON = 1 << 0;
@@ -270,6 +297,30 @@ function resolveSlotElevation(state, side, slotIdx, slug) {
   };
 }
 
+function resolveAbilitySpec(event, abilityVfxMap) {
+  const map = abilityVfxMap?.abilities || abilityVfxMap || cachedAbilityVfxMap || {};
+  const abName = String(event?.name || event?.abilityName || '').trim();
+  const hit = abName && map && typeof map === 'object' ? map[abName] : null;
+  if (hit && typeof hit === 'object') {
+    return {
+      ...hit,
+      name: hit.name || abName,
+      type: event?.energyType || hit.type || 'colorless',
+      mode: event?.abilityMode || hit.mode || 'active'
+    };
+  }
+  return {
+    name: abName || '特性',
+    type: event?.energyType || 'colorless',
+    mode: event?.abilityMode || (event?.damage > 0 ? 'damage' : 'active'),
+    auraStyle: 'none',
+    vfxArchetype: event?.damage > 0 ? 'volley' : 'aura_burst',
+    palette: null,
+    cutinStyle: 'iris',
+    seed: 0
+  };
+}
+
 function buildTargetCtx(state, event, tSide, tSlot, dstRect, isKoOverride = null) {
   const info = lookupCardMeta(state, tSide, tSlot, event.targetUid || event.uid || '', event.targetCardId || event.cardId || '', dstRect.el);
   const sl = info.matchedSlot;
@@ -329,7 +380,8 @@ function buildTargetCtx(state, event, tSide, tSlot, dstRect, isKoOverride = null
     hpRatio,
     targetName: name,
     targetSlug: info.slug,
-    appliedStatus
+    appliedStatus,
+    damage: dmg
   };
 }
 
@@ -357,6 +409,8 @@ function createArenaController(initialShellEl, opts = {}) {
     cardsById: opts.cardsById || null,
     cobblemonMap: opts.cobblemonMap || null,
     spriteMap: opts.spriteMap || null,
+    abilityVfxMap: opts.abilityVfxMap || null,
+    vfx3d: opts.vfx3d || null,
     getSlotElevation: typeof opts.getSlotElevation === 'function' ? opts.getSlotElevation : null,
     moveVfxRequested: false,
     outgoing: null,
@@ -378,10 +432,11 @@ function createArenaController(initialShellEl, opts = {}) {
     envDirty: true
   };
 
-  function ensureMoveVfxCatalog() {
+  function ensureVfxCatalogs() {
     if (state.moveVfxRequested || !hasBrowserDom()) return;
     state.moveVfxRequested = true;
     loadMoveVfxMap('data/move-vfx.json').catch(() => { /* Graceful fallback resolver stays active. */ });
+    loadAbilityVfxMap('data/ability-vfx.json').catch(() => { /* Graceful fallback resolver stays active. */ });
   }
 
   function setContext(nextOpts = {}) {
@@ -389,6 +444,8 @@ function createArenaController(initialShellEl, opts = {}) {
     if ('cardsById' in nextOpts && nextOpts.cardsById) state.cardsById = nextOpts.cardsById;
     if ('cobblemonMap' in nextOpts && nextOpts.cobblemonMap) state.cobblemonMap = nextOpts.cobblemonMap;
     if ('spriteMap' in nextOpts && nextOpts.spriteMap) state.spriteMap = nextOpts.spriteMap;
+    if ('abilityVfxMap' in nextOpts && nextOpts.abilityVfxMap) state.abilityVfxMap = nextOpts.abilityVfxMap;
+    if ('vfx3d' in nextOpts) state.vfx3d = nextOpts.vfx3d || null;
     if ('getSlotElevation' in nextOpts) {
       state.getSlotElevation = typeof nextOpts.getSlotElevation === 'function' ? nextOpts.getSlotElevation : null;
     }
@@ -407,7 +464,7 @@ function createArenaController(initialShellEl, opts = {}) {
     state.vfxCanvas = shellEl.querySelector('#ptcgp-3d-vfx-canvas');
     state.envCtx = state.envCanvas ? state.envCanvas.getContext('2d') : null;
     state.vfxCtx = state.vfxCanvas ? state.vfxCanvas.getContext('2d') : null;
-    if (state.vfxCanvas) ensureMoveVfxCatalog();
+    if (state.vfxCanvas) ensureVfxCatalogs();
     if (state.outgoing && state.envCanvas) {
       state.envCanvas.after(state.outgoing);
     }
@@ -597,8 +654,6 @@ function createArenaController(initialShellEl, opts = {}) {
     const canvas = state.envCanvas;
     state.envCtx.clearRect(0, 0, canvas.width, canvas.height);
     if (state.w >= 960 || state.h <= state.w || !state.matRect) return;
-    // CSS supplies an immediate fallback. Reframe that same image on phones
-    // without depending on WebGL or on a particular network completion order.
     if (state.preview?.id !== venue.id) {
       const image = new Image();
       state.preview = { id: venue.id, image };
@@ -615,8 +670,6 @@ function createArenaController(initialShellEl, opts = {}) {
     }
   }
 
-  // Start at the stadium slot. Keep the outgoing canvas across DOM refreshes
-  // so that an AI action partway through the reveal cannot restart the wave.
   function finishReveal() {
     state.outgoing?.remove();
     state.outgoing = null;
@@ -754,6 +807,34 @@ function createArenaController(initialShellEl, opts = {}) {
     state.animScale = (state.animMode === 'fast' || state.reduced) ? 1 : PLAY_ANIM_SCALE;
   }
 
+  function pushFloatingDamage(dstRect, targetCtx, dmg, element, tMs, hitDelay, moveScale, totalDuration) {
+    if (dmg <= 0) return;
+    const numDelay = hitDelay + Math.round(40 * moveScale);
+    const liftOffset = targetCtx.isFlying ? targetCtx.flyingLiftPx : 0;
+    const floatNum = buildPixelFloatingNumber(
+      dstRect.x + randRange(-8, 8),
+      dstRect.y - (dstRect.h || 120) * 0.16 - liftOffset,
+      String(Math.round(dmg)),
+      'damage',
+      tMs,
+      numDelay,
+      dmg,
+      moveScale,
+      {
+        isWeakness: targetCtx.isWeakness,
+        isResist: targetCtx.isResist,
+        isShielded: targetCtx.isShielded,
+        isKo: targetCtx.isKo,
+        energyType: element
+      }
+    );
+    floatNum.duration = Math.max(
+      Math.round(980 * moveScale),
+      Math.min(Math.round(1480 * moveScale), totalDuration - numDelay + Math.round(240 * moveScale))
+    );
+    state.floatingNums.push(floatNum);
+  }
+
   function triggerFx(event, overrideShellEl) {
     if (state.destroyed || !state.enabled || !event || typeof event !== 'object') return;
     const shell = overrideShellEl || state.shellEl;
@@ -762,10 +843,11 @@ function createArenaController(initialShellEl, opts = {}) {
     const canvasRect = state.vfxCanvas.getBoundingClientRect();
     if (!canvasRect || canvasRect.width < 2 || canvasRect.height < 2) return;
 
-    ensureMoveVfxCatalog();
+    ensureVfxCatalogs();
     const tMs = advanceVfxClock(nowMs());
     const kind = String(event.kind || '').toLowerCase();
     const aScale = state.reduced ? 1 : state.animScale;
+    const hasVfx3d = Boolean(state.vfx3d && typeof state.vfx3d.triggerAttack === 'function');
 
     if (kind === 'attack') {
       const aSide = Number(event.attackerSide ?? 0) === 1 ? 1 : 0;
@@ -791,31 +873,44 @@ function createArenaController(initialShellEl, opts = {}) {
       const srcElev = resolveSlotElevation(state, aSide, aSlot, srcInfo.slug);
       const targetCtx = buildTargetCtx(state, event, tSide, tSlot, dstRect);
 
-      // Lift attacker origin if airborne; pass raw dstRect + targetCtx.flyingLiftPx
-      // so buildPixelAttackEffect aims impact directly at elevated flying targets with zero double-lift.
       const srcPt = {
         x: srcRect.x,
         y: srcRect.y,
         w: srcRect.w,
         h: srcRect.h,
+        side: aSide,
+        slot: aSlot,
         bodyY: srcRect.y - (srcRect.h || 120) * 0.06 - srcElev.liftPx
       };
+      // Pass raw dstRect + targetCtx.flyingLiftPx so both vfx3d and vfx-pixel lift once with zero double-lift.
       const dstPt = {
         x: dstRect.x,
         y: dstRect.y,
         w: dstRect.w,
-        h: dstRect.h
+        h: dstRect.h,
+        side: tSide,
+        slot: tSlot
       };
 
       const moveScale = (state.reduced || state.animMode === 'fast') ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
       const moveSpec = resolveMoveVfxSpec(moveName, element, dmg, targetCtx.isKo);
-      const attackFx = buildPixelAttackEffect(event, srcPt, dstPt, benchPoints, targetCtx, tMs, moveScale, moveSpec);
+      let vfx3dRes = null;
+      if (hasVfx3d) {
+        try {
+          vfx3dRes = state.vfx3d.triggerAttack(event, srcPt, dstPt, targetCtx, moveSpec, moveScale, null);
+        } catch {
+          vfx3dRes = null;
+        }
+      }
+
+      const pixelEv = vfx3dRes ? { ...event, _hasVfx3d: true } : event;
+      const attackFx = buildPixelAttackEffect(pixelEv, srcPt, dstPt, benchPoints, targetCtx, tMs, moveScale, moveSpec);
       state.activeFx.push(attackFx);
 
-      // Sync combat choreography classes & floating damage number cleanly with impact frame
-      const hitDelay = Math.max(80, Math.round(attackFx.impactDelayMs || attackImpactDelay(element, dmg, state.reduced ? 'fast' : state.animMode)));
-      const lungeMs = Math.min(Math.round(540 * moveScale), Math.max(Math.round(320 * moveScale), Math.round(attackFx.duration * 0.32)));
-      const hitMs = Math.min(Math.round(560 * moveScale), Math.max(Math.round(360 * moveScale), Math.round(attackFx.duration * 0.36)));
+      const totalDuration = Math.max(attackFx.duration, vfx3dRes?.duration || 0);
+      const hitDelay = Math.max(80, Math.round(vfx3dRes?.impactDelayMs || attackFx.impactDelayMs || attackImpactDelay(element, dmg, state.reduced ? 'fast' : state.animMode)));
+      const lungeMs = Math.min(Math.round(540 * moveScale), Math.max(Math.round(320 * moveScale), Math.round(totalDuration * 0.32)));
+      const hitMs = Math.min(Math.round(560 * moveScale), Math.max(Math.round(360 * moveScale), Math.round(totalDuration * 0.36)));
       state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + lungeMs, cls: 'is-3d-lunge' });
       state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + hitMs, cls: 'is-3d-hit' });
       if ((dmg >= 80 || targetCtx.isKo) && !state.reduced) {
@@ -824,28 +919,81 @@ function createArenaController(initialShellEl, opts = {}) {
       }
       reapplyActiveDomFx(tMs);
 
-      if (dmg > 0) {
-        const numDelay = hitDelay + Math.round(40 * moveScale);
-        const liftOffset = targetCtx.isFlying ? targetCtx.flyingLiftPx : 0;
-        const floatNum = buildPixelFloatingNumber(
-          dstRect.x + randRange(-8, 8),
-          dstRect.y - (dstRect.h || 120) * 0.16 - liftOffset,
-          String(Math.round(dmg)),
-          'damage',
-          tMs,
-          numDelay,
-          dmg,
-          moveScale,
-          {
-            isWeakness: targetCtx.isWeakness,
-            isResist: targetCtx.isResist,
-            isShielded: targetCtx.isShielded,
-            isKo: targetCtx.isKo,
-            energyType: element
+      pushFloatingDamage(dstRect, targetCtx, dmg, element, tMs, hitDelay, moveScale, totalDuration);
+    } else if (kind === 'ability') {
+      const aSide = Number(event.side ?? event.attackerSide ?? 0) === 1 ? 1 : 0;
+      const aSlot = Number(event.slot ?? event.attackerSlot ?? 0) || 0;
+      const hasTarget = event.targetSide != null && event.targetSlot != null;
+      const tSide = hasTarget ? (Number(event.targetSide) === 1 ? 1 : 0) : aSide;
+      const tSlot = hasTarget ? (Number(event.targetSlot) || 0) : aSlot;
+      const dmg = Math.max(0, Number(event.damage || 0));
+      const element = String(event.energyType || 'colorless').toLowerCase();
+      const abSpec = resolveAbilitySpec(event, state.abilityVfxMap);
+
+      const srcRect = resolveSlotCenter(shell, canvasRect, aSide, aSlot);
+      const dstRect = hasTarget ? resolveSlotCenter(shell, canvasRect, tSide, tSlot) : srcRect;
+      const srcInfo = lookupCardMeta(state, aSide, aSlot, event.uid || '', event.cardId || '', srcRect.el);
+      const srcElev = resolveSlotElevation(state, aSide, aSlot, srcInfo.slug);
+      const srcPt = {
+        x: srcRect.x,
+        y: srcRect.y,
+        w: srcRect.w,
+        h: srcRect.h,
+        side: aSide,
+        slot: aSlot,
+        bodyY: srcRect.y - (srcRect.h || 120) * 0.06 - srcElev.liftPx
+      };
+      const dstPt = {
+        x: dstRect.x,
+        y: dstRect.y,
+        w: dstRect.w,
+        h: dstRect.h,
+        side: tSide,
+        slot: tSlot
+      };
+      const targetCtx = buildTargetCtx(state, { ...event, energyType: element, targetUid: event.targetUid || event.uid || '' }, tSide, tSlot, dstRect);
+      const moveScale = (state.reduced || state.animMode === 'fast') ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
+
+      const shouldBurst = hasTarget || dmg > 0 || abSpec.mode === 'active' || abSpec.mode === 'damage' || abSpec.mode === 'triggered';
+      if (shouldBurst) {
+        let vfx3dRes = null;
+        if (hasVfx3d && typeof state.vfx3d.triggerAbilityBurst === 'function') {
+          try {
+            vfx3dRes = state.vfx3d.triggerAbilityBurst(abSpec, srcPt, dstPt, targetCtx, hasTarget || dmg > 0 ? moveScale : aScale, null);
+          } catch {
+            vfx3dRes = null;
           }
-        );
-        floatNum.duration = Math.max(Math.round(980 * moveScale), Math.min(Math.round(1480 * moveScale), attackFx.duration - numDelay + Math.round(240 * moveScale)));
-        state.floatingNums.push(floatNum);
+        }
+        const moveLikeSpec = {
+          name: abSpec.name,
+          type: element,
+          archetype: abSpec.vfxArchetype || (dmg > 0 ? 'volley' : 'aura_burst'),
+          palette: abSpec.palette || undefined,
+          durationMul: hasTarget || dmg > 0 ? 0.92 : 0.78,
+          seed: abSpec.seed || 0
+        };
+        const pixelEv = {
+          ...event,
+          moveName: abSpec.name,
+          energyType: element,
+          damage: dmg,
+          isKo: targetCtx.isKo,
+          _hasVfx3d: Boolean(vfx3dRes)
+        };
+        const burstFx = buildPixelAttackEffect(pixelEv, srcPt, dstPt, [], targetCtx, tMs, hasTarget || dmg > 0 ? moveScale : aScale, moveLikeSpec);
+        state.activeFx.push(burstFx);
+
+        const totalDuration = Math.max(burstFx.duration, vfx3dRes?.duration || 0);
+        const hitDelay = Math.max(60, Math.round(vfx3dRes?.impactDelayMs || burstFx.impactDelayMs || attackImpactDelay(element, dmg, state.reduced ? 'fast' : state.animMode)));
+        if (hasTarget && dmg > 0) {
+          state.domFx.push({ kind: 'slot', side: aSide, slot: aSlot, startMs: tMs, endMs: tMs + Math.round(360 * moveScale), cls: 'is-3d-lunge' });
+          state.domFx.push({ kind: 'slot', side: tSide, slot: tSlot, startMs: tMs + hitDelay, endMs: tMs + hitDelay + Math.round(380 * moveScale), cls: 'is-3d-hit' });
+          if ((dmg >= 50 || targetCtx.isKo) && !state.reduced) {
+            state.domFx.push({ kind: 'shell', side: 0, slot: 0, startMs: tMs + hitDelay, endMs: tMs + hitDelay + Math.round(240 * moveScale), cls: 'is-3d-shake' });
+          }
+          reapplyActiveDomFx(tMs);
+          pushFloatingDamage(dstRect, targetCtx, dmg, element, tMs, hitDelay, moveScale, totalDuration);
+        }
       }
     } else if (kind === 'heal') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
@@ -854,8 +1002,15 @@ function createArenaController(initialShellEl, opts = {}) {
       const dstRect = resolveSlotCenter(shell, canvasRect, side, slot);
       const info = lookupCardMeta(state, side, slot, event.uid || '', event.cardId || '', dstRect.el);
       const elev = resolveSlotElevation(state, side, slot, info.slug);
-      const dstPt = { x: dstRect.x, y: dstRect.y - elev.liftPx, w: dstRect.w, h: dstRect.h };
-      state.activeFx.push(buildPixelHealEffect(dstPt, tMs, aScale));
+      const dstPt = { x: dstRect.x, y: dstRect.y - elev.liftPx, w: dstRect.w, h: dstRect.h, side, slot, _lifted: true };
+      let used3d = false;
+      if (hasVfx3d && typeof state.vfx3d.triggerHeal === 'function') {
+        try {
+          state.vfx3d.triggerHeal(dstPt, aScale, null);
+          used3d = true;
+        } catch {}
+      }
+      if (!used3d) state.activeFx.push(buildPixelHealEffect(dstPt, tMs, aScale));
       if (amount > 0) {
         state.floatingNums.push(buildPixelFloatingNumber(dstPt.x, dstPt.y - 14, `+${Math.round(amount)}`, 'heal', tMs, Math.round(60 * aScale), amount, aScale));
       }
@@ -866,25 +1021,46 @@ function createArenaController(initialShellEl, opts = {}) {
       const dstRect = resolveSlotCenter(shell, canvasRect, side, slot);
       const info = lookupCardMeta(state, side, slot, event.uid || '', event.cardId || '', dstRect.el);
       const elev = resolveSlotElevation(state, side, slot, info.slug);
-      const dstPt = { x: dstRect.x, y: dstRect.y - elev.liftPx, w: dstRect.w, h: dstRect.h };
+      const dstPt = { x: dstRect.x, y: dstRect.y - elev.liftPx, w: dstRect.w, h: dstRect.h, side, slot, _lifted: true };
       const energyScale = (state.reduced || state.animMode === 'fast') ? 1 : (PLAY_ANIM_SCALE / ENERGY_SPEED_FACTOR);
-      state.activeFx.push(buildPixelEnergyEffect(src, dstPt, event.energyType, tMs, energyScale));
+      let used3d = false;
+      if (hasVfx3d && typeof state.vfx3d.triggerEnergy === 'function') {
+        try {
+          state.vfx3d.triggerEnergy(src, dstPt, event.energyType, energyScale, null);
+          used3d = true;
+        } catch {}
+      }
+      if (!used3d) state.activeFx.push(buildPixelEnergyEffect(src, dstPt, event.energyType, tMs, energyScale));
     } else if (kind === 'evolve') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const dstRect = resolveSlotCenter(shell, canvasRect, side, slot);
       const info = lookupCardMeta(state, side, slot, event.uid || '', event.cardId || '', dstRect.el);
       const elev = resolveSlotElevation(state, side, slot, info.slug);
-      const dstPt = { x: dstRect.x, y: dstRect.y - Math.round(elev.liftPx * 0.65), w: dstRect.w, h: dstRect.h };
-      state.activeFx.push(buildPixelEvolveEffect(dstPt, tMs, aScale));
+      const dstPt = { x: dstRect.x, y: dstRect.y - Math.round(elev.liftPx * 0.65), w: dstRect.w, h: dstRect.h, side, slot, _lifted: true };
+      let used3d = false;
+      if (hasVfx3d && typeof state.vfx3d.triggerEvolve === 'function') {
+        try {
+          state.vfx3d.triggerEvolve(dstPt, aScale, null);
+          used3d = true;
+        } catch {}
+      }
+      if (!used3d) state.activeFx.push(buildPixelEvolveEffect(dstPt, tMs, aScale));
     } else if (kind === 'ko') {
       const side = Number(event.targetSide ?? event.side ?? 0) === 1 ? 1 : 0;
       const slot = Number(event.targetSlot ?? event.slot ?? 0) || 0;
       const srcRect = resolveSlotCenter(shell, canvasRect, side, slot);
       const discardDst = resolveDiscardCenter(shell, canvasRect, side);
       const targetCtx = buildTargetCtx(state, event, side, slot, srcRect, true);
-      const srcPt = { x: srcRect.x, y: srcRect.y - targetCtx.flyingLiftPx, w: srcRect.w, h: srcRect.h };
-      state.activeFx.push(buildPixelKoEffect(srcPt, discardDst, targetCtx, tMs, aScale));
+      const srcPt = { x: srcRect.x, y: srcRect.y - targetCtx.flyingLiftPx, w: srcRect.w, h: srcRect.h, side, slot, _lifted: true };
+      let used3d = false;
+      if (hasVfx3d && typeof state.vfx3d.triggerKo === 'function') {
+        try {
+          state.vfx3d.triggerKo(srcPt, discardDst, targetCtx, aScale, null);
+          used3d = true;
+        } catch {}
+      }
+      if (!used3d) state.activeFx.push(buildPixelKoEffect(srcPt, discardDst, targetCtx, tMs, aScale));
     }
 
     drawVfx(tMs);
@@ -903,6 +1079,7 @@ function createArenaController(initialShellEl, opts = {}) {
     state.domFx.length = 0;
     state.shellEl = null;
     state.envCanvas = null;
+    state.vfx3d = null;
     finishReveal();
     state.stadium?.dispose();
     state.stadium = null;
@@ -912,7 +1089,7 @@ function createArenaController(initialShellEl, opts = {}) {
   }
 
   if (hasBrowserDom() && initialShellEl) {
-    ensureMoveVfxCatalog();
+    ensureVfxCatalogs();
     bindCanvases(initialShellEl);
     if (state.enabled) {
       if (state.reduced) renderOnce();
@@ -958,7 +1135,7 @@ export function mountArena3D(shellEl, opts = { theme: 'swiss', enabled: true }) 
 }
 
 // Persistent singleton controller for syncArena3D so animations, diorama phase,
-// and active combat VFX particles survive refreshPlayView() outerHTML re-renders!
+// and active combat VFX survive refreshPlayView() outerHTML re-renders!
 let activeSyncCtrl = null;
 let lastPlayedFxId = 0;
 const seenShellMeta = typeof WeakMap === 'function' ? new WeakMap() : null;
@@ -974,6 +1151,8 @@ export function syncArena3D(
     cardsById = null,
     cobblemonMap = null,
     spriteMap = null,
+    abilityVfxMap = null,
+    vfx3d = null,
     getSlotElevation = null
   } = {}
 ) {
@@ -991,7 +1170,7 @@ export function syncArena3D(
     return null;
   }
 
-  const ctxOpts = { session, cardsById, cobblemonMap, spriteMap, getSlotElevation };
+  const ctxOpts = { session, cardsById, cobblemonMap, spriteMap, abilityVfxMap, vfx3d, getSlotElevation };
   if (!activeSyncCtrl || activeSyncCtrl._isDestroyed()) {
     activeSyncCtrl = createArenaController(shellEl, { theme, animMode, enabled: true, ...ctxOpts });
   } else {

@@ -2,7 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
 import {
+  ABILITY_CUTIN_MS,
   ENERGY_SPEED_FACTOR,
+  getAbilityDurationMs,
   getActionPace,
   getCoinBannerDurationMs,
   getEntryDurationMs,
@@ -257,4 +259,25 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
   const vfxZ = Number(css.match(/\.ptcgp-3d-vfx-canvas\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
   const overlayZ = Number(css.match(/\.ptcgp-3d-overlay-layer\s*\{[^}]*z-index:\s*(\d+)/)?.[1]);
   assert.ok(vfxZ > 14 && vfxZ < overlayZ, `VFX z-index (${vfxZ}) must sit above HUD (14) and below overlays (${overlayZ})`);
+
+  // v0.3.a.18: 4th distinct Ability cut-in + 2.1x faster Pokemon black silhouette reveals
+  assert.match(css, /\.cutin-ability\b/);
+  assert.ok(ABILITY_CUTIN_MS > 0 && ABILITY_CUTIN_MS < SUPPORTER_CUTIN_MS);
+  assert.equal(getAbilityDurationMs('passive'), 0);
+  assert.ok(getAbilityDurationMs('damage') >= getAbilityDurationMs('active'));
+
+  const checkReveal = (name, maxBlackPct, maxFullColorPct) => {
+    const m = css.match(new RegExp(`@keyframes\\s+${name}\\s*\\{([\\s\\S]*?)\\n\\}`));
+    assert.ok(m, `Missing @keyframes ${name}`);
+    const body = m[1];
+    const blackM = body.match(/0%,\s*(\d+(?:\.\d+)?)%\s*\{\s*filter:\s*brightness\(0\)/);
+    const fullM = body.match(/(\d+(?:\.\d+)?)%,\s*100%\s*\{\s*filter:\s*none/);
+    assert.ok(blackM, `${name} must start with brightness(0) black silhouette stop`);
+    assert.ok(fullM, `${name} must settle to filter: none full-color sprite`);
+    assert.ok(Number(blackM[1]) <= maxBlackPct, `${name} black stop ${blackM[1]}% must be <= ${maxBlackPct}%`);
+    assert.ok(Number(fullM[1]) <= maxFullColorPct, `${name} full-color stop ${fullM[1]}% must be <= ${maxFullColorPct}%`);
+  };
+  checkReveal('cutin-entry-sil-reveal', 16, 26);
+  checkReveal('cutin-ability-sil-reveal', 16, 26);
+  checkReveal('cutin-move-sil-reveal', 19, 28);
 });

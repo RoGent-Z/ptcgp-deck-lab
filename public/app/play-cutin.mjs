@@ -24,9 +24,33 @@ export function prefersReducedMotion() {
 const FAST_PACE = { aiLead: 380, aiStep: 420, handoff: 0 };
 
 export const SUPPORTER_CUTIN_MS = Math.round(1720 * PLAY_ANIM_SCALE); // ~2867ms
+export const ABILITY_CUTIN_MS = Math.round(780 * PLAY_ANIM_SCALE); // ~1300ms
 export const ENTRY_SPEED_FACTOR = 1.5;
 export const MOVE_SPEED_FACTOR = 1.2;
 export const ENERGY_SPEED_FACTOR = 1.2;
+
+export function resolveAbilityMode(ev, abilityVfxMap = null) {
+  const explicit = String(ev?.abilityMode || '').toLowerCase();
+  if (explicit) return explicit;
+  const meta = abilityVfxMap && ev?.name ? abilityVfxMap[ev.name] : null;
+  if (meta?.mode) return String(meta.mode).toLowerCase();
+  if (Number(ev?.damage) > 0 || ev?.targetSide !== undefined || ev?.targetUid !== undefined) return 'damage';
+  return 'active';
+}
+
+export function isCutinAbilityEvent(ev, abilityVfxMap = null) {
+  if (ev?.kind !== 'ability') return false;
+  const mode = resolveAbilityMode(ev, abilityVfxMap);
+  return mode === 'active' || mode === 'damage' || mode === 'passive_damage' || mode === 'triggered';
+}
+
+export function getAbilityDurationMs(mode = 'active', { animMode = 'anim', reducedMotion = false } = {}) {
+  if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
+  const m = String(mode || 'active').toLowerCase();
+  if (m === 'passive') return 0;
+  if (m === 'damage' || m === 'passive_damage') return Math.round(860 * PLAY_ANIM_SCALE); // ~1433ms
+  return ABILITY_CUTIN_MS; // ~1300ms
+}
 
 export function getEntryDurationMs(isEvolve = false, { animMode = 'anim', reducedMotion = false } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
@@ -74,7 +98,7 @@ export function summarizeAttackEvents(events) {
 }
 
 // Paced timings for animation mode (1.5x faster than v0.3.a.13; entry cut-in an additional 1.5x faster).
-export function getActionPace(events, { actorSide = 1, animMode = 'anim', reducedMotion = false } = {}) {
+export function getActionPace(events, { actorSide = 1, animMode = 'anim', reducedMotion = false, abilityVfxMap = null } = {}) {
   if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) {
     return { ...FAST_PACE, kind: 'none', visualMs: 0 };
   }
@@ -102,6 +126,18 @@ export function getActionPace(events, { actorSide = 1, animMode = 'anim', reduce
       handoff: actorSide === 0 ? Math.max(Math.round(1020 * ms), visualMs - Math.round(60 * ms)) : 0,
       visualMs,
       kind: 'attack'
+    };
+  }
+  const abilityEv = list.find((e) => isCutinAbilityEvent(e, abilityVfxMap));
+  if (abilityEv) {
+    const mode = resolveAbilityMode(abilityEv, abilityVfxMap);
+    const visualMs = getAbilityDurationMs(mode, { animMode, reducedMotion });
+    return {
+      aiLead: Math.round(420 * s),
+      aiStep: visualMs + Math.round(140 * s),
+      handoff: actorSide === 0 ? Math.max(Math.round(560 * s), visualMs - Math.round(60 * s)) : 0,
+      visualMs,
+      kind: 'ability'
     };
   }
   const entryEv = list.find((e) => e?.kind === 'evolve' || e?.kind === 'play_basic');
@@ -172,13 +208,18 @@ function actionStampFor(ev) {
   }
 }
 
-export function pickFeaturedEvent(events) {
+export function pickFeaturedEvent(events, abilityVfxMap = null) {
   const list = Array.isArray(events) ? events : [];
-  const prio = ['supporter', 'attack', 'evolve', 'play_basic', 'trainer', 'ability', 'stadium_use', 'retreat', 'energy'];
+  const prio = ['supporter', 'attack', 'ability_cutin', 'evolve', 'play_basic', 'trainer', 'ability', 'stadium_use', 'retreat', 'energy'];
   for (const kind of prio) {
     if (kind === 'attack') {
       const atk = summarizeAttackEvents(list);
       if (atk) return atk;
+      continue;
+    }
+    if (kind === 'ability_cutin') {
+      const ab = list.find((e) => isCutinAbilityEvent(e, abilityVfxMap));
+      if (ab) return ab;
       continue;
     }
     const found = list.find((e) => e?.kind === kind);
@@ -209,6 +250,7 @@ function resolvePokemonEnergyKey(card, fallback = 'colorless') {
 
 export function createPlayCutinController() {
   let supporterMap = {};
+  let abilityVfxMap = {};
   let lastSession = null;
   let lastFxId = 0;
   let layerEl = null;
@@ -429,6 +471,80 @@ export function createPlayCutinController() {
     }, durationMs + 40);
   }
 
+  // D. Active / Damage Ability Cut-in: Symmetrical octagonal iris prism shutter splitting left & right
+  function showAbilityCutin(ev, card, { durationMs = ABILITY_CUTIN_MS, spriteMap = null, abilitySpec = null } = {}) {
+    const root = ensureLayer();
+    if (!root) return;
+    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+
+    const side = Number(ev?.side ?? ev?.attackerSide ?? 1) === 0 ? 0 : 1;
+    const sideCls = side === 0 ? 'is-me' : 'is-ai';
+    const sideLabel = side === 0 ? '我方' : '對手';
+    const name = String(ev?.name || abilitySpec?.name || '特性');
+    const monName = String(ev?.monName || card?.name || '');
+    const spec = abilitySpec || (abilityVfxMap && name ? abilityVfxMap[name] : null) || null;
+    const styleRaw = String(spec?.cutinStyle || 'iris').toLowerCase();
+    const styleCls = (styleRaw === 'prism' || styleRaw === 'crest') ? `is-style-${styleRaw}` : 'is-style-iris';
+    const pal = Array.isArray(spec?.palette) && spec.palette.length >= 4
+      ? spec.palette
+      : ['#d62828', '#ca8a04', '#fde047', '#141414'];
+    const eKey = resolvePokemonEnergyKey(card);
+    const slug = card ? getPokemonSpriteSlug(card, spriteMap) : (monName ? getPokemonSpriteSlug(monName, spriteMap) : '');
+    const spriteUrl = slug ? getPokemonSpriteUrl(slug) : '';
+    const silHtml = spriteUrl
+      ? `<div class="cutin-ability-iris">
+           <span class="cutin-ability-reticle" aria-hidden="true"></span>
+           <img class="cutin-ability-sil is-rim" src="${esc(spriteUrl)}" alt="" decoding="sync">
+           <img class="cutin-ability-sil is-core" src="${esc(spriteUrl)}" alt="" decoding="sync">
+         </div>`
+      : (card
+          ? `<div class="cutin-ability-iris is-card-fallback">
+               <span class="cutin-ability-reticle" aria-hidden="true"></span>
+               ${renderCardImgTag(card, 'cutin-ability-card-img', { eager: true, alt: monName || name })}
+             </div>`
+          : `<div class="cutin-ability-iris is-token-fallback">
+               <span class="cutin-ability-reticle" aria-hidden="true"></span>
+               ${renderEnergyToken(eKey, 'md')}
+             </div>`);
+    const rawDmg = Math.max(0, Math.round(Number(ev?.damage) || 0));
+    const dmgHtml = rawDmg > 0 ? `<span class="cutin-ability-dmg">-${rawDmg}</span>` : '';
+    const koHtml = ev?.isKo ? '<span class="cutin-ability-ko">KO</span>' : '';
+    const runId = ++seq;
+    root.classList.add('is-active');
+    root.innerHTML = `
+      <div
+        class="cutin-ability ${sideCls} ${styleCls}"
+        data-run="${runId}"
+        style="--ab-ms:${durationMs}ms;--ab-c0:${esc(pal[0])};--ab-c1:${esc(pal[1])};--ab-c2:${esc(pal[2])};--ab-c3:${esc(pal[3])}"
+      >
+        <div class="cutin-ability-plate">
+          <div class="cutin-ability-grid" aria-hidden="true"></div>
+          <div class="cutin-ability-flash" aria-hidden="true"></div>
+          <div class="cutin-ability-inner">
+            ${silHtml}
+            <div class="cutin-ability-body">
+              <span class="cutin-ability-stamp"><span class="px-caret">▶</span>${esc(sideLabel)} · 特性發動</span>
+              <strong class="cutin-ability-title">${esc(name)}</strong>
+              ${monName ? `<span class="cutin-ability-actor">${renderEnergyToken(eKey, 'sm')}<span>${esc(monName)}</span></span>` : ''}
+            </div>
+            ${(dmgHtml || koHtml) ? `<div class="cutin-ability-power">${dmgHtml}${koHtml}</div>` : ''}
+          </div>
+          <div class="cutin-ability-shutter is-left" aria-hidden="true"></div>
+          <div class="cutin-ability-shutter is-right" aria-hidden="true"></div>
+          <div class="cutin-ability-bar"><span class="cutin-ability-bar-fill"></span></div>
+        </div>
+      </div>
+    `;
+    cutinTimer = setTimeout(() => {
+      if (root.querySelector(`[data-run="${runId}"]`)) {
+        root.innerHTML = '';
+        root.classList.remove('is-active');
+      }
+      cutinTimer = null;
+    }, durationMs + 40);
+  }
+
   function showActionToast(ev, card, durationMs = 1900) {
     const stamp = actionStampFor(ev);
     if (!stamp) return;
@@ -480,6 +596,11 @@ export function createPlayCutinController() {
     setSupporterMap(map) {
       supporterMap = (map && typeof map === 'object') ? map : {};
     },
+    setAbilityVfxMap(map) {
+      const raw = (map && typeof map === 'object') ? map : {};
+      abilityVfxMap = (raw.abilities && typeof raw.abilities === 'object') ? raw.abilities : raw;
+    },
+    showAbilityCutin,
     repositionToast() {
       if (!layerEl) return;
       const toast = layerEl.querySelector('.cutin-toast.is-in-notice');
@@ -503,19 +624,20 @@ export function createPlayCutinController() {
       const q = session?.fxQueue || [];
       lastFxId = q.length ? Number(q[q.length - 1].id || 0) : 0;
     },
-    processFxEvents(session, { actorSide = 1, animMode = 'anim', cardById = null, spriteMap = null } = {}) {
+    processFxEvents(session, { actorSide = 1, animMode = 'anim', cardById = null, spriteMap = null, abilityVfxMap: overrideAbilityMap = null } = {}) {
+      const abMap = overrideAbilityMap || abilityVfxMap;
       const reduced = prefersReducedMotion();
       if (!session) {
         clear();
         lastSession = null;
         lastFxId = 0;
-        return getActionPace([], { actorSide, animMode, reducedMotion: reduced });
+        return getActionPace([], { actorSide, animMode, reducedMotion: reduced, abilityVfxMap: abMap });
       }
       const q = Array.isArray(session.fxQueue) ? session.fxQueue : [];
       if (session !== lastSession) {
         lastSession = session;
         lastFxId = q.length ? Number(q[q.length - 1].id || 0) : 0;
-        return getActionPace([], { actorSide, animMode, reducedMotion: reduced });
+        return getActionPace([], { actorSide, animMode, reducedMotion: reduced, abilityVfxMap: abMap });
       }
       const unseen = q.filter((ev) => ev && Number(ev.id || 0) > lastFxId);
       if (q.length) {
@@ -524,12 +646,12 @@ export function createPlayCutinController() {
         else if (maxId < lastFxId) lastFxId = maxId;
       }
 
-      const pace = getActionPace(unseen, { actorSide, animMode, reducedMotion: reduced });
+      const pace = getActionPace(unseen, { actorSide, animMode, reducedMotion: reduced, abilityVfxMap: abMap });
       if (normalizePlayAnimMode(animMode) === 'fast' || reduced || !unseen.length) {
         return pace;
       }
 
-      const featured = pickFeaturedEvent(unseen);
+      const featured = pickFeaturedEvent(unseen, abMap);
       if (!featured) return pace;
       if (featured.kind === 'supporter') {
         const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
@@ -542,6 +664,13 @@ export function createPlayCutinController() {
           { animMode, reducedMotion: reduced }
         );
         showMoveCutin(featured, card, { durationMs: moveMs, spriteMap });
+      } else if (isCutinAbilityEvent(featured, abMap)) {
+        const cardId = featured.cardId || featured.sourceCardId || '';
+        const card = cardId && cardById?.get ? cardById.get(cardId) : null;
+        const mode = resolveAbilityMode(featured, abMap);
+        const abMs = getAbilityDurationMs(mode, { animMode, reducedMotion: reduced });
+        const abSpec = abMap && featured.name ? abMap[featured.name] : null;
+        showAbilityCutin(featured, card, { durationMs: abMs, spriteMap, abilitySpec: abSpec });
       } else if (featured.kind === 'evolve' || featured.kind === 'play_basic') {
         const card = featured.cardId && cardById?.get ? cardById.get(featured.cardId) : null;
         const entryMs = getEntryDurationMs(featured.kind === 'evolve', { animMode, reducedMotion: reduced });

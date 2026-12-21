@@ -1,0 +1,1817 @@
+// Pocket Lab Pure Procedural Three.js 3D VFX Prop & Particle Engine
+// Renders sculpted low-poly/voxel/pixel-edged 3D VFX models + crisp 3D cube/shard
+// particles directly inside Battlefield3DModels' shared WebGL context (ZERO extra
+// WebGL contexts, ZERO PNG bitmap stickers, ZERO drawImage, ZERO assets/vfx).
+
+const GROUND_ORIGIN_ARCHETYPES = new Set([
+  'quake', 'surf_wave', 'stomp', 'sludge_wave', 'vine_slam', 'rollout', 'rockfall'
+]);
+
+const SKY_ORIGIN_ARCHETYPES = new Set([
+  'sky_dive', 'thunder_sky', 'meteor', 'draco_meteor', 'star_rain', 'judgment',
+  'moon_beam', 'feather_dart', 'sun_flare'
+]);
+
+const TYPE_PALETTES = {
+  grass:     ['#22c55e', '#86efac', '#fef08a', '#14532d'],
+  fire:      ['#f97316', '#fbbf24', '#fef9c3', '#7f1d1d'],
+  water:     ['#0ea5e9', '#7dd3fc', '#f0f9ff', '#0c4a6e'],
+  lightning: ['#eab308', '#fde047', '#fefce8', '#0f172a'],
+  psychic:   ['#a855f7', '#e879f9', '#fae8ff', '#3b0764'],
+  fairy:     ['#f472b6', '#fbcfe8', '#fef9c3', '#831843'],
+  fighting:  ['#ea580c', '#fdba74', '#fef3c7', '#431407'],
+  darkness:  ['#7c3aed', '#c084fc', '#f3e8ff', '#1e1b4b'],
+  metal:     ['#94a3b8', '#e2e8f0', '#fbbf24', '#1e293b'],
+  dragon:    ['#0284c7', '#f59e0b', '#fef08a', '#172554'],
+  colorless: ['#cbd5e1', '#f8fafc', '#fde047', '#1e293b']
+};
+
+const AURA_DEFAULT_PALETTES = {
+  shield_ring:   ['#38bdf8', '#bae6fd', '#ffffff', '#0c4a6e'],
+  thorn_sparks:  ['#ef4444', '#fca5a5', '#fef08a', '#7f1d1d'],
+  leaf_motes:    ['#22c55e', '#86efac', '#fef08a', '#14532d'],
+  toxic_mist:    ['#a855f7', '#d8b4fe', '#4ade80', '#2e1065'],
+  shadow_runes:  ['#7c3aed', '#c084fc', '#f3e8ff', '#0f172a'],
+  magnet_arcs:   ['#eab308', '#38bdf8', '#fef9c3', '#0f172a'],
+  frost_halo:    ['#38bdf8', '#e0f2fe', '#ffffff', '#1e3a8a'],
+  flame_embers:  ['#f97316', '#fde047', '#fff7ed', '#7f1d1d'],
+  water_drops:   ['#0ea5e9', '#7dd3fc', '#f0f9ff', '#0c4a6e'],
+  psy_orbit:     ['#e879f9', '#a855f7', '#fae8ff', '#3b0764'],
+  gold_aura:     ['#eab308', '#fde047', '#ffffff', '#78350f'],
+  wind_swirl:    ['#94a3b8', '#e0f2fe', '#ffffff', '#334155'],
+  dragon_scales: ['#0284c7', '#fbbf24', '#fef08a', '#172554'],
+  fairy_glint:   ['#f472b6', '#fbcfe8', '#fef9c3', '#831843']
+};
+
+function clamp(v, lo, hi) {
+  return v < lo ? lo : (v > hi ? hi : v);
+}
+
+function lerp(a, b, t) {
+  return a + (b - a) * t;
+}
+
+function easeOutCubic(t) {
+  const u = 1 - clamp(t, 0, 1);
+  return 1 - u * u * u;
+}
+
+function easeInCubic(t) {
+  const x = clamp(t, 0, 1);
+  return x * x * x;
+}
+
+function easeInOutQuad(t) {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 2 * x * x : 1 - Math.pow(-2 * x + 2, 2) / 2;
+}
+
+function hashStr(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+function mulberry32(seed) {
+  let a = (seed >>> 0) || 1;
+  return () => {
+    a = (a + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function normType(t) {
+  const k = String(t || 'colorless').toLowerCase().trim();
+  if (k === 'electric') return 'lightning';
+  if (k === 'dark' || k === 'ghost') return 'darkness';
+  if (k === 'steel') return 'metal';
+  if (k === 'rock' || k === 'ground' || k === 'fight') return 'fighting';
+  if (k === 'bug' || k === 'plant') return 'grass';
+  if (k === 'ice') return 'water';
+  return TYPE_PALETTES[k] ? k : 'colorless';
+}
+
+function resolvePalette(spec, element) {
+  if (spec && Array.isArray(spec.palette) && spec.palette.length >= 4) return spec.palette;
+  return TYPE_PALETTES[normType(element)] || TYPE_PALETTES.colorless;
+}
+
+function resolveReaction(atkType, targetType, arch) {
+  const a = normType(atkType);
+  const d = normType(targetType);
+  if ((arch === 'frost_shard' || arch === 'blizzard') && (d === 'dragon' || d === 'grass')) return 'ice_shatter';
+  if (a === 'fire' && d === 'grass') return 'char_ash';
+  if (a === 'water' && d === 'fire') return 'steam_burst';
+  if (a === 'lightning' && d === 'water') return 'conduct_arc';
+  if (a === 'grass' && (d === 'water' || d === 'fighting')) return 'vital_bloom';
+  if (a === 'fighting' && (d === 'darkness' || d === 'colorless' || d === 'lightning')) return 'heavy_crater';
+  if ((a === 'psychic' || a === 'fairy') && (d === 'fighting' || d === 'dragon')) return 'ward_prism';
+  if (a === 'darkness' && d === 'psychic') return 'void_wisp';
+  if (a === 'metal' && (d === 'fairy' || d === 'water')) return 'steel_glint';
+  return null;
+}
+
+function nowDefault() {
+  if (typeof performance !== 'undefined' && typeof performance.now === 'function') return performance.now();
+  return Date.now();
+}
+
+// ---------------------------------------------------------------------------
+// Shared Procedural 3D Geometry Factory (Zero PNGs, Zero Leaks)
+// ---------------------------------------------------------------------------
+
+function buildGeometryBank(THREE) {
+  const bank = {};
+  bank.box = new THREE.BoxGeometry(1, 1, 1);
+  bank.octa = new THREE.OctahedronGeometry(1, 0);
+  bank.icosa = new THREE.IcosahedronGeometry(1, 0);
+  bank.dodeca = new THREE.DodecahedronGeometry(1, 0);
+  bank.sphere = new THREE.IcosahedronGeometry(1, 1);
+  bank.cyl = new THREE.CylinderGeometry(1, 1, 1, 8);
+  bank.coin = new THREE.CylinderGeometry(1, 1, 0.28, 12);
+  bank.cone = new THREE.ConeGeometry(1, 1, 6);
+  bank.torus = new THREE.TorusGeometry(1, 0.11, 6, 18);
+  bank.torusThin = new THREE.TorusGeometry(1, 0.042, 5, 22);
+  bank.hexRing = new THREE.TorusGeometry(1, 0.068, 4, 6);
+
+  // Beveled crescent blade (slashes, claws, leaf blade, crescent moon)
+  const crescent = new THREE.Shape();
+  crescent.absarc(0, 0, 1.0, -Math.PI * 0.44, Math.PI * 0.44, false);
+  crescent.quadraticCurveTo(0.45, 0, Math.cos(-Math.PI * 0.44), Math.sin(-Math.PI * 0.44));
+  bank.crescent = new THREE.ExtrudeGeometry(crescent, {
+    depth: 0.18,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.04,
+    bevelSegments: 1,
+    curveSegments: 10
+  });
+  bank.crescent.center();
+
+  // 4-blade ninja shuriken / star
+  const shur = new THREE.Shape();
+  for (let i = 0; i < 8; i++) {
+    const r = i % 2 === 0 ? 1.0 : 0.30;
+    const a = (i / 8) * Math.PI * 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) shur.moveTo(x, y);
+    else shur.lineTo(x, y);
+  }
+  shur.closePath();
+  bank.star4 = new THREE.ExtrudeGeometry(shur, {
+    depth: 0.16,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1
+  });
+  bank.star4.center();
+
+  // 5-point extruded star
+  const star5 = new THREE.Shape();
+  for (let i = 0; i < 10; i++) {
+    const r = i % 2 === 0 ? 1.0 : 0.44;
+    const a = (i / 10) * Math.PI * 2 - Math.PI * 0.5;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) star5.moveTo(x, y);
+    else star5.lineTo(x, y);
+  }
+  star5.closePath();
+  bank.star5 = new THREE.ExtrudeGeometry(star5, {
+    depth: 0.18,
+    bevelEnabled: true,
+    bevelThickness: 0.05,
+    bevelSize: 0.03,
+    bevelSegments: 1
+  });
+  bank.star5.center();
+
+  // 8-tooth notched steel gear wheel
+  const gear = new THREE.Shape();
+  const teeth = 8;
+  for (let i = 0; i < teeth * 4; i++) {
+    const slot = i % 4;
+    const r = slot === 1 || slot === 2 ? 1.0 : 0.72;
+    const a = (i / (teeth * 4)) * Math.PI * 2;
+    const x = Math.cos(a) * r;
+    const y = Math.sin(a) * r;
+    if (i === 0) gear.moveTo(x, y);
+    else gear.lineTo(x, y);
+  }
+  gear.closePath();
+  const hole = new THREE.Path();
+  hole.absarc(0, 0, 0.34, 0, Math.PI * 2, true);
+  gear.holes.push(hole);
+  bank.gear = new THREE.ExtrudeGeometry(gear, {
+    depth: 0.24,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.02,
+    bevelSegments: 1
+  });
+  bank.gear.center();
+
+  // Faceted pixel heart
+  const heart = new THREE.Shape();
+  heart.moveTo(0, -0.78);
+  heart.lineTo(0.82, 0.05);
+  heart.lineTo(0.82, 0.48);
+  heart.lineTo(0.42, 0.80);
+  heart.lineTo(0, 0.46);
+  heart.lineTo(-0.42, 0.80);
+  heart.lineTo(-0.82, 0.48);
+  heart.lineTo(-0.82, 0.05);
+  heart.closePath();
+  bank.heart = new THREE.ExtrudeGeometry(heart, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1
+  });
+  bank.heart.center();
+
+  // Tapered diamond rift / leaf / feather blade
+  const leaf = new THREE.Shape();
+  leaf.moveTo(-1.0, 0);
+  leaf.quadraticCurveTo(0, 0.52, 1.0, 0);
+  leaf.quadraticCurveTo(0, -0.52, -1.0, 0);
+  bank.leaf = new THREE.ExtrudeGeometry(leaf, {
+    depth: 0.08,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.02,
+    bevelSegments: 1,
+    curveSegments: 6
+  });
+  bank.leaf.center();
+
+  // Cached crisp ink EdgesGeometry for low-poly voxel comic silhouettes
+  bank.edges = {
+    box: new THREE.EdgesGeometry(bank.box),
+    octa: new THREE.EdgesGeometry(bank.octa),
+    icosa: new THREE.EdgesGeometry(bank.icosa),
+    dodeca: new THREE.EdgesGeometry(bank.dodeca),
+    crescent: new THREE.EdgesGeometry(bank.crescent, 28),
+    star4: new THREE.EdgesGeometry(bank.star4, 28),
+    gear: new THREE.EdgesGeometry(bank.gear, 28),
+    leaf: new THREE.EdgesGeometry(bank.leaf, 32)
+  };
+
+  bank.dispose = () => {
+    for (const [k, v] of Object.entries(bank)) {
+      if (k === 'edges' || k === 'dispose') continue;
+      v?.dispose?.();
+    }
+    for (const v of Object.values(bank.edges)) v?.dispose?.();
+  };
+  return bank;
+}
+
+// ---------------------------------------------------------------------------
+// Controller Factory
+// ---------------------------------------------------------------------------
+
+export function createVfx3d(THREE, opts = {}) {
+  const scene = new THREE.Scene();
+  const camera = new THREE.OrthographicCamera(-640, 640, 360, -360, -1200, 1200);
+  camera.position.set(0, 0, 600);
+  camera.lookAt(0, 0, 0);
+
+  // Clean stadium directional lighting so sculpted 3D VFX props have crisp facets
+  const hemi = new THREE.HemisphereLight('#ffffff', '#334155', 1.25);
+  scene.add(hemi);
+  const key = new THREE.DirectionalLight('#ffffff', 1.45);
+  key.position.set(220, 360, 420);
+  scene.add(key);
+  const rim = new THREE.DirectionalLight('#e0f2fe', 0.65);
+  rim.position.set(-240, -140, 260);
+  scene.add(rim);
+
+  const geo = buildGeometryBank(THREE);
+  const activeFx = [];
+  const passiveGroup = new THREE.Group();
+  scene.add(passiveGroup);
+  const passiveNodes = new Map(); // key -> { key, spec, root, matList, update(tSec, sx, sy, w, h, lift) }
+  let fxSeq = 1;
+  let disposed = false;
+
+  // Helpers that register every allocated material for deterministic GPU cleanup
+  function makeMatsTracker() {
+    const mats = [];
+    const lit = (color, extra = {}) => {
+      const m = new THREE.MeshStandardMaterial({
+        color,
+        roughness: extra.roughness ?? 0.38,
+        metalness: extra.metalness ?? 0.16,
+        emissive: extra.emissive ?? color,
+        emissiveIntensity: extra.emissiveIntensity ?? 0.28,
+        flatShading: true,
+        transparent: extra.transparent ?? true,
+        opacity: extra.opacity ?? 1,
+        side: extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide
+      });
+      mats.push(m);
+      return m;
+    };
+    const basic = (color, extra = {}) => {
+      const m = new THREE.MeshBasicMaterial({
+        color,
+        transparent: extra.transparent ?? true,
+        opacity: extra.opacity ?? 1,
+        wireframe: Boolean(extra.wireframe),
+        side: extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+        depthWrite: extra.depthWrite ?? true
+      });
+      mats.push(m);
+      return m;
+    };
+    const lineMat = (color, opacity = 0.85) => {
+      const m = new THREE.LineBasicMaterial({ color, transparent: true, opacity });
+      mats.push(m);
+      return m;
+    };
+    const disposeAll = () => {
+      for (const m of mats) m.dispose?.();
+      mats.length = 0;
+    };
+    return { mats, lit, basic, lineMat, disposeAll };
+  }
+
+  function addOutlinedMesh(parent, geometry, mat, edgeKey, edgeColor, mt, edgeOpacity = 0.82) {
+    const mesh = new THREE.Mesh(geometry, mat);
+    if (edgeKey && geo.edges[edgeKey]) {
+      const edge = new THREE.LineSegments(geo.edges[edgeKey], mt.lineMat(edgeColor, edgeOpacity));
+      mesh.add(edge);
+    }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  function setFade(mt, alpha) {
+    const a = clamp(alpha, 0, 1);
+    for (const m of mt.mats) {
+      if (m.userData?.baseOpacity === undefined) m.userData = { ...m.userData, baseOpacity: m.opacity };
+      m.opacity = m.userData.baseOpacity * a;
+    }
+  }
+
+  function makeParticleCloud(parent, count, gType, pal, rng, mt, optsP = {}) {
+    const particles = [];
+    for (let i = 0; i < count; i++) {
+      const col = i % 3 === 0 ? pal[2] : (i % 3 === 1 ? pal[0] : pal[1]);
+      const mat = mt.lit(col, { emissiveIntensity: 0.45, opacity: optsP.opacity ?? 0.96 });
+      const mesh = new THREE.Mesh(geo[gType] || geo.box, mat);
+      const sz = (optsP.minSize ?? 5) + rng() * (optsP.maxSize ?? 8);
+      mesh.scale.set(sz, sz * (optsP.elongateY ?? 1), sz);
+      mesh.visible = false;
+      parent.add(mesh);
+      const a = rng() * Math.PI * 2;
+      const spd = (optsP.minSpd ?? 55) + rng() * (optsP.maxSpd ?? 115);
+      particles.push({
+        mesh,
+        vx: Math.cos(a) * spd,
+        vy: Math.sin(a) * spd * (optsP.yMul ?? 0.85) + (optsP.upBias ?? 25),
+        vz: (rng() - 0.5) * 90,
+        spinX: (rng() - 0.5) * 14,
+        spinY: (rng() - 0.5) * 14,
+        delay: rng() * (optsP.maxDelay ?? 0.14),
+        sz,
+        gravity: optsP.gravity ?? -190
+      });
+    }
+    return {
+      particles,
+      update(originX, originY, originZ, it, sc) {
+        for (const p of particles) {
+          const pt = clamp((it - p.delay) / Math.max(0.2, 1 - p.delay), 0, 1);
+          if (pt <= 0 || pt >= 1) { p.mesh.visible = false; continue; }
+          p.mesh.visible = true;
+          p.mesh.position.set(
+            originX + p.vx * pt * sc,
+            originY + p.vy * pt * sc + 0.5 * p.gravity * pt * pt * sc,
+            originZ + p.vz * pt
+          );
+          p.mesh.rotation.x = pt * p.spinX;
+          p.mesh.rotation.y = pt * p.spinY;
+          const s = p.sz * (1 - pt * 0.65) * sc;
+          p.mesh.scale.set(s, s, s);
+        }
+      }
+    };
+  }
+
+  function resolveSlot(slotCoordsMap, ref, fallback) {
+    if (slotCoordsMap && ref) {
+      const kRole = ref.role ? `${ref.side}:${ref.role}` : '';
+      const kSlot = Number.isFinite(ref.side) && Number.isFinite(ref.slot) ? `${ref.side}:${ref.slot}` : '';
+      const found = (kRole && slotCoordsMap.get ? slotCoordsMap.get(kRole) : slotCoordsMap[kRole])
+        || (kSlot && slotCoordsMap.get ? slotCoordsMap.get(kSlot) : slotCoordsMap[kSlot]);
+      if (found && found.valid) {
+        return {
+          x: found.screenX,
+          y: found.screenY,
+          w: found.widthPx || fallback.w || 96,
+          h: found.heightPx || fallback.h || 132,
+          feetY: found.feetY,
+          liftPx: found.liftPx || 0,
+          isFlying: Boolean(found.isFlying)
+        };
+      }
+    }
+    return fallback;
+  }
+
+  // Converts CSS screen coord (origin top-left, +Y down) into ortho world coord (origin center, +Y up)
+  function toWorld(sx, sy, width, height, z = 0) {
+    return { x: sx - width * 0.5, y: height * 0.5 - sy, z };
+  }
+
+  // -------------------------------------------------------------------------
+  // Attack FX Builders (14 Sculpted 3D Prop Families covering ALL 93 archetypes!)
+  // -------------------------------------------------------------------------
+
+  function buildAttackNode(ev, srcRaw, dstRaw, targetCtx = {}, moveSpec = null, animScale = 1, startMs = null) {
+    const start = startMs ?? nowDefault();
+    const dmg = Math.max(0, Number(ev?.damage) || 0);
+    const isKo = Boolean(ev?.isKo || targetCtx?.isKo);
+    const element = normType(ev?.energyType || moveSpec?.type || 'colorless');
+    const spec = moveSpec && moveSpec.archetype ? moveSpec : {
+      archetype: 'volley',
+      palette: TYPE_PALETTES[element] || TYPE_PALETTES.colorless,
+      durationMul: 1,
+      seed: hashStr(`${ev?.moveName || ev?.name || ''}|${element}`)
+    };
+    const arch = String(spec.archetype || 'volley');
+    const pal = resolvePalette(spec, element);
+    // Keep lightning crisp navy instead of muddy brown
+    if ((arch === 'bolt' || arch === 'thunder_sky' || arch === 'chain_arc') && pal[3]?.toLowerCase() === '#422006') {
+      pal[3] = '#0f172a';
+    }
+    const seed = (spec.seed >>> 0) || hashStr(ev?.moveName || arch);
+    const rng = mulberry32(seed);
+
+    const tCtx = {
+      heightM: Number(targetCtx?.heightM) || 1.2,
+      widthPx: Number(targetCtx?.widthPx || dstRaw?.w) || 96,
+      heightPx: Number(targetCtx?.heightPx || dstRaw?.h) || 132,
+      isFlying: Boolean(targetCtx?.isFlying),
+      flyingLiftPx: Number(targetCtx?.flyingLiftPx) || 0,
+      targetType: normType(targetCtx?.targetType || 'colorless'),
+      isWeakness: Boolean(targetCtx?.isWeakness || ev?.isWeakness),
+      isResist: Boolean(targetCtx?.isResist || ev?.isResist),
+      isShielded: Boolean(targetCtx?.isShielded || ev?.isShielded),
+      isBench: Boolean(targetCtx?.isBench || ev?.isBench),
+      isEx: Boolean(targetCtx?.isEx || ev?.isEx),
+      isMega: Boolean(targetCtx?.isMega || ev?.isMega),
+      isKo
+    };
+
+    const hM = Math.max(0.15, tCtx.heightM);
+    const enemySizeMul = hM < 0.6 ? 0.80 : (hM > 2.2 || tCtx.isMega ? 1.32 : (hM > 1.6 ? 1.12 : 1.0));
+    const dmgMul = clamp(0.86 + Math.min(200, dmg) / 210, 0.86, 1.34);
+    const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.12 : 0) + (tCtx.isEx ? 0.06 : 0), 0.72, 1.56);
+
+    const baseMs = Math.max(820, Math.min(1820, (960 + dmg * 4.5) * (spec.durationMul || 1) * (isKo ? 1.12 : 1)));
+    const duration = Math.round(baseMs * clamp(animScale || 1, 0.2, 3));
+    const impactFrac = SKY_ORIGIN_ARCHETYPES.has(arch) ? 0.34 : (arch.includes('beam') ? 0.24 : 0.30);
+    const reaction = resolveReaction(element, tCtx.targetType, arch);
+
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const props = {};
+
+    // Primary prop assembly per archetype family
+    let family = 'projectile';
+    if (arch === 'slam' || arch === 'stomp') family = 'hammer';
+    else if (arch === 'beam' || arch === 'hyperbeam' || arch === 'steel_beam' || arch === 'psy_beam' || arch === 'dragon_breath' || arch === 'water_jet' || arch === 'cannon' || arch === 'flame_wave') family = 'beam';
+    else if (arch === 'slash' || arch === 'cross_slash' || arch === 'claw' || arch === 'shadow_claw' || arch === 'dragon_claw' || arch === 'metal_claw' || arch === 'leaf_blade' || arch === 'scratch' || arch === 'blade_storm' || arch === 'petal_storm') family = 'blade';
+    else if (arch === 'bite' || arch === 'fang' || arch === 'poison_fang' || arch === 'peck' || arch === 'lick') family = 'jaw';
+    else if (arch === 'drill' || arch === 'horn' || arch === 'lance' || arch === 'pierce' || arch === 'rollout' || arch === 'shield_bash' || arch === 'tackle' || arch === 'retreat_dash' || arch === 'tail_whip' || arch === 'whip' || arch === 'vine_slam') family = 'pierce';
+    else if (arch === 'punch' || arch === 'uppercut' || arch === 'kick') family = 'punch';
+    else if (arch === 'draco_meteor' || arch === 'meteor' || arch === 'rockfall' || arch === 'star_rain') family = 'meteor';
+    else if (arch === 'quake' || arch === 'judgment' || arch === 'gear_grind' || arch === 'bomb' || arch === 'explosion' || arch === 'flare_blitz' || arch === 'sky_dive') family = 'sky_earth';
+    else if (arch === 'surf_wave' || arch === 'sludge_wave' || arch === 'whirlpool' || arch === 'fire_spin' || arch === 'tornado' || arch === 'wing_gust' || arch === 'bubble' || arch === 'splash') family = 'wave';
+    else if (arch === 'bolt' || arch === 'thunder_sky' || arch === 'chain_arc' || arch === 'emp' || arch === 'frost_shard' || arch === 'blizzard') family = 'bolt_frost';
+    else if (arch === 'roar_time' || arch === 'time_warp' || arch === 'spacial_rend' || arch === 'moon_beam' || arch === 'sun_flare' || arch === 'prism_nova' || arch === 'psy_spiral' || arch === 'psy_crush') family = 'cosmic';
+    else if (arch === 'drain' || arch === 'heal_pulse' || arch === 'aura_burst' || arch === 'web_net' || arch === 'sonic_wave' || arch === 'sing_notes' || arch === 'spore_drift' || arch === 'powder' || arch === 'shadow_tendril' || arch === 'ghost_curse' || arch === 'nightmare') family = 'mystic';
+
+    // Build sculpted 3D meshes!
+    if (family === 'hammer') {
+      const arm = new THREE.Group();
+      const handle = addOutlinedMesh(arm, geo.cyl, mt.lit(pal[1], { metalness: 0.4 }), null, pal[3], mt);
+      handle.scale.set(5, 78, 5);
+      handle.position.set(0, 38, 0);
+      const head = addOutlinedMesh(arm, geo.box, mt.lit(pal[0], { metalness: 0.55, roughness: 0.25 }), 'box', pal[3], mt, 0.95);
+      head.scale.set(54, 30, 30);
+      head.position.set(0, 74, 0);
+      const bandL = new THREE.Mesh(geo.box, mt.lit(pal[2], { emissiveIntensity: 0.5, metalness: 0.6 }));
+      bandL.scale.set(7, 34, 34);
+      bandL.position.set(-22, 74, 0);
+      arm.add(bandL);
+      const bandR = new THREE.Mesh(geo.box, mt.lit(pal[2], { emissiveIntensity: 0.5, metalness: 0.6 }));
+      bandR.scale.set(7, 34, 34);
+      bandR.position.set(22, 74, 0);
+      arm.add(bandR);
+      root.add(arm);
+      const shock = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.92 }));
+      shock.rotation.x = Math.PI * 0.42;
+      root.add(shock);
+      const cracks = [];
+      for (let i = 0; i < 6; i++) {
+        const wedge = new THREE.Mesh(geo.box, mt.basic(pal[3], { opacity: 0.85 }));
+        wedge.scale.set(36, 3, 4);
+        root.add(wedge);
+        cracks.push({ wedge, a: (i / 6) * Math.PI * 2 + 0.25 });
+      }
+      props.arm = arm;
+      props.shock = shock;
+      props.cracks = cracks;
+      props.cloud = makeParticleCloud(root, 12, 'dodeca', pal, rng, mt, { minSize: 4, maxSize: 9, minSpd: 60, maxSpd: 130, upBias: 65 });
+    } else if (family === 'beam') {
+      const grp = new THREE.Group();
+      const isFlame = arch === 'flame_wave';
+      const isHyper = arch === 'hyperbeam';
+      if (isFlame) {
+        // Tapered pulsing undulating 3D flame jet (NO stiff orange rectangular rod!)
+        const puffs = [];
+        for (let i = 0; i < 9; i++) {
+          const p = addOutlinedMesh(grp, i % 2 === 0 ? geo.cone : geo.octa, mt.lit(i % 3 === 0 ? '#fde047' : (i % 3 === 1 ? '#f97316' : '#ef4444'), { emissiveIntensity: 0.72, opacity: 0.90 }), 'octa', '#7f1d1d', mt, 0.55);
+          grp.add(p);
+          puffs.push({ p, i });
+        }
+        props.flamePuffs = puffs;
+      } else {
+        const outer = new THREE.Mesh(geo.cyl, mt.basic(isHyper ? '#f59e0b' : pal[3], { opacity: isHyper ? 0.42 : 0.64, depthWrite: false }));
+        const mid = new THREE.Mesh(geo.cyl, mt.lit(isHyper ? '#fde047' : pal[0], { emissiveIntensity: isHyper ? 0.85 : 0.68, opacity: isHyper ? 0.72 : 0.88 }));
+        const core = new THREE.Mesh(geo.cyl, mt.basic(isHyper ? '#ffffff' : pal[2], { opacity: 1.0 }));
+        grp.add(outer, mid, core);
+        props.outer = outer;
+        props.mid = mid;
+        props.core = core;
+      }
+      const rings = [];
+      for (let i = 0; i < 5; i++) {
+        const rCol = isHyper ? (i % 2 === 0 ? '#22d3ee' : '#38bdf8') : (i % 2 === 0 ? pal[2] : pal[1]);
+        const rg = new THREE.Mesh(isHyper ? geo.hexRing : geo.torusThin, mt.basic(rCol, { opacity: 0.94, depthWrite: false }));
+        grp.add(rg);
+        rings.push(rg);
+      }
+      const flare = addOutlinedMesh(grp, geo.octa, mt.lit(isHyper ? '#ffffff' : pal[2], { emissiveIntensity: 0.95 }), 'octa', isHyper ? '#0ea5e9' : pal[3], mt);
+      root.add(grp);
+      props.grp = grp;
+      props.rings = rings;
+      props.flare = flare;
+      props.cloud = makeParticleCloud(root, isFlame ? 14 : 10, arch === 'water_jet' ? 'icosa' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 120, upBias: isFlame ? 45 : 15, gravity: isFlame ? 35 : -80 });
+    } else if (family === 'blade') {
+      const count = arch === 'cross_slash' ? 2 : (arch === 'blade_storm' || arch === 'petal_storm' ? 8 : (arch.includes('claw') || arch === 'scratch' ? 3 : 2));
+      const blades = [];
+      for (let i = 0; i < count; i++) {
+        const gKey = arch === 'petal_storm' || arch === 'leaf_blade' ? 'leaf' : 'crescent';
+        const mesh = addOutlinedMesh(root, geo[gKey], mt.lit(i % 2 === 0 ? pal[0] : pal[1], { emissiveIntensity: 0.55, doubleSide: true }), gKey, pal[3], mt, 0.92);
+        blades.push(mesh);
+      }
+      props.blades = blades;
+      props.cloud = makeParticleCloud(root, 10, arch === 'leaf_blade' || arch === 'petal_storm' ? 'leaf' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 115, upBias: 20, gravity: -60 });
+    } else if (family === 'jaw') {
+      const upper = new THREE.Group();
+      const lower = new THREE.Group();
+      const uBar = addOutlinedMesh(upper, geo.box, mt.lit(pal[3], { roughness: 0.25 }), 'box', pal[0], mt, 0.95);
+      uBar.scale.set(78, 9, 20);
+      const lBar = addOutlinedMesh(lower, geo.box, mt.lit(pal[3], { roughness: 0.25 }), 'box', pal[0], mt, 0.95);
+      lBar.scale.set(78, 9, 20);
+      for (let i = 0; i < 5; i++) {
+        const tx = (i - 2) * 16;
+        const tLen = (i === 0 || i === 4) ? 26 : 19;
+        const toothU = new THREE.Mesh(geo.cone, mt.lit(arch === 'poison_fang' && (i === 0 || i === 4) ? '#c084fc' : '#fffbeb', { emissive: '#fef9c3', emissiveIntensity: 0.55, roughness: 0.2 }));
+        toothU.scale.set(6.5, tLen, 6.5);
+        toothU.position.set(tx, -tLen * 0.65 - 2, 2);
+        toothU.rotation.z = Math.PI;
+        upper.add(toothU);
+        const toothL = new THREE.Mesh(geo.cone, mt.lit(arch === 'poison_fang' && (i === 0 || i === 4) ? '#a855f7' : '#ffffff', { emissive: '#f8fafc', emissiveIntensity: 0.48, roughness: 0.2 }));
+        toothL.scale.set(6.5, tLen, 6.5);
+        toothL.position.set(tx, tLen * 0.65 + 2, 2);
+        lower.add(toothL);
+      }
+      root.add(upper, lower);
+      props.upper = upper;
+      props.lower = lower;
+      props.cloud = makeParticleCloud(root, 10, arch === 'poison_fang' ? 'icosa' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 105, upBias: 20 });
+    } else if (family === 'pierce') {
+      const grp = new THREE.Group();
+      const isShield = arch === 'shield_bash';
+      const isWheel = arch === 'rollout';
+      const isVine = arch === 'whip' || arch === 'vine_slam' || arch === 'tail_whip';
+      if (isShield) {
+        const sh = addOutlinedMesh(grp, geo.hexRing, mt.lit(pal[0], { metalness: 0.6 }), null, pal[3], mt);
+        sh.scale.set(32, 32, 32);
+        const plate = addOutlinedMesh(grp, geo.box, mt.lit(pal[1], { metalness: 0.55 }), 'box', pal[3], mt);
+        plate.scale.set(42, 48, 12);
+      } else if (isWheel) {
+        const wh = addOutlinedMesh(grp, geo.torus, mt.lit(pal[0], { roughness: 0.4 }), null, pal[3], mt);
+        wh.scale.set(24, 24, 24);
+        const core = addOutlinedMesh(grp, geo.dodeca, mt.lit(pal[1]), 'dodeca', pal[3], mt);
+        core.scale.set(20, 20, 20);
+      } else if (isVine) {
+        const segs = [];
+        for (let i = 0; i < 8; i++) {
+          const seg = addOutlinedMesh(root, geo.box, mt.lit(i % 2 === 0 ? pal[0] : pal[1]), 'box', pal[3], mt);
+          seg.scale.set(14, 14, 14);
+          segs.push(seg);
+        }
+        props.segs = segs;
+      } else {
+        const cone = addOutlinedMesh(grp, geo.cone, mt.lit(pal[0], { metalness: 0.55, emissiveIntensity: 0.45 }), 'cone', pal[3], mt);
+        cone.scale.set(20, 68, 20);
+        cone.rotation.z = -Math.PI * 0.5;
+        for (let i = 0; i < 3; i++) {
+          const ring = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.85 }));
+          ring.scale.set(18 - i * 4, 18 - i * 4, 18);
+          ring.position.set(-18 + i * 16, 0, 0);
+          ring.rotation.y = Math.PI * 0.5;
+          grp.add(ring);
+        }
+      }
+      root.add(grp);
+      props.grp = grp;
+      props.cloud = makeParticleCloud(root, 10, 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 120 });
+    } else if (family === 'punch') {
+      const fist = new THREE.Group();
+      const palm = addOutlinedMesh(fist, geo.box, mt.lit(pal[0], { emissiveIntensity: 0.45 }), 'box', pal[3], mt);
+      palm.scale.set(34, 30, 28);
+      for (let i = 0; i < 4; i++) {
+        const kn = addOutlinedMesh(fist, geo.box, mt.lit(pal[1]), 'box', pal[3], mt);
+        kn.scale.set(8, 12, 22);
+        kn.position.set(-12 + i * 8, 16, 4);
+      }
+      const cuff = addOutlinedMesh(fist, geo.box, mt.lit(pal[2]), 'box', pal[3], mt);
+      cuff.scale.set(38, 10, 32);
+      cuff.position.set(0, -16, 0);
+      root.add(fist);
+      const shock = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.92 }));
+      root.add(shock);
+      props.fist = fist;
+      props.shock = shock;
+      props.cloud = makeParticleCloud(root, 12, 'box', pal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 145, upBias: 40 });
+    } else if (family === 'meteor') {
+      const isStar = arch === 'star_rain';
+      const count = isStar ? 7 : 5;
+      const meteors = [];
+      for (let i = 0; i < count; i++) {
+        const gItem = new THREE.Group();
+        const rock = addOutlinedMesh(gItem, isStar ? geo.star5 : geo.dodeca, mt.lit(i % 2 === 0 ? pal[0] : pal[1], { emissiveIntensity: 0.58 }), isStar ? null : 'dodeca', pal[3], mt);
+        const msz = isStar ? 16 : (16 + (i % 2) * 5);
+        rock.scale.set(msz, msz, msz);
+        const tail = new THREE.Mesh(geo.cone, mt.basic(isStar ? pal[2] : pal[1], { opacity: 0.85 }));
+        tail.scale.set(msz * 0.65, 68, msz * 0.65);
+        tail.position.set(22, 30, -4);
+        tail.rotation.z = -0.62;
+        gItem.add(tail);
+        const core = new THREE.Mesh(geo.cone, mt.basic('#ffffff', { opacity: 0.95 }));
+        core.scale.set(msz * 0.34, 48, msz * 0.34);
+        core.position.set(16, 22, 0);
+        core.rotation.z = -0.62;
+        gItem.add(core);
+        root.add(gItem);
+        meteors.push({ gItem, exOff: ((i / Math.max(1, count - 1)) - 0.5) * 108, eyOff: ((i % 3) - 1) * 18, start: 0.02 + i * 0.10 });
+      }
+      const craterRing = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.85 }));
+      craterRing.rotation.x = Math.PI * 0.42;
+      root.add(craterRing);
+      props.meteors = meteors;
+      props.craterRing = craterRing;
+      props.cloud = makeParticleCloud(root, 12, 'box', pal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 130, upBias: 70 });
+    } else if (family === 'sky_earth') {
+      if (arch === 'gear_grind') {
+        const g1 = addOutlinedMesh(root, geo.gear, mt.lit(pal[0], { metalness: 0.65 }), 'gear', pal[3], mt);
+        const g2 = addOutlinedMesh(root, geo.gear, mt.lit(pal[1], { metalness: 0.65 }), 'gear', pal[3], mt);
+        g1.scale.set(34, 34, 34);
+        g2.scale.set(28, 28, 28);
+        props.g1 = g1;
+        props.g2 = g2;
+      } else if (arch === 'judgment') {
+        const pillar = new THREE.Mesh(geo.cyl, mt.lit(pal[0], { emissiveIntensity: 0.72, opacity: 0.62 }));
+        pillar.scale.set(28, 280, 28);
+        const core = new THREE.Mesh(geo.cyl, mt.basic('#ffffff', { opacity: 0.85 }));
+        core.scale.set(12, 280, 12);
+        const halo = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.95 }));
+        halo.rotation.x = Math.PI * 0.42;
+        root.add(pillar, core, halo);
+        props.pillar = pillar;
+        props.core = core;
+        props.halo = halo;
+      } else if (arch === 'quake') {
+        const slabs = [];
+        for (let i = 0; i < 6; i++) {
+          const slab = addOutlinedMesh(root, geo.box, mt.lit(i % 2 === 0 ? pal[0] : pal[3]), 'box', pal[2], mt);
+          slab.scale.set(28, 12, 10);
+          root.add(slab);
+          slabs.push({ slab, a: (i / 6) * Math.PI * 2 });
+        }
+        props.slabs = slabs;
+      } else {
+        // bomb / explosion / flare_blitz / sky_dive
+        const core = addOutlinedMesh(root, arch === 'sky_dive' ? geo.star4 : geo.icosa, mt.lit(pal[0], { emissiveIntensity: 0.68 }), arch === 'sky_dive' ? 'star4' : 'icosa', pal[3], mt);
+        const halo = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.9 }));
+        halo.rotation.x = Math.PI * 0.42;
+        root.add(core, halo);
+        props.core = core;
+        props.halo = halo;
+      }
+      props.cloud = makeParticleCloud(root, 14, 'dodeca', pal, rng, mt, { minSize: 4, maxSize: 9, maxSpd: 140, upBias: 60 });
+    } else if (family === 'wave') {
+      if (arch === 'whirlpool' || arch === 'fire_spin' || arch === 'tornado') {
+        const rings = [];
+        for (let i = 0; i < 6; i++) {
+          const rg = new THREE.Mesh(geo.torusThin, mt.lit(i % 2 === 0 ? pal[0] : pal[1], { emissiveIntensity: 0.55 }));
+          rg.rotation.x = Math.PI * 0.42;
+          root.add(rg);
+          rings.push(rg);
+        }
+        props.rings = rings;
+      } else if (arch === 'bubble' || arch === 'splash') {
+        const drops = [];
+        for (let i = 0; i < 9; i++) {
+          const m = addOutlinedMesh(root, geo.sphere, mt.lit(i % 2 === 0 ? pal[1] : pal[0], { emissiveIntensity: 0.45, opacity: 0.85 }), null, pal[3], mt);
+          const s = 9 + (i % 3) * 4;
+          m.scale.set(s, s, s);
+          root.add(m);
+          drops.push({ m, a: (i / 9) * Math.PI * 2, s });
+        }
+        props.drops = drops;
+      } else {
+        // surf_wave / sludge_wave / wing_gust — undulating 3D ribbon crest bars!
+        const bars = [];
+        for (let i = 0; i < 7; i++) {
+          const b = addOutlinedMesh(root, geo.box, mt.lit(i % 2 === 0 ? pal[0] : pal[1], { emissiveIntensity: 0.42, opacity: 0.88 }), 'box', pal[3], mt);
+          b.scale.set(16, 42, 16);
+          root.add(b);
+          bars.push(b);
+        }
+        props.bars = bars;
+      }
+      props.cloud = makeParticleCloud(root, 10, 'box', pal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 115, upBias: 45 });
+    } else if (family === 'bolt_frost') {
+      if (arch === 'frost_shard' || arch === 'blizzard') {
+        const shards = [];
+        for (let i = 0; i < 7; i++) {
+          const s = addOutlinedMesh(root, geo.octa, mt.lit(i % 2 === 0 ? pal[1] : pal[2], { emissiveIntensity: 0.55 }), 'octa', '#1e3a8a', mt);
+          s.scale.set(10, 22, 10);
+          root.add(s);
+          shards.push({ s, off: (i - 3) * 18 });
+        }
+        props.shards = shards;
+      } else if (arch === 'emp') {
+        const rings = [];
+        for (let i = 0; i < 3; i++) {
+          const rg = new THREE.Mesh(geo.hexRing, mt.basic(i % 2 === 0 ? pal[2] : pal[0], { opacity: 0.92 }));
+          root.add(rg);
+          rings.push(rg);
+        }
+        props.rings = rings;
+      } else {
+        // Jagged 3D multi-segment lightning bolt with crisp navy #0f172a hull!
+        const segs = [];
+        for (let i = 0; i < 7; i++) {
+          const b = addOutlinedMesh(root, geo.box, mt.lit(i % 2 === 0 ? '#ffffff' : pal[0], { emissiveIntensity: 0.92 }), 'box', '#0f172a', mt, 0.95);
+          root.add(b);
+          segs.push({ b, zig: (i % 2 === 0 ? 1 : -1) * (10 + rng() * 14) });
+        }
+        const halo = new THREE.Mesh(geo.torusThin, mt.basic('#38bdf8', { opacity: 0.92 }));
+        halo.rotation.x = Math.PI * 0.42;
+        root.add(halo);
+        props.segs = segs;
+        props.halo = halo;
+      }
+      props.cloud = makeParticleCloud(root, 10, 'octa', pal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 140, upBias: 15, gravity: -40 });
+    } else if (family === 'cosmic') {
+      if (arch === 'roar_time' || arch === 'time_warp') {
+        const outer = new THREE.Mesh(geo.torusThin, mt.lit(pal[0], { emissiveIntensity: 0.65, opacity: 0.95 }));
+        outer.scale.set(58, 58, 58);
+        const inner = new THREE.Mesh(geo.hexRing, mt.basic(pal[1], { opacity: 0.72 }));
+        inner.scale.set(44, 44, 44);
+        const hand1 = new THREE.Mesh(geo.box, mt.basic(pal[2], { opacity: 0.98 }));
+        hand1.scale.set(5, 42, 4);
+        const hand2 = new THREE.Mesh(geo.box, mt.basic(pal[1], { opacity: 0.95 }));
+        hand2.scale.set(4, 28, 4);
+        const ticks = [];
+        for (let i = 0; i < 12; i++) {
+          const tk = new THREE.Mesh(geo.box, mt.basic(i % 3 === 0 ? pal[2] : pal[0], { opacity: 0.9 }));
+          const a = (i / 12) * Math.PI * 2;
+          tk.scale.set(3, i % 3 === 0 ? 11 : 6, 3);
+          tk.position.set(Math.cos(a) * 52, Math.sin(a) * 52, 0);
+          tk.rotation.z = a + Math.PI * 0.5;
+          outer.add(tk);
+          ticks.push(tk);
+        }
+        root.add(outer, inner, hand1, hand2);
+        props.outer = outer;
+        props.inner = inner;
+        props.hand1 = hand1;
+        props.hand2 = hand2;
+      } else if (arch === 'spacial_rend') {
+        const rift = addOutlinedMesh(root, geo.leaf, mt.basic('#09090b', { doubleSide: true, opacity: 0.95 }), 'leaf', pal[0], mt, 1.0);
+        rift.scale.set(78, 22, 12);
+        rift.rotation.z = 0.58;
+        const rimR = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.9 }));
+        rimR.scale.set(52, 18, 12);
+        rimR.rotation.z = 0.58;
+        root.add(rift, rimR);
+        props.rift = rift;
+        props.rimR = rimR;
+      } else if (arch === 'moon_beam') {
+        const moon = addOutlinedMesh(root, geo.crescent, mt.lit('#fdf4ff', { emissive: '#fbcfe8', emissiveIntensity: 0.72 }), 'crescent', '#3b0764', mt);
+        moon.scale.set(34, 34, 24);
+        const col = new THREE.Mesh(geo.cyl, mt.basic('#e9d5ff', { opacity: 0.30, depthWrite: false }));
+        col.scale.set(28, 190, 28);
+        root.add(moon, col);
+        props.moon = moon;
+        props.col = col;
+      } else {
+        // psy_spiral / psy_crush / sun_flare / prism_nova — 3 gimbal rings + prism core!
+        const rings = [];
+        for (let i = 0; i < 3; i++) {
+          const rg = new THREE.Mesh(geo.torusThin, mt.lit(i === 0 ? pal[0] : (i === 1 ? pal[1] : pal[2]), { emissiveIntensity: 0.65 }));
+          rg.scale.set(42 + i * 10, 42 + i * 10, 42);
+          root.add(rg);
+          rings.push(rg);
+        }
+        const core = addOutlinedMesh(root, geo.octa, mt.lit(pal[2], { emissiveIntensity: 0.85 }), 'octa', pal[3], mt);
+        core.scale.set(16, 16, 16);
+        root.add(core);
+        props.rings = rings;
+        props.core = core;
+      }
+      props.cloud = makeParticleCloud(root, 10, 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 120, upBias: 15, gravity: -40 });
+    } else if (family === 'mystic') {
+      const orbs = [];
+      const count = arch === 'web_net' ? 1 : (arch === 'sonic_wave' ? 4 : 7);
+      if (arch === 'web_net') {
+        const net = new THREE.Mesh(geo.hexRing, mt.basic(pal[2], { opacity: 0.92 }));
+        const net2 = new THREE.Mesh(geo.hexRing, mt.basic(pal[1], { opacity: 0.85 }));
+        net.scale.set(48, 48, 48);
+        net2.scale.set(26, 26, 26);
+        root.add(net, net2);
+        props.net = net;
+        props.net2 = net2;
+      } else if (arch === 'sonic_wave') {
+        for (let i = 0; i < count; i++) {
+          const rg = new THREE.Mesh(geo.torusThin, mt.basic(i % 2 === 0 ? pal[2] : pal[0], { opacity: 0.9 }));
+          root.add(rg);
+          orbs.push(rg);
+        }
+        props.orbs = orbs;
+      } else {
+        const gk = arch === 'heal_pulse' ? 'heart' : (arch === 'spore_drift' || arch === 'powder' ? 'icosa' : 'octa');
+        for (let i = 0; i < count; i++) {
+          const o = addOutlinedMesh(root, geo[gk], mt.lit(i % 2 === 0 ? pal[0] : pal[2], { emissiveIntensity: 0.58 }), null, pal[3], mt);
+          o.scale.set(10, 10, 10);
+          root.add(o);
+          orbs.push(o);
+        }
+        props.orbs = orbs;
+      }
+      props.cloud = makeParticleCloud(root, 8, 'box', pal, rng, mt, { minSize: 3, maxSize: 6, maxSpd: 90, upBias: 35, gravity: -30 });
+    } else {
+      // projectile: shuriken, coin_toss, dice_roll, copy_prism, orb, energy_ball, shadow_ball, volley, barrage, feather_dart
+      const count = arch === 'shuriken' ? 3 : (arch === 'orb' || arch === 'energy_ball' || arch === 'shadow_ball' ? 1 : (arch === 'coin_toss' ? 4 : (arch === 'dice_roll' ? 2 : 5)));
+      const gk = arch === 'shuriken' ? 'star4' : (arch === 'coin_toss' ? 'coin' : (arch === 'dice_roll' ? 'box' : (arch === 'feather_dart' ? 'leaf' : (arch === 'copy_prism' ? 'octa' : 'sphere'))));
+      const shots = [];
+      for (let i = 0; i < count; i++) {
+        const m = addOutlinedMesh(root, geo[gk], mt.lit(arch === 'coin_toss' ? '#fbbf24' : (i % 2 === 0 ? pal[0] : pal[1]), { metalness: arch === 'coin_toss' ? 0.8 : 0.25, emissiveIntensity: 0.55 }), gk === 'star4' ? 'star4' : (gk === 'box' ? 'box' : (gk === 'octa' ? 'octa' : null)), pal[3], mt);
+        const s = count === 1 ? 22 : (arch === 'shuriken' ? 20 : 14);
+        m.scale.set(s, s, s);
+        root.add(m);
+        shots.push({ m, s, delay: i * 0.06, arcSide: (i % 2 === 0 ? 1 : -1) * (24 + i * 8) });
+      }
+      if (count === 1) {
+        const gyro = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.9 }));
+        gyro.scale.set(30, 30, 30);
+        shots[0].m.add(gyro);
+      }
+      props.shots = shots;
+      props.cloud = makeParticleCloud(root, 10, 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 120, upBias: 20 });
+    }
+
+    // Enemy-adaptive 3D attachments!
+    if (tCtx.isShielded || tCtx.isResist) {
+      const dome = new THREE.Mesh(geo.icosa, mt.basic(tCtx.isShielded ? '#38bdf8' : '#cbd5e1', { wireframe: true, opacity: 0.85, depthWrite: false }));
+      root.add(dome);
+      props.shieldDome = dome;
+    }
+    if (tCtx.isWeakness) {
+      const wRing = new THREE.Mesh(geo.torusThin, mt.basic('#ef4444', { opacity: 0.95 }));
+      wRing.rotation.x = Math.PI * 0.42;
+      root.add(wRing);
+      props.weakRing = wRing;
+      props.weakShards = makeParticleCloud(root, 8, 'octa', ['#ef4444', '#fde047', '#ffffff', '#7f1d1d'], rng, mt, { minSize: 5, maxSize: 8, maxSpd: 145, upBias: 30, gravity: -60 });
+    }
+    if (tCtx.isBench) {
+      const ret = new THREE.Mesh(geo.torusThin, mt.basic('#ef4444', { opacity: 0.92 }));
+      root.add(ret);
+      props.reticle = ret;
+    }
+    if (tCtx.isEx || tCtx.isMega) {
+      const bossRing = new THREE.Mesh(geo.torusThin, mt.basic(tCtx.isMega ? '#fbbf24' : '#f43f5e', { opacity: 0.88 }));
+      bossRing.rotation.x = Math.PI * 0.42;
+      root.add(bossRing);
+      props.bossRing = bossRing;
+    }
+    if (tCtx.isFlying && GROUND_ORIGIN_ARCHETYPES.has(arch)) {
+      const jet = new THREE.Mesh(geo.cone, mt.basic(arch === 'surf_wave' ? '#7dd3fc' : pal[1], { opacity: 0.78 }));
+      root.add(jet);
+      props.antiAirJet = jet;
+    }
+    if (reaction) {
+      const rPal = reaction === 'steam_burst' ? ['#e0f2fe', '#ffffff', '#bae6fd', '#0c4a6e']
+        : (reaction === 'char_ash' ? ['#334155', '#f97316', '#fde047', '#0f172a']
+        : (reaction === 'conduct_arc' ? ['#38bdf8', '#fde047', '#ffffff', '#0f172a']
+        : (reaction === 'ice_shatter' ? ['#7dd3fc', '#e0f2fe', '#ffffff', '#1e3a8a'] : pal)));
+      props.reactCloud = makeParticleCloud(root, 7, reaction === 'steam_burst' ? 'icosa' : 'box', rPal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 95, upBias: reaction === 'steam_burst' || reaction === 'char_ash' ? 85 : 30, gravity: reaction === 'steam_burst' ? 40 : -90 });
+    }
+
+    scene.add(root);
+
+    const item = {
+      id: fxSeq++,
+      kind: 'attack',
+      family,
+      arch,
+      srcRef: srcRaw && Number.isFinite(srcRaw.side) ? { side: srcRaw.side, slot: srcRaw.slot, role: srcRaw.role } : null,
+      dstRef: dstRaw && Number.isFinite(dstRaw.side) ? { side: dstRaw.side, slot: dstRaw.slot, role: dstRaw.role } : null,
+      srcFallback: { x: srcRaw?.x ?? 0, y: srcRaw?.y ?? 0, w: srcRaw?.w ?? 96, h: srcRaw?.h ?? 132 },
+      dstFallback: { x: dstRaw?.x ?? 0, y: dstRaw?.y ?? 0, w: dstRaw?.w ?? 96, h: dstRaw?.h ?? 132, _lifted: Boolean(dstRaw?._lifted) },
+      targetCtx: tCtx,
+      sc,
+      startMs: start,
+      duration,
+      impactFrac,
+      impactDelayMs: Math.round(duration * impactFrac),
+      root,
+      mt,
+      update(nowMs, w, h, slotCoordsMap) {
+        const elapsed = nowMs - item.startMs;
+        if (elapsed < 0) { root.visible = false; return true; }
+        if (elapsed > item.duration) return false;
+        root.visible = true;
+        const t = clamp(elapsed / item.duration, 0, 1);
+        const it = clamp((t - item.impactFrac) / Math.max(0.15, 1 - item.impactFrac), 0, 1);
+
+        const sSlot = resolveSlot(slotCoordsMap, item.srcRef, item.srcFallback);
+        const dSlot = resolveSlot(slotCoordsMap, item.dstRef, item.dstFallback);
+        const lift = item.dstFallback._lifted ? 0 : (tCtx.isFlying ? (tCtx.flyingLiftPx > 0 ? tCtx.flyingLiftPx : (dSlot.liftPx || 28)) : 0);
+        const srcPt = toWorld(sSlot.x, sSlot.y - (sSlot.liftPx || 0) * 0.5, w, h, 40);
+        const dstPt = toWorld(dSlot.x, dSlot.y - lift, w, h, 50);
+        const footPt = toWorld(dSlot.x, dSlot.feetY ?? (dSlot.y + (dSlot.h || 132) * 0.28), w, h, 20);
+        const dx = dstPt.x;
+        const dy = dstPt.y;
+        const sx = srcPt.x;
+        const sy = srcPt.y;
+        const fade = t > 0.72 ? (1 - t) / 0.28 : 1;
+
+        if (family === 'hammer') {
+          const swingT = easeInCubic(clamp(t / 0.36, 0, 1));
+          props.arm.position.set(dx + 38 * sc, dy - 10 * sc, 55);
+          props.arm.rotation.z = lerp(-1.45, 0.35, swingT);
+          props.arm.scale.setScalar(sc);
+          props.arm.visible = t < 0.68;
+          props.shock.position.set(footPt.x, footPt.y, 25);
+          const sr = (14 + easeOutCubic(it) * 50) * sc;
+          props.shock.scale.set(sr, sr, 8);
+          props.shock.visible = it > 0;
+          for (const c of props.cracks) {
+            c.wedge.visible = it > 0;
+            c.wedge.position.set(footPt.x + Math.cos(c.a) * (16 + it * 24) * sc, footPt.y + Math.sin(c.a) * (6 + it * 10) * sc, 22);
+            c.wedge.rotation.z = c.a;
+          }
+          props.cloud.update(dx, footPt.y, 40, it, sc);
+        } else if (family === 'beam') {
+          const bt = easeOutCubic(clamp(t / 0.24, 0, 1));
+          const vx = dx - sx;
+          const vy = dy - sy;
+          const len = Math.max(10, Math.hypot(vx, vy)) * bt;
+          const ang = Math.atan2(vy, vx);
+          const mx = sx + vx * bt * 0.5;
+          const my = sy + vy * bt * 0.5;
+          props.grp.position.set(mx, my, 48);
+          props.grp.rotation.z = ang - Math.PI * 0.5;
+          const bw = (arch === 'hyperbeam' ? 12 : 9) * sc * (1 + Math.sin(t * 42) * 0.12);
+          if (props.flamePuffs) {
+            for (const fp of props.flamePuffs) {
+              const u = fp.i / Math.max(1, props.flamePuffs.length - 1);
+              const sway = Math.sin(u * 10 - t * 22) * (6 + u * 16) * sc;
+              fp.p.position.set(sway, lerp(-len * 0.48, len * 0.48, u), Math.cos(u * 8 + t * 14) * 6);
+              const sz = lerp(8, 25, u) * (0.85 + Math.sin(t * 32 + fp.i) * 0.22) * sc;
+              fp.p.scale.set(sz * 0.9, sz * 1.25, sz * 0.9);
+              fp.p.rotation.set(t * 7 + fp.i, t * 9, sway * 0.04);
+            }
+          } else {
+            props.outer.scale.set(bw * 1.42, len, bw * 1.42);
+            props.mid.scale.set(bw * 0.96, len, bw * 0.96);
+            props.core.scale.set(bw * (arch === 'hyperbeam' ? 0.60 : 0.48), len, bw * (arch === 'hyperbeam' ? 0.60 : 0.48));
+          }
+          for (let i = 0; i < props.rings.length; i++) {
+            const u = ((i / props.rings.length) + t * 1.9) % 1;
+            props.rings[i].position.set(0, lerp(-len * 0.5, len * 0.5, u), 0);
+            props.rings[i].rotation.x = Math.PI * 0.5;
+            props.rings[i].rotation.z = t * 6 + i;
+            const rs = props.flamePuffs ? lerp(10, 26, u) * sc : (bw * 1.65);
+            props.rings[i].scale.set(rs, rs, rs);
+          }
+          props.flare.position.set(0, -len * 0.5, 6);
+          const fs = (12 + Math.sin(t * 36) * 4) * sc;
+          props.flare.scale.set(fs, fs, fs);
+          props.flare.rotation.z = t * 10;
+          props.cloud.update(dx, dy, 52, it, sc);
+        } else if (family === 'blade') {
+          for (let i = 0; i < props.blades.length; i++) {
+            const b = props.blades[i];
+            if (arch === 'blade_storm' || arch === 'petal_storm') {
+              const a = (i / props.blades.length) * Math.PI * 2 + t * 8;
+              const rad = (24 + easeOutCubic(clamp(t / 0.45, 0, 1)) * 62) * sc;
+              b.position.set(dx + Math.cos(a) * rad, dy + Math.sin(a) * rad * 0.56, 55 + Math.sin(a) * 18);
+              b.rotation.set(0.3, t * 8 + i, a);
+              b.scale.setScalar(20 * sc);
+            } else {
+              const st = clamp((t - i * 0.06) / 0.42, 0, 1);
+              b.visible = st > 0 && st < 1;
+              b.position.set(dx + (i - (props.blades.length - 1) * 0.5) * 18 * sc, dy + lerp(-34, 34, st) * sc, 58);
+              b.rotation.z = arch === 'cross_slash' ? (i === 0 ? -0.78 : 0.78) : -0.58;
+              b.rotation.y = lerp(-1.1, 1.1, st);
+              b.scale.setScalar(46 * sc * Math.sin(st * Math.PI + 0.1));
+            }
+          }
+          props.cloud.update(dx, dy, 50, it, sc);
+        } else if (family === 'jaw') {
+          const snap = clamp(t / 0.36, 0, 1);
+          const open = snap < 0.45 ? lerp(24, 52, easeOutCubic(snap / 0.45)) : lerp(52, 16, easeInCubic((snap - 0.45) / 0.55));
+          const tilt = snap < 0.45 ? 0.22 : lerp(0.22, 0.06, (snap - 0.45) / 0.55);
+          props.upper.position.set(dx, dy + open * sc, 60);
+          props.lower.position.set(dx, dy - open * sc, 60);
+          props.upper.rotation.z = tilt;
+          props.lower.rotation.z = -tilt;
+          props.upper.scale.setScalar(sc);
+          props.lower.scale.setScalar(sc);
+          props.cloud.update(dx, dy, 55, it, sc);
+        } else if (family === 'pierce') {
+          const u = easeOutCubic(clamp(t / 0.42, 0, 1));
+          if (props.segs) {
+            for (let i = 0; i < props.segs.length; i++) {
+              const f = (i + 1) / props.segs.length;
+              const vis = f <= u * 1.25;
+              props.segs[i].visible = vis;
+              const sway = Math.sin(f * Math.PI * 3 - t * 14) * 20 * sc * Math.sin(f * Math.PI);
+              props.segs[i].position.set(lerp(sx, dx, f) + sway, lerp(sy, dy, f) + Math.sin(f * Math.PI) * 24, 48);
+            }
+          } else if (props.grp) {
+            const px = lerp(sx, dx, arch === 'retreat_dash' ? 1 - u : u);
+            const py = lerp(sy, dy, arch === 'retreat_dash' ? 1 - u : u);
+            props.grp.position.set(px, py, 56);
+            props.grp.rotation.z = arch === 'rollout' ? -t * 16 : Math.atan2(dy - sy, dx - sx);
+            props.grp.rotation.x = arch === 'drill' ? t * 18 : 0;
+            props.grp.scale.setScalar(sc);
+          }
+          props.cloud.update(dx, dy, 52, it, sc);
+        } else if (family === 'punch') {
+          const u = easeOutCubic(clamp(t / 0.34, 0, 1));
+          if (arch === 'uppercut') {
+            props.fist.position.set(dx, lerp(footPt.y - 10, dy + 42 * sc, u), 58);
+            props.fist.rotation.z = 0;
+          } else {
+            props.fist.position.set(lerp(sx, dx, u), lerp(sy, dy, u), 58);
+            props.fist.rotation.z = Math.atan2(dy - sy, dx - sx) - Math.PI * 0.5;
+          }
+          props.fist.scale.setScalar(sc * (1 + Math.sin(u * Math.PI) * 0.25));
+          props.shock.position.set(dx, dy, 52);
+          const sr = (14 + easeOutCubic(it) * 44) * sc;
+          props.shock.scale.set(sr, sr, 6);
+          props.shock.visible = it > 0;
+          props.cloud.update(dx, dy, 54, it, sc);
+        } else if (family === 'meteor') {
+          for (const m of props.meteors) {
+            const pt = clamp((t - m.start) / 0.44, 0, 1);
+            m.gItem.visible = pt > 0 && pt < 1;
+            if (!m.gItem.visible) continue;
+            const q = pt * (0.62 + 0.38 * pt);
+            const ex = dx + m.exOff * sc;
+            const ey = dy + m.eyOff * sc;
+            const msx = ex + 110 * sc;
+            const msy = ey + 170 * sc;
+            m.gItem.position.set(lerp(msx, ex, q), lerp(msy, ey, q), 64);
+            m.gItem.rotation.z = pt * 4;
+            m.gItem.scale.setScalar(sc);
+          }
+          props.craterRing.visible = it > 0;
+          props.craterRing.position.set(footPt.x, footPt.y, 24);
+          const cr = (16 + easeOutCubic(it) * 50) * sc;
+          props.craterRing.scale.set(cr, cr, 6);
+          props.cloud.update(dx, footPt.y, 44, it, sc);
+        } else if (family === 'sky_earth') {
+          if (props.g1) {
+            props.g1.position.set(dx - 24 * sc, dy, 56);
+            props.g2.position.set(dx + 26 * sc, dy + 8 * sc, 56);
+            props.g1.rotation.z = t * Math.PI * 3;
+            props.g2.rotation.z = -t * Math.PI * 3.7;
+          } else if (props.pillar) {
+            const wP = Math.sin(clamp(t * 1.4, 0, 1) * Math.PI) * sc;
+            props.pillar.position.set(dx, dy + 80 * sc, 45);
+            props.core.position.set(dx, dy + 80 * sc, 47);
+            props.pillar.scale.set(28 * Math.max(0.1, wP), 260, 28 * Math.max(0.1, wP));
+            props.core.scale.set(12 * Math.max(0.1, wP), 260, 12 * Math.max(0.1, wP));
+            props.halo.position.set(footPt.x, footPt.y, 26);
+            const hr = (18 + easeOutCubic(t) * 52) * sc;
+            props.halo.scale.set(hr, hr, 6);
+          } else if (props.slabs) {
+            for (const s of props.slabs) {
+              const dist = easeOutCubic(t) * 52 * sc;
+              s.slab.position.set(footPt.x + Math.cos(s.a) * dist, footPt.y + Math.sin(s.a) * dist * 0.40 + Math.sin(t * Math.PI) * 12, 30);
+              s.slab.rotation.set(0.3, s.a, Math.sin(t * Math.PI) * 0.45);
+            }
+          } else if (props.core) {
+            props.core.position.set(dx, arch === 'sky_dive' ? lerp(dy + 170 * sc, dy, easeInCubic(clamp(t / 0.44, 0, 1))) : dy, 58);
+            const s = (arch === 'sky_dive' ? 28 : 16 + easeOutCubic(t) * 32) * sc;
+            props.core.scale.setScalar(s);
+            props.core.rotation.set(t * 6, t * 8, 0);
+            props.halo.position.set(footPt.x, footPt.y, 26);
+            const hr = (18 + easeOutCubic(t) * 54) * sc;
+            props.halo.scale.set(hr, hr, 6);
+          }
+          props.cloud.update(dx, footPt.y, 44, it, sc);
+        } else if (family === 'wave') {
+          if (props.rings) {
+            for (let i = 0; i < props.rings.length; i++) {
+              const f = i / Math.max(1, props.rings.length - 1);
+              const rr = (arch === 'tornado' ? lerp(20, 62, f) : lerp(58, 32, f)) * sc;
+              props.rings[i].position.set(dx + Math.sin(t * 10 + i) * 6, lerp(footPt.y, dy + 42 * sc, f), 42);
+              props.rings[i].scale.set(rr, rr, 10);
+              props.rings[i].rotation.z = t * (i % 2 === 0 ? 8 : -8);
+            }
+          } else if (props.drops) {
+            for (const d of props.drops) {
+              d.m.position.set(dx + Math.cos(d.a) * (18 + t * 56) * sc, dy + Math.sin(d.a) * (14 + t * 44) * sc + Math.sin(t * Math.PI) * 28, 52);
+              d.m.scale.setScalar(d.s * (1 - t * 0.4) * sc);
+            }
+          } else if (props.bars) {
+            const wx = lerp(sx, dx, easeOutCubic(clamp(t / 0.56, 0, 1)));
+            const wy = lerp(sy, dy, easeOutCubic(clamp(t / 0.56, 0, 1)));
+            for (let i = 0; i < props.bars.length; i++) {
+              const off = (i - 3) * 14 * sc;
+              props.bars[i].position.set(wx + off, wy + Math.sin(t * 14 + i * 0.9) * 18 * sc, 52);
+              props.bars[i].rotation.x = Math.sin(t * 10 + i) * 0.35;
+              props.bars[i].scale.set(14 * sc, (30 + Math.sin(i + t * 12) * 10) * sc, 16 * sc);
+            }
+          }
+          props.cloud.update(dx, dy, 48, it, sc);
+        } else if (family === 'bolt_frost') {
+          if (props.shards) {
+            for (let i = 0; i < props.shards.length; i++) {
+              const sh = props.shards[i];
+              const pt = clamp((t - i * 0.05) / 0.52, 0, 1);
+              sh.s.visible = pt > 0 && pt < 1;
+              sh.s.position.set(lerp(sx + sh.off, dx + sh.off * 0.7, pt), lerp(sy + (arch === 'blizzard' ? 60 : 0), dy, pt), 56);
+              sh.s.rotation.set(pt * 6, pt * 8, 0.7);
+            }
+          } else if (props.rings) {
+            for (let i = 0; i < props.rings.length; i++) {
+              const rt = clamp((t - i * 0.14) / 0.65, 0, 1);
+              props.rings[i].visible = rt > 0 && rt < 1;
+              const rs = (18 + easeOutCubic(rt) * 76) * sc;
+              props.rings[i].position.set(dx, dy, 52);
+              props.rings[i].scale.set(rs, rs, 10);
+              props.rings[i].rotation.z = rt * 4;
+            }
+          } else if (props.segs) {
+            const flick = Math.sin(t * 48) > -0.35;
+            for (let i = 0; i < props.segs.length; i++) {
+              const f0 = i / props.segs.length;
+              const f1 = (i + 1) / props.segs.length;
+              const bx = dx + props.segs[i].zig * sc * (i === 0 || i === props.segs.length - 1 ? 0.2 : 1);
+              const by = lerp(dy + 190 * sc, footPt.y, (f0 + f1) * 0.5);
+              props.segs[i].b.visible = flick && t < 0.76;
+              props.segs[i].b.position.set(bx, by, 62);
+              props.segs[i].b.scale.set(10 * sc, 34 * sc, 10 * sc);
+              props.segs[i].b.rotation.z = i % 2 === 0 ? -0.32 : 0.32;
+            }
+            props.halo.position.set(footPt.x, footPt.y, 26);
+            const hr = (14 + easeOutCubic(it) * 46) * sc;
+            props.halo.scale.set(hr, hr, 6);
+          }
+          props.cloud.update(dx, dy, 54, it, sc);
+        } else if (family === 'cosmic') {
+          if (props.outer) {
+            props.outer.position.set(dx, dy, 58);
+            props.inner.position.set(dx, dy, 56);
+            props.hand1.position.set(dx, dy, 60);
+            props.hand2.position.set(dx, dy, 60);
+            const s = (0.85 + Math.sin(t * Math.PI) * 0.25) * sc;
+            props.outer.scale.set(54 * s, 54 * s, 54);
+            props.inner.scale.set(40 * s, 40 * s, 40);
+            props.inner.rotation.z = -t * Math.PI * 2;
+            props.hand1.rotation.z = -t * Math.PI * (arch === 'roar_time' ? 5.5 : 3.5);
+            props.hand2.rotation.z = -t * Math.PI * 1.8;
+          } else if (props.rift) {
+            const open = Math.sin(clamp(t * 1.3, 0, 1) * Math.PI);
+            props.rift.position.set(dx, dy, 60);
+            props.rimR.position.set(dx, dy, 59);
+            props.rift.scale.set(60 * sc * Math.max(0.2, open), 18 * sc * Math.max(0.2, open), 8);
+            props.rimR.scale.set(42 * sc * Math.max(0.2, open), 14 * sc * Math.max(0.2, open), 8);
+          } else if (props.moon) {
+            props.moon.position.set(dx + 28 * sc, dy + 110 * sc, 60);
+            props.moon.rotation.z = Math.sin(t * 4) * 0.14;
+            props.col.position.set(dx + 8 * sc, dy + 42 * sc, 48);
+          } else if (props.rings) {
+            for (let i = 0; i < props.rings.length; i++) {
+              const s = (arch === 'psy_crush' ? (1.15 - t * 0.35) : (0.8 + t * 0.3)) * sc;
+              props.rings[i].position.set(dx, dy, 54);
+              props.rings[i].scale.set((34 + i * 12) * s, (34 + i * 12) * s, 30);
+              props.rings[i].rotation.set(t * (2.5 + i), t * (3.2 - i * 0.6), i * 1.1);
+            }
+            props.core.position.set(dx, dy, 56);
+            props.core.rotation.set(t * 5, t * 6, 0);
+          }
+          props.cloud.update(dx, dy, 52, it, sc);
+        } else if (family === 'mystic') {
+          if (props.net) {
+            const ns = easeOutCubic(clamp(t * 1.8, 0, 1)) * sc;
+            props.net.position.set(dx, dy, 56);
+            props.net2.position.set(dx, dy, 56);
+            props.net.scale.set(46 * ns, 46 * ns, 10);
+            props.net2.scale.set(24 * ns, 24 * ns, 10);
+          } else if (arch === 'sonic_wave' && props.orbs) {
+            for (let i = 0; i < props.orbs.length; i++) {
+              const u = clamp((t - i * 0.12) / 0.56, 0, 1);
+              props.orbs[i].visible = u > 0 && u < 1;
+              props.orbs[i].position.set(lerp(sx, dx, u), lerp(sy, dy, u), 54);
+              const rs = (14 + u * 34) * sc;
+              props.orbs[i].scale.set(rs, rs, 8);
+            }
+          } else if (arch === 'drain' && props.orbs) {
+            for (let i = 0; i < props.orbs.length; i++) {
+              const u = clamp((t - i * 0.06) / 0.52, 0, 1);
+              props.orbs[i].visible = u > 0 && u < 1;
+              const q = easeInOutQuad(u);
+              props.orbs[i].position.set(lerp(dx, sx, q) + Math.sin(q * Math.PI) * 32 * (i % 2 === 0 ? 1 : -1), lerp(dy, sy, q), 56);
+              props.orbs[i].rotation.z = u * 8;
+            }
+          } else if (props.orbs) {
+            for (let i = 0; i < props.orbs.length; i++) {
+              const a = (i / props.orbs.length) * Math.PI * 2 + t * 4;
+              props.orbs[i].position.set(dx + Math.cos(a) * 42 * sc, dy + Math.sin(a) * 18 * sc + t * 28, 54);
+              props.orbs[i].rotation.y = t * 5 + i;
+            }
+          }
+          props.cloud.update(dx, dy, 48, it, sc);
+        } else {
+          // projectile
+          for (const sh of props.shots) {
+            const u = clamp((t - sh.delay) / 0.44, 0, 1);
+            sh.m.visible = u > 0 && u < 1;
+            if (!sh.m.visible) continue;
+            const px = lerp(sx, dx, u) + Math.sin(u * Math.PI) * sh.arcSide * sc;
+            const py = lerp(sy, dy, u) + Math.sin(u * Math.PI) * 36 * sc;
+            sh.m.position.set(px, py, 60);
+            if (arch === 'shuriken') sh.m.rotation.z = t * 18;
+            else if (arch === 'coin_toss' || arch === 'dice_roll') { sh.m.rotation.x = t * 14; sh.m.rotation.y = t * 11; }
+            else sh.m.rotation.y = t * 8;
+          }
+          props.cloud.update(dx, dy, 52, it, sc);
+        }
+
+        // Update enemy-adaptive 3D attachments
+        if (props.shieldDome) {
+          props.shieldDome.visible = it > 0;
+          const dirSign = sy > dy ? -1 : 1;
+          props.shieldDome.position.set(dx, dy + dirSign * 14 * sc, 64);
+          props.shieldDome.scale.setScalar((34 + it * 12) * sc);
+          props.shieldDome.rotation.y = t * 2.2;
+        }
+        if (props.weakRing) {
+          props.weakRing.visible = it > 0;
+          props.weakRing.position.set(dx, dy, 62);
+          const wr = (18 + easeOutCubic(it) * 46) * sc;
+          props.weakRing.scale.set(wr, wr, 7);
+          props.weakShards.update(dx, dy, 64, it, sc);
+        }
+        if (props.reticle) {
+          props.reticle.visible = t < 0.84;
+          props.reticle.position.set(dx, dy, 68);
+          const rr = lerp(46, 24, easeOutCubic(clamp(t / 0.36, 0, 1))) * sc;
+          props.reticle.scale.set(rr, rr, 8);
+          props.reticle.rotation.z = t * 4;
+        }
+        if (props.bossRing) {
+          props.bossRing.visible = it > 0;
+          props.bossRing.position.set(footPt.x, footPt.y, 26);
+          const br = (26 + easeOutCubic(it) * 56) * sc;
+          props.bossRing.scale.set(br, br, 7);
+        }
+        if (props.antiAirJet) {
+          const jt = clamp((t - item.impactFrac * 0.4) / 0.56, 0, 1);
+          props.antiAirJet.visible = jt > 0 && jt < 1;
+          const jetH = Math.max(12, Math.abs(dy - footPt.y) * 1.15);
+          props.antiAirJet.position.set(dx, (footPt.y + dy) * 0.5, 42);
+          props.antiAirJet.scale.set(22 * sc * (1 - jt * 0.35), jetH, 22 * sc);
+        }
+        if (props.reactCloud) {
+          props.reactCloud.update(dx, dy, 58, it, sc);
+        }
+
+        setFade(mt, fade);
+        return true;
+      }
+    };
+
+    activeFx.push(item);
+    return { id: item.id, duration: item.duration, impactDelayMs: item.impactDelayMs };
+  }
+
+  function triggerAttack(ev, src, dst, targetCtx = {}, moveSpec = null, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0, impactDelayMs: 0 };
+    return buildAttackNode(ev, src, dst, targetCtx, moveSpec, animScale, startMs);
+  }
+
+  function triggerAbilityBurst(abilitySpec = {}, src, dst, targetCtx = {}, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0, impactDelayMs: 0 };
+    const moveLikeSpec = {
+      name: abilitySpec.name || '',
+      type: abilitySpec.type || 'colorless',
+      archetype: abilitySpec.vfxArchetype || abilitySpec.archetype || 'aura_burst',
+      palette: abilitySpec.palette || AURA_DEFAULT_PALETTES[abilitySpec.auraStyle] || TYPE_PALETTES.colorless,
+      durationMul: 0.92,
+      seed: abilitySpec.seed || hashStr(abilitySpec.name || 'ability')
+    };
+    return buildAttackNode({ name: moveLikeSpec.name, damage: targetCtx?.damage || 20, energyType: moveLikeSpec.type }, src, dst, targetCtx, moveLikeSpec, animScale, startMs);
+  }
+
+  function triggerEnergy(src, dst, energyType = 'colorless', animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(720 * clamp(animScale || 1, 0.2, 3));
+    const pal = TYPE_PALETTES[normType(energyType)] || TYPE_PALETTES.colorless;
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const orb = addOutlinedMesh(root, geo.octa, mt.lit(pal[0], { emissiveIntensity: 0.72 }), 'octa', pal[3], mt);
+    orb.scale.setScalar(18);
+    const ring = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.92 }));
+    ring.rotation.x = Math.PI * 0.42;
+    root.add(ring);
+    const rng = mulberry32(hashStr(`energy|${energyType}`));
+    const cloud = makeParticleCloud(root, 8, 'octa', pal, rng, mt, { minSize: 3, maxSize: 6, maxSpd: 90, upBias: 20, gravity: -40 });
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'energy',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, slotCoordsMap) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
+        const sPt = toWorld(src.x, src.y, w, h, 50);
+        const dPt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 56);
+        const travel = clamp(t / 0.58, 0, 1);
+        const q = easeInOutQuad(travel);
+        orb.visible = t <= 0.62;
+        orb.position.set(lerp(sPt.x, dPt.x, q), lerp(sPt.y, dPt.y, q) + Math.sin(q * Math.PI) * 86, 60);
+        orb.rotation.set(t * 9, t * 11, 0);
+        const bt = clamp((t - 0.58) / 0.42, 0, 1);
+        ring.visible = bt > 0;
+        ring.position.set(dPt.x, dPt.y, 44);
+        const rs = 16 + easeOutCubic(bt) * 52;
+        ring.scale.set(rs, rs, 8);
+        cloud.update(dPt.x, dPt.y, 52, bt, 1);
+        setFade(mt, bt > 0.55 ? (1 - bt) / 0.45 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerHeal(dst, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(920 * clamp(animScale || 1, 0.2, 3));
+    const pal = ['#22c55e', '#86efac', '#dcfce7', '#14532d'];
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const hearts = [];
+    for (let i = 0; i < 6; i++) {
+      const m = addOutlinedMesh(root, geo.heart, mt.lit(i % 2 === 0 ? pal[0] : pal[1], { emissiveIntensity: 0.62 }), null, pal[3], mt);
+      m.scale.setScalar(11);
+      hearts.push({ m, a: (i / 6) * Math.PI * 2 });
+    }
+    const ring = new THREE.Mesh(geo.torusThin, mt.basic(pal[1], { opacity: 0.9 }));
+    ring.rotation.x = Math.PI * 0.42;
+    root.add(ring);
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'heal',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, slotCoordsMap) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
+        const pt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 50);
+        ring.position.set(pt.x, pt.y - 18, 30);
+        const rs = 22 + easeOutCubic(t) * 58;
+        ring.scale.set(rs, rs, 8);
+        for (const hr of hearts) {
+          const a = hr.a + t * 3.8;
+          hr.m.position.set(pt.x + Math.cos(a) * 36, pt.y - 12 + t * 76, 56 + Math.sin(a) * 18);
+          hr.m.rotation.y = a;
+        }
+        setFade(mt, t > 0.65 ? (1 - t) / 0.35 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerEvolve(dst, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(980 * clamp(animScale || 1, 0.2, 3));
+    const pal = ['#2563eb', '#93c5fd', '#fef08a', '#1e3a8a'];
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const cubes = [];
+    for (let i = 0; i < 16; i++) {
+      const m = new THREE.Mesh(geo.octa, mt.lit(i % 2 === 0 ? pal[2] : pal[1], { emissiveIntensity: 0.72 }));
+      m.scale.setScalar(6);
+      root.add(m);
+      cubes.push({ m, strand: i % 2, u: Math.floor(i / 2) / 8 });
+    }
+    const halo = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.95 }));
+    halo.rotation.x = Math.PI * 0.42;
+    const crown = addOutlinedMesh(root, geo.hexRing, mt.lit('#fbbf24', { metalness: 0.75, emissiveIntensity: 0.55 }), null, '#78350f', mt);
+    crown.rotation.x = Math.PI * 0.42;
+    crown.scale.set(22, 22, 16);
+    root.add(halo);
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'evolve',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, slotCoordsMap) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
+        const pt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 50);
+        for (const c of cubes) {
+          const ang = c.strand * Math.PI + t * 8 + c.u * Math.PI * 3;
+          c.m.position.set(pt.x + Math.cos(ang) * lerp(48, 22, c.u), pt.y - 26 + ((c.u + t) % 1) * 124, 54 + Math.sin(ang) * 20);
+          c.m.rotation.y = ang;
+        }
+        halo.position.set(pt.x, pt.y - 22 + t * 56, 48);
+        const hs = 26 + Math.sin(t * Math.PI) * 34;
+        halo.scale.set(hs, hs, 8);
+        crown.position.set(pt.x, pt.y + 62 + Math.sin(t * Math.PI) * 18, 60);
+        crown.rotation.z = t * 5;
+        setFade(mt, t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1));
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerKo(src, discardDst, targetCtx = {}, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(900 * clamp(animScale || 1, 0.2, 3));
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const ball = new THREE.Group();
+    const topGeo = new THREE.SphereGeometry(16, 12, 8, 0, Math.PI * 2, 0, Math.PI * 0.5);
+    const botGeo = new THREE.SphereGeometry(16, 12, 8, 0, Math.PI * 2, Math.PI * 0.5, Math.PI * 0.5);
+    const topHalf = new THREE.Mesh(topGeo, mt.lit('#dc2626', { roughness: 0.25, metalness: 0.32 }));
+    const botHalf = new THREE.Mesh(botGeo, mt.lit('#f8fafc', { roughness: 0.30, metalness: 0.12 }));
+    const band = new THREE.Mesh(geo.torusThin, mt.basic('#0f172a', { opacity: 0.98 }));
+    band.scale.set(16.2, 16.2, 14);
+    band.rotation.x = Math.PI * 0.5;
+    const btn = new THREE.Mesh(geo.cyl, mt.basic('#ffffff', { opacity: 1 }));
+    btn.scale.set(4.5, 2.5, 4.5);
+    btn.rotation.x = Math.PI * 0.5;
+    btn.position.set(0, 0, 15.8);
+    ball.add(topHalf, botHalf, band, btn);
+    const ballDisposables = [topGeo, botGeo];
+    root.add(ball);
+    const ring = new THREE.Mesh(geo.torusThin, mt.basic('#ef4444', { opacity: 0.94 }));
+    ring.rotation.x = Math.PI * 0.42;
+    root.add(ring);
+    const rng = mulberry32(hashStr(`ko|${targetCtx?.targetSlug || ''}`));
+    const cloud = makeParticleCloud(root, 18, 'box', ['#ef4444', '#fca5a5', '#fef9c3', '#0f172a'], rng, mt, { minSize: 5, maxSize: 10, maxSpd: 145, upBias: 48, gravity: -160 });
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'ko',
+      root,
+      mt,
+      extraGeos: ballDisposables,
+      startMs: start,
+      duration,
+      update(nowMs, w, h) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const sPt = toWorld(src.x, src.y, w, h, 52);
+        const dPt = toWorld(discardDst.x, discardDst.y, w, h, 56);
+        const bt = clamp(t / 0.54, 0, 1);
+        ring.position.set(sPt.x, sPt.y - 14, 30);
+        const rs = 16 + easeOutCubic(bt) * 52;
+        ring.scale.set(rs, rs, 6);
+        ring.visible = bt < 1;
+        // Hover & swell prominently right over the KO'd Pokémon through t=0.52 so it reads unmistakably!
+        if (t < 0.52) {
+          const hScale = lerp(0.85, 1.48, easeOutCubic(clamp(t / 0.24, 0, 1)));
+          ball.position.set(sPt.x, sPt.y + 8 + Math.sin(t * 14) * 5, 92);
+          ball.scale.setScalar(hScale);
+          ball.rotation.set(0.18, Math.sin(t * 10) * 0.45, Math.sin(t * 8) * 0.2);
+          ball.visible = t >= 0.04;
+        } else {
+          const ct = easeInOutQuad(clamp((t - 0.52) / 0.44, 0, 1));
+          ball.visible = true;
+          ball.position.set(lerp(sPt.x, dPt.x, ct), lerp(sPt.y + 8, dPt.y, ct) + Math.sin(ct * Math.PI) * 58, 92);
+          ball.scale.setScalar(lerp(1.48, 0.85, ct));
+          ball.rotation.z = ct * Math.PI * 5;
+          ball.rotation.x = ct * Math.PI * 2;
+        }
+        cloud.update(sPt.x, sPt.y, 56, bt, 1);
+        setFade(mt, t > 0.84 ? (1 - t) / 0.16 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  // -------------------------------------------------------------------------
+  // Continuous Subtle 3D Passive Ability Auras (14 Distinct Styles!)
+  // -------------------------------------------------------------------------
+
+  function buildPassiveNode(key, spec) {
+    const style = String(spec.auraStyle || 'none');
+    const pal = Array.isArray(spec.palette) && spec.palette.length >= 4
+      ? spec.palette
+      : (AURA_DEFAULT_PALETTES[style] || TYPE_PALETTES.colorless);
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const items = [];
+
+    if (style === 'shield_ring' || style === 'gold_aura') {
+      const rg = new THREE.Mesh(style === 'shield_ring' ? geo.hexRing : geo.torusThin, mt.basic(pal[0], { opacity: 0.62 }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+    } else if (style === 'thorn_sparks') {
+      const rg = new THREE.Mesh(geo.hexRing, mt.basic(pal[3], { opacity: 0.52, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 4; i++) {
+        const c = addOutlinedMesh(root, geo.cone, mt.lit(pal[0], { emissiveIntensity: 0.42, opacity: 0.90 }), null, pal[3], mt);
+        c.scale.set(6, 16, 6);
+        items.push({ kind: 'orbit', mesh: c, i, n: 4, r: 36, spd: 1.6 });
+      }
+    } else if (style === 'leaf_motes' || style === 'fairy_glint' || style === 'dragon_scales') {
+      const gk = style === 'leaf_motes' ? 'leaf' : (style === 'dragon_scales' ? 'octa' : 'star5');
+      const ek = style === 'leaf_motes' ? 'leaf' : (style === 'dragon_scales' ? 'octa' : null);
+      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.52, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 3; i++) {
+        const m = addOutlinedMesh(root, geo[gk], mt.lit(i % 2 === 0 ? pal[0] : pal[2], { emissiveIntensity: 0.48, opacity: 0.88 }), ek, pal[3], mt, 0.92);
+        m.scale.setScalar(9.5);
+        items.push({ kind: 'orbit', mesh: m, i, n: 3, r: 38, spd: style === 'leaf_motes' ? 1.4 : 2.1 });
+      }
+    } else if (style === 'toxic_mist' || style === 'flame_embers' || style === 'water_drops') {
+      const gk = style === 'water_drops' ? 'sphere' : 'box';
+      const ek = style === 'water_drops' ? null : 'box';
+      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.56, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 4; i++) {
+        const m = addOutlinedMesh(root, geo[gk], mt.basic(i % 2 === 0 ? pal[0] : pal[1], { opacity: 0.84 }), ek, pal[3], mt, 0.9);
+        m.scale.setScalar(7.5);
+        items.push({ kind: 'rise', mesh: m, i, n: 4 });
+      }
+    } else if (style === 'magnet_arcs') {
+      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[1], { opacity: 0.60, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.40;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 3; i++) {
+        const bar = addOutlinedMesh(root, geo.box, mt.basic(i % 2 === 0 ? pal[0] : '#38bdf8', { opacity: 0.92 }), 'box', '#0f172a', mt, 0.95);
+        bar.scale.set(5.5, 17, 5.5);
+        items.push({ kind: 'orbit', mesh: bar, i, n: 3, r: 36, spd: 3.6 });
+      }
+    } else if (style === 'frost_halo') {
+      const rg = new THREE.Mesh(geo.hexRing, mt.basic(pal[1], { opacity: 0.60, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 4; i++) {
+        const cr = addOutlinedMesh(root, geo.octa, mt.lit(pal[2], { emissiveIntensity: 0.55, opacity: 0.90 }), 'octa', '#1e3a8a', mt, 0.95);
+        cr.scale.set(6, 12, 6);
+        items.push({ kind: 'orbit', mesh: cr, i, n: 4, r: 38, spd: 1.5 });
+      }
+    } else if (style === 'wind_swirl') {
+      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.50, depthWrite: false }));
+      rg.rotation.x = Math.PI * 0.42;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < 3; i++) {
+        const wArc = addOutlinedMesh(root, geo.crescent, mt.basic(pal[1], { opacity: 0.80, doubleSide: true, depthWrite: false }), 'crescent', '#334155', mt, 0.88);
+        wArc.scale.set(14, 14, 8);
+        items.push({ kind: 'orbit', mesh: wArc, i, n: 3, r: 40, spd: 2.6 });
+      }
+    } else {
+      // shadow_runes / psy_orbit
+      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.58, depthWrite: false }));
+      rg.rotation.x = style === 'psy_orbit' ? 0.95 : Math.PI * 0.40;
+      rg.rotation.y = style === 'psy_orbit' ? 0.45 : 0;
+      root.add(rg);
+      items.push({ kind: 'ring', mesh: rg });
+      for (let i = 0; i < (style === 'shadow_runes' ? 3 : 2); i++) {
+        const gk = style === 'shadow_runes' ? 'box' : 'sphere';
+        const m = addOutlinedMesh(root, geo[gk], mt.lit(pal[2], { emissiveIntensity: 0.55, opacity: 0.90 }), style === 'shadow_runes' ? 'box' : null, '#0f172a', mt, 0.95);
+        m.scale.setScalar(7.5);
+        items.push({ kind: 'orbit', mesh: m, i, n: style === 'shadow_runes' ? 3 : 2, r: 34, spd: style === 'psy_orbit' ? 2.4 : -1.5 });
+      }
+    }
+
+    passiveGroup.add(root);
+    return {
+      key,
+      spec,
+      root,
+      mt,
+      update(tSec, w, h, slotCoordsMap) {
+        const ref = spec.role || Number.isFinite(spec.slot) ? { side: spec.side, slot: spec.slot, role: spec.role } : null;
+        const slot = resolveSlot(slotCoordsMap, ref, { x: spec.x ?? 0, y: spec.y ?? 0, w: spec.widthPx || 90, h: spec.heightPx || 124, liftPx: spec.liftPx || 0 });
+        if (!slot || (!slot.x && !slot.y)) { root.visible = false; return; }
+        root.visible = true;
+        const pt = toWorld(slot.x, slot.y - (slot.liftPx || 0) * 0.5, w, h, 32);
+        const radScale = clamp((slot.w || 90) / 96, 0.72, 1.25);
+        for (const it of items) {
+          if (it.kind === 'ring') {
+            it.mesh.position.set(pt.x, pt.y - 12 * radScale, 28);
+            const rs = (34 + Math.sin(tSec * 2.2) * 3) * radScale;
+            it.mesh.scale.set(rs, rs, 8);
+            it.mesh.rotation.z = tSec * 0.8;
+          } else if (it.kind === 'orbit') {
+            const a = tSec * it.spd + (it.i / it.n) * Math.PI * 2;
+            it.mesh.position.set(pt.x + Math.cos(a) * it.r * radScale, pt.y + Math.sin(a * 0.7) * 14 * radScale, 42 + Math.sin(a) * 16);
+            it.mesh.rotation.set(tSec * 2, a, a * 0.5);
+          } else if (it.kind === 'rise') {
+            const u = (tSec * 0.65 + it.i / it.n) % 1;
+            const ang = it.i * 1.6 + tSec;
+            it.mesh.position.set(pt.x + Math.cos(ang) * 26 * radScale, pt.y - 24 + u * 56 * radScale, 38);
+            it.mesh.scale.setScalar((7.2 * (1 - u * 0.48)) * radScale);
+          }
+        }
+      }
+    };
+  }
+
+  function syncPassiveAuras(auraList = []) {
+    if (disposed) return;
+    const list = Array.isArray(auraList) ? auraList : [];
+    const alive = new Set();
+    for (let i = 0; i < list.length; i++) {
+      const a = list[i];
+      if (!a || !a.auraStyle || a.auraStyle === 'none') continue;
+      const key = String(a.key || `${a.side}:${a.role || a.slot}:${a.auraStyle}`);
+      alive.add(key);
+      const prev = passiveNodes.get(key);
+      if (prev && prev.spec.auraStyle === a.auraStyle) {
+        prev.spec = a;
+      } else {
+        if (prev) {
+          passiveGroup.remove(prev.root);
+          prev.mt.disposeAll();
+        }
+        passiveNodes.set(key, buildPassiveNode(key, a));
+      }
+    }
+    for (const [k, node] of passiveNodes.entries()) {
+      if (!alive.has(k)) {
+        passiveGroup.remove(node.root);
+        node.mt.disposeAll();
+        passiveNodes.delete(k);
+      }
+    }
+  }
+
+  // -------------------------------------------------------------------------
+  // Render inside Battlefield3DModels' shared WebGL context
+  // -------------------------------------------------------------------------
+
+  function render(renderer, width, height, nowMs = nowDefault(), slotCoordsMap = null) {
+    if (disposed || !renderer || width < 2 || height < 2) return;
+    if (activeFx.length === 0 && passiveNodes.size === 0) return;
+
+    camera.left = -width * 0.5;
+    camera.right = width * 0.5;
+    camera.top = height * 0.5;
+    camera.bottom = -height * 0.5;
+    camera.updateProjectionMatrix();
+
+    const tSec = nowMs * 0.001;
+    for (const node of passiveNodes.values()) {
+      node.update(tSec, width, height, slotCoordsMap);
+    }
+
+    for (let i = activeFx.length - 1; i >= 0; i--) {
+      const fx = activeFx[i];
+      const alive = fx.update(nowMs, width, height, slotCoordsMap);
+      if (!alive) {
+        scene.remove(fx.root);
+        if (fx.extraGeos) for (const eg of fx.extraGeos) eg?.dispose?.();
+        fx.mt.disposeAll();
+        activeFx.splice(i, 1);
+      }
+    }
+
+    if (activeFx.length === 0 && passiveNodes.size === 0) return;
+
+    const prevAutoClear = renderer.autoClear;
+    try {
+      renderer.autoClear = false;
+      renderer.setViewport(0, 0, width, height);
+      renderer.render(scene, camera);
+    } finally {
+      renderer.autoClear = prevAutoClear;
+    }
+  }
+
+  function hasActiveEffects() {
+    return activeFx.length > 0 || passiveNodes.size > 0;
+  }
+
+  function clearEffects() {
+    for (const fx of activeFx) {
+      scene.remove(fx.root);
+      if (fx.extraGeos) for (const eg of fx.extraGeos) eg?.dispose?.();
+      fx.mt.disposeAll();
+    }
+    activeFx.length = 0;
+  }
+
+  function dispose() {
+    disposed = true;
+    clearEffects();
+    for (const node of passiveNodes.values()) {
+      passiveGroup.remove(node.root);
+      node.mt.disposeAll();
+    }
+    passiveNodes.clear();
+    geo.dispose();
+  }
+
+  return {
+    triggerAttack,
+    triggerAbilityBurst,
+    triggerEnergy,
+    triggerHeal,
+    triggerEvolve,
+    triggerKo,
+    syncPassiveAuras,
+    render,
+    hasActiveEffects,
+    clearEffects,
+    dispose
+  };
+}

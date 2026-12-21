@@ -504,6 +504,9 @@ function showNotice(msg) {
 let activeModalCardId = null;
 let battlefield3dModels = null;
 let battlefield3dCanvas = null;
+let battlefieldVfx3d = null;
+let battlefieldVfx3dLoading = false;
+let battlefieldVfx3dGen = 0;
 let lastBattlefield3dSession = null;
 let lastBattlefield3dFxId = 0;
 let showcase3dModel = null;
@@ -709,11 +712,85 @@ function sync3DUiLayers(shell) {
 
 function destroyBattlefield3DModels() {
   cleanup3DUiLayers();
+  battlefieldVfx3dGen++;
+  battlefieldVfx3dLoading = false;
+  battlefieldVfx3d = null;
   if (battlefield3dModels) {
     try { battlefield3dModels.destroy?.(); } catch {}
     battlefield3dModels = null;
   }
   battlefield3dCanvas = null;
+}
+
+function ensureBattlefieldVfx3d(models) {
+  if (!models || battlefieldVfx3d || battlefieldVfx3dLoading) return;
+  battlefieldVfx3dLoading = true;
+  const gen = battlefieldVfx3dGen;
+  Promise.all([import('three'), import('./vfx3d.mjs')])
+    .then(([THREE, { createVfx3d }]) => {
+      if (gen !== battlefieldVfx3dGen || battlefield3dModels !== models) return;
+      const vfx3d = createVfx3d(THREE);
+      battlefieldVfx3d = vfx3d;
+      battlefieldVfx3dLoading = false;
+      models.attachVfx3d?.(vfx3d);
+      models.syncPassiveAuras?.(computePassiveAuras(uiState.battle.playSession));
+      const shell = document.getElementById('play-arena-shell');
+      if (shell && uiState.battle.play3DMode !== false) {
+        syncArena3D(shell, {
+          enabled: true,
+          session: uiState.battle.playSession,
+          theme: shell.dataset.arenaTheme || 'swiss',
+          animMode: uiState.battle.playAnimMode || 'anim',
+          fxEvents: uiState.battle.playSession?.fxQueue || [],
+          cardsById: state.cardsById,
+          cobblemonMap: state.cobblemonMap,
+          spriteMap: state.spriteMap,
+          abilityVfxMap: state.abilityVfxMap || null,
+          vfx3d: battlefieldVfx3d,
+          getSlotElevation: (side, slot) => (
+            battlefield3dModels?.getSlotElevation?.(
+              Number(side) === 1 ? 'ai' : 'player',
+              Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
+            ) || null
+          )
+        });
+      }
+    })
+    .catch(() => {
+      if (gen === battlefieldVfx3dGen) battlefieldVfx3dLoading = false;
+    });
+}
+
+function computePassiveAuras(session) {
+  const out = [];
+  const abMap = state.abilityVfxMap;
+  if (!session?.board || !abMap || typeof abMap !== 'object') return out;
+  for (const side of [0, 1]) {
+    const row = session.board[side];
+    if (!Array.isArray(row)) continue;
+    for (let slot = 0; slot < Math.min(4, row.length); slot++) {
+      const sl = row[slot];
+      if (!sl?.occ || sl.hp <= 0) continue;
+      const cid = sl.card?.cardId || sl.card?.id || '';
+      const rawCard = (cid && state.cardsById?.get ? state.cardsById.get(cid) : null) || sl.card?.card || sl.card;
+      const abName = rawCard?.abilities?.[0]?.name || sl.card?.card?.abilities?.[0]?.name || '';
+      if (!abName) continue;
+      const spec = abMap[abName];
+      if (!spec || (spec.mode !== 'passive' && spec.mode !== 'passive_damage')) continue;
+      if (!spec.auraStyle || spec.auraStyle === 'none') continue;
+      const slug = rawCard ? getPokemonSpriteSlug(rawCard, state.spriteMap) : '';
+      out.push({
+        key: `${side}:${slot}:${sl.card?.uid || cid || slug}`,
+        side,
+        slot,
+        role: slot > 0 ? `bench-${slot - 1}` : 'active',
+        auraStyle: spec.auraStyle,
+        palette: spec.palette,
+        slug
+      });
+    }
+  }
+  return out;
 }
 
 function destroyShowcase3DModel() {
@@ -743,6 +820,22 @@ async function loadSupporterSilhouettes() {
   } catch {
     playCutin.setSupporterMap({});
   }
+}
+
+async function loadAbilityVfxMap() {
+  try {
+    const res = await fetch('data/ability-vfx.json');
+    const json = res.ok ? await res.json() : {};
+    const map = json && typeof json === 'object'
+      ? (json.abilities && typeof json.abilities === 'object' ? json.abilities : json)
+      : {};
+    state.abilityVfxMap = map;
+    playCutin.setAbilityVfxMap?.(map);
+  } catch {
+    state.abilityVfxMap = {};
+    playCutin.setAbilityVfxMap?.({});
+  }
+  return state.abilityVfxMap;
 }
 
 async function loadCobblemonModelMap() {
@@ -868,6 +961,8 @@ function syncPlayArena3D() {
     cardsById: state.cardsById,
     cobblemonMap: state.cobblemonMap,
     spriteMap: state.spriteMap,
+    abilityVfxMap: state.abilityVfxMap || null,
+    vfx3d: battlefieldVfx3d,
     getSlotElevation: (side, slot) => (
       battlefield3dModels?.getSlotElevation?.(
         Number(side) === 1 ? 'ai' : 'player',
@@ -899,7 +994,9 @@ function syncPlayArena3D() {
     battlefield3dModels.setCobblemonMap?.(state.cobblemonMap || {});
     battlefield3dModels.setTheme?.(activeTheme);
   }
+  ensureBattlefieldVfx3d(battlefield3dModels);
   battlefield3dModels.syncSlots(shell);
+  battlefield3dModels.syncPassiveAuras?.(computePassiveAuras(uiState.battle.playSession));
   sync3DUiLayers(shell);
 
   const session = uiState.battle.playSession;
@@ -940,6 +1037,20 @@ function syncPlayArena3D() {
         const liveTarget = session.board?.[ev.targetSide]?.[ev.targetSlot];
         if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
           battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0, aMode), ev.targetUid || '', hitDur, aScale);
+        }
+      } else if (ev.kind === 'ability' && ev.targetSide != null && ev.targetSlot != null && Number(ev.damage) > 0) {
+        const atkSide = Number(ev.side ?? 0) === 1 ? 'ai' : 'player';
+        const defSide = Number(ev.targetSide) === 1 ? 'ai' : 'player';
+        const atkSlot = Number(ev.slot ?? 0) || 0;
+        const defSlot = Number(ev.targetSlot) || 0;
+        const atkRole = atkSlot > 0 ? `bench-${atkSlot - 1}` : 'active';
+        const defRole = defSlot > 0 ? `bench-${defSlot - 1}` : 'active';
+        const aMode = uiState.battle.playAnimMode || 'anim';
+        const aScale = aMode === 'fast' ? 1 : (PLAY_ANIM_SCALE / MOVE_SPEED_FACTOR);
+        battlefield3dModels?.triggerLunge?.(atkSide, atkRole, true, ev.uid || '', Math.round(460 * aScale), aScale);
+        const liveTarget = session.board?.[Number(ev.targetSide)]?.[defSlot];
+        if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
+          battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0, aMode), ev.targetUid || '', Math.round(420 * aScale), aScale);
         }
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
@@ -1137,7 +1248,8 @@ function processPostPlayFx(session, actorSide) {
     actorSide,
     animMode: uiState.battle.playAnimMode,
     cardById: state.cardsById,
-    spriteMap: state.spriteMap
+    spriteMap: state.spriteMap,
+    abilityVfxMap: state.abilityVfxMap || {}
   });
 }
 let playDrag = null;
@@ -3854,7 +3966,7 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), loadSupporterSilhouettes(), restorePlayStrategies()]);
+  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), loadSupporterSilhouettes(), loadAbilityVfxMap(), restorePlayStrategies()]);
   renderRoute();
   initCloudSessionAndSync()
     .then((sess) => {

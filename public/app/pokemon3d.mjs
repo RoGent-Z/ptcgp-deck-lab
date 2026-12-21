@@ -2448,6 +2448,9 @@ export class Battlefield3DModels {
     this._projOrigin = null;
     this.slots = new Map();
     this.loadGen = 0;
+    this.vfx3d = null;
+    this._pendingAuras = null;
+    this._lastSlotCoordsMap = {};
 
     this.destroyed = false;
     this.paused = false;
@@ -2554,6 +2557,73 @@ export class Battlefield3DModels {
       this.renderer.setPixelRatio(dpr);
       this.renderer.setSize(w, h, false);
     }
+  }
+
+  attachVfx3d(vfx3d) {
+    this.vfx3d = vfx3d || null;
+    if (this.vfx3d && this._pendingAuras && typeof this.vfx3d.syncPassiveAuras === 'function') {
+      try { this.vfx3d.syncPassiveAuras(this._pendingAuras, nowMs()); } catch {}
+    }
+  }
+
+  syncPassiveAuras(auraList, tsMs = nowMs()) {
+    this._pendingAuras = Array.isArray(auraList) ? auraList : [];
+    if (this.vfx3d && typeof this.vfx3d.syncPassiveAuras === 'function') {
+      try { this.vfx3d.syncPassiveAuras(this._pendingAuras, tsMs); } catch {}
+    }
+  }
+
+  getSlotWorldInfo(side, role = 'active') {
+    const normSide = normalizeSide(side);
+    const normRole = normalizeRole(role);
+    const key = `${normSide}:${normRole}`;
+    const entry = this.slots.get(key);
+    if (!entry) {
+      return {
+        valid: false, screenX: 0, screenY: 0, widthPx: 0, heightPx: 0,
+        feetY: 0, liftPx: 0, isFlying: false, slug: '', heightM: 1.2,
+        worldPos: { x: 0, y: 0, z: 0 }
+      };
+    }
+    if (entry.slotWorldInfo && entry.slotWorldInfo.valid) {
+      return entry.slotWorldInfo;
+    }
+    const el = entry.socketEl;
+    if (!el || !el.isConnected || !this.canvasEl || !this.canvasEl.isConnected) {
+      return {
+        valid: false, screenX: 0, screenY: 0, widthPx: 0, heightPx: 0,
+        feetY: 0, liftPx: 0, isFlying: Boolean(entry.isFlying), slug: entry.slug || '',
+        heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+        worldPos: { x: 0, y: 0, z: 0 }
+      };
+    }
+    const rect = el.getBoundingClientRect();
+    const canvasRect = this.canvasEl.getBoundingClientRect();
+    const cssW = this.cssW || canvasRect.width || 1;
+    const cssH = this.cssH || canvasRect.height || 1;
+    const isAi = normSide === 'ai';
+    const isActive = normRole === 'active';
+    const isCompactViewport = cssW < 960;
+    const refCardH = isCompactViewport ? cssH * 0.145 : cssH * 0.165;
+    const elev = getBattleSlotElevation(entry.slug, { refCardH, isCompactViewport, isAi, isActive });
+    const feetAnchorFrac = isAi ? 0.78 : (isActive ? (isCompactViewport ? 0.69 : 0.68) : 0.80);
+    const feetY = (rect.top - canvasRect.top) + rect.height * feetAnchorFrac;
+    const screenX = (rect.left - canvasRect.left) + rect.width * 0.5;
+    const liftPx = elev.isFlying ? elev.liftPx : 0;
+    const screenY = feetY - liftPx - rect.height * 0.48;
+    return {
+      valid: rect.width >= 4 && rect.height >= 4,
+      screenX,
+      screenY,
+      widthPx: rect.width,
+      heightPx: rect.height,
+      feetY,
+      liftPx,
+      isFlying: elev.isFlying,
+      slug: entry.slug || '',
+      heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+      worldPos: { x: screenX - cssW * 0.5, y: cssH * 0.5 - screenY, z: 0 }
+    };
   }
 
   getSlotElevation(side, role = 'active') {
@@ -2944,6 +3014,7 @@ export class Battlefield3DModels {
       refCardH = (ar && ar.height > 20) ? ar.height : (isCompactViewport ? cssH * 0.145 : cssH * 0.165);
     }
 
+    const slotCoordsMap = {};
     for (const { entry, el, rect } of drawList) {
       const isAi = entry.side === 'ai';
       const isActive = entry.role === 'active';
@@ -3211,10 +3282,45 @@ export class Battlefield3DModels {
       }
       entry.statusVfx.group.position.set(sp.anchorCx + clampedPosX, sp.anchorMinY + totalLiftWorld, 0);
 
+      const sideIdx = isAi ? 1 : 0;
+      const slotIdx = isActive ? 0 : (Number(String(entry.role || '').replace('bench-', '')) + 1 || 0);
+      const bodyCenterY = targetFeetY - activeLiftPx - coreAboveAnchorPx * 0.5 + lungeHitOffsetY * zoom;
+      const bodyScreenX = cardCenterX + clampedPosX * zoom;
+      const info = {
+        valid: true,
+        screenX: bodyScreenX,
+        screenY: bodyCenterY,
+        widthPx: Math.max(24, modelPxW),
+        heightPx: Math.max(24, modelPxH),
+        feetY: targetFeetY,
+        liftPx: activeLiftPx,
+        isFlying,
+        slug: entry.slug || '',
+        heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+        worldPos: { x: bodyScreenX - cssW * 0.5, y: cssH * 0.5 - bodyCenterY, z: 0 }
+      };
+      entry.slotWorldInfo = info;
+      slotCoordsMap[entry.key] = info;
+      slotCoordsMap[`${sideIdx}:${entry.role}`] = info;
+      slotCoordsMap[`${sideIdx}:${slotIdx}`] = info;
+      if (!isActive && slotIdx >= 1) {
+        slotCoordsMap[`${sideIdx}:bench${slotIdx - 1}`] = info;
+      }
+
       renderer.setViewport(vx, vy, vpW, vpH);
       renderer.setScissor(sx, sy, sw, sh);
       renderer.clearDepth();
       renderer.render(entry.scene, this.camera);
+    }
+
+    this._lastSlotCoordsMap = slotCoordsMap;
+    if (this.vfx3d && typeof this.vfx3d.render === 'function') {
+      renderer.setScissorTest(false);
+      renderer.setViewport(0, 0, cssW, cssH);
+      renderer.clearDepth();
+      try {
+        this.vfx3d.render(renderer, cssW, cssH, tMs, slotCoordsMap);
+      } catch {}
     }
 
     this._scheduleFrame();
@@ -3232,6 +3338,13 @@ export class Battlefield3DModels {
       window.removeEventListener('resize', this.onWinResize);
       this.onWinResize = null;
     }
+
+    if (this.vfx3d) {
+      try { if (typeof this.vfx3d.dispose === 'function') this.vfx3d.dispose(); } catch {}
+      this.vfx3d = null;
+    }
+    this._pendingAuras = null;
+    this._lastSlotCoordsMap = {};
 
     for (const entry of this.slots.values()) {
       this._disposeSlotEntry(entry);

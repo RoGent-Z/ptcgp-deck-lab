@@ -399,6 +399,22 @@ function resolveZoneAttachment(session, side, slot, etype) {
     if (av < 100 && board[foe][0].occ) {
       board[foe][0].hp -= av;
       pushLog(session, side, `「${sl.card.name}」特性造成對手戰鬥寶可夢 ${av} 點傷害！`, 'ability');
+      pushBattleFx(session, {
+        kind: 'ability',
+        side,
+        slot,
+        uid: sl.card?.uid || '',
+        cardId: sl.card.cardId || '',
+        monName: sl.card.name || '',
+        name: getAbilityName(sl.card),
+        energyType: getCardEnergyKey(sl.card),
+        abilityMode: 'damage',
+        targetSide: foe,
+        targetSlot: 0,
+        targetUid: board[foe][0].card?.uid || '',
+        damage: av,
+        isKo: board[foe][0].hp <= 0
+      });
       handleActiveKo(session, foe, side, false, 0);
     } else if (av >= 100 && av < 200 && !healingBlocked(board)) {
       healSlotWithFx(session, side, slot, av - 100);
@@ -427,6 +443,22 @@ function applyElectromagneticWall(session, side, slot) {
   const damage = wall.card.abVal;
   target.hp -= damage;
   pushLog(session, foe, `「${wall.card.name}」的電磁牆對「${target.card.name}」造成 ${damage} 點傷害！`, 'ability');
+  pushBattleFx(session, {
+    kind: 'ability',
+    side: foe,
+    slot: 0,
+    uid: wall.card?.uid || '',
+    cardId: wall.card.cardId || '',
+    monName: wall.card.name || '',
+    name: getAbilityName(wall.card),
+    energyType: getCardEnergyKey(wall.card, 'lightning'),
+    abilityMode: 'damage',
+    targetSide: side,
+    targetSlot: slot,
+    targetUid: target.card?.uid || '',
+    damage,
+    isKo: target.hp <= 0
+  });
   if (slot === 0) handleActiveKo(session, side, foe, false, 0);
   else handleBenchKo(session, side, foe, slot, false);
 }
@@ -1573,6 +1605,16 @@ function pushLog(session, actor, text, kind = 'info') {
   });
 }
 
+function getAbilityName(card) {
+  return card?.card?.abilities?.[0]?.name || card?.abilities?.[0]?.name || '特性';
+}
+
+function getCardEnergyKey(card, fallback = 'colorless') {
+  if (card && typeof card.typeCode === 'number' && ENERGY_KEYS[card.typeCode]) return ENERGY_KEYS[card.typeCode];
+  const rawType = card?.card?.types?.[0] || card?.types?.[0];
+  return rawType ? String(rawType).toLowerCase() : fallback;
+}
+
 function pushBattleFx(session, ev) {
   if (!session || !ev) return;
   if (!Array.isArray(session.fxQueue)) session.fxQueue = [];
@@ -1716,11 +1758,49 @@ function handleActiveKo(session, victim, winner, byAttack, extraPt = 0) {
       recordCoinBatch(session, victim, vCard.name, [h]);
       if (h) zeroPts = true;
     } else if (byAttack) {
-      if (mode === 3) recDmg = amt;
-      else if (mode === 4) {
+      if (mode === 3) {
+        recDmg = amt;
+        if (board[winner]?.[0]?.occ) {
+          pushBattleFx(session, {
+            kind: 'ability',
+            side: victim,
+            slot: 0,
+            uid: vCard?.uid || '',
+            cardId: vCard?.cardId || '',
+            monName: vCard?.name || '',
+            name: getAbilityName(vCard),
+            energyType: getCardEnergyKey(vCard),
+            abilityMode: 'damage',
+            targetSide: winner,
+            targetSlot: 0,
+            targetUid: board[winner][0].card?.uid || '',
+            damage: amt,
+            isKo: board[winner][0].hp - amt <= 0
+          });
+        }
+      } else if (mode === 4) {
+        let emitted = false;
         for (let s = 0; s < 4; s++) {
           if (board[winner][s].occ && !benchDmgBlocked(board, winner, s, false, stadium, turn)) {
             board[winner][s].hp -= 10;
+            pushBattleFx(session, {
+              kind: 'ability',
+              side: victim,
+              slot: 0,
+              uid: vCard?.uid || '',
+              cardId: vCard?.cardId || '',
+              monName: vCard?.name || '',
+              name: getAbilityName(vCard),
+              energyType: getCardEnergyKey(vCard),
+              abilityMode: 'damage',
+              skipCutin: emitted,
+              targetSide: winner,
+              targetSlot: s,
+              targetUid: board[winner][s].card?.uid || '',
+              damage: 10,
+              isKo: board[winner][s].hp <= 0
+            });
+            emitted = true;
             if (s > 0 && board[winner][s].hp <= 0) handleBenchKo(session, winner, victim, s, false);
           }
         }
@@ -3542,7 +3622,21 @@ export function applyPlayAction(session, side, action) {
         sl.abilityUsedTurn = session.turn;
       }
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}發動「${ac.name}」特性`, 'ability');
-      pushBattleFx(session, { kind: 'ability', side, slot: action.boardSlot, cardId: ac.cardId, monName: ac.name, name: action.abilityName || '特性' });
+      const abName = action.abilityName || getAbilityName(ac);
+      const abEnergyKey = getCardEnergyKey(ac);
+      if (op !== 8) {
+        pushBattleFx(session, {
+          kind: 'ability',
+          side,
+          slot: action.boardSlot,
+          uid: sl.card?.uid || '',
+          cardId: ac.cardId,
+          monName: ac.name,
+          name: abName,
+          energyType: abEnergyKey,
+          abilityMode: 'active'
+        });
+      }
       if (op === 3) {
         if (val === 1) slotAddE(sl, et, 1);
         else if (val === 2) {
@@ -3583,9 +3677,31 @@ export function applyPlayAction(session, side, action) {
         const mode = (val >>> 8) & 0xff;
         if (mode === 2) {
           const hitSlots = [0, 1, 2, 3].filter((k) => board[foe][k].occ && board[foe][k].hp < board[foe][k].maxHp && (k === 0 || !benchDmgBlocked(board, foe, k, false, session.stadium, session.turn)));
+          if (!hitSlots.length) {
+            pushBattleFx(session, { kind: 'ability', side, slot: action.boardSlot, uid: sl.card?.uid || '', cardId: ac.cardId, monName: ac.name, name: abName, energyType: abEnergyKey, abilityMode: 'damage' });
+          }
+          let emitted = false;
           for (const k of hitSlots) {
             board[foe][k].hp -= dmgS;
             pushLog(session, side, `特性對「${board[foe][k].card.name}」造成 ${dmgS} 點傷害`, 'ability');
+            pushBattleFx(session, {
+              kind: 'ability',
+              side,
+              slot: action.boardSlot,
+              uid: sl.card?.uid || '',
+              cardId: ac.cardId,
+              monName: ac.name,
+              name: abName,
+              energyType: abEnergyKey,
+              abilityMode: 'damage',
+              skipCutin: emitted,
+              targetSide: foe,
+              targetSlot: k,
+              targetUid: board[foe][k].card?.uid || '',
+              damage: dmgS,
+              isKo: board[foe][k].hp <= 0
+            });
+            emitted = true;
           }
           for (const k of hitSlots) {
             if (k > 0 && board[foe][k].occ && board[foe][k].hp <= 0) handleBenchKo(session, foe, side, k, false);
@@ -3606,8 +3722,26 @@ export function applyPlayAction(session, side, action) {
           if (board[foe][ts]?.occ && !benchDmgBlocked(board, foe, ts, false, session.stadium, session.turn)) {
             board[foe][ts].hp -= dmgS;
             pushLog(session, side, `特性對「${board[foe][ts].card.name}」造成 ${dmgS} 點傷害`, 'ability');
+            pushBattleFx(session, {
+              kind: 'ability',
+              side,
+              slot: action.boardSlot,
+              uid: sl.card?.uid || '',
+              cardId: ac.cardId,
+              monName: ac.name,
+              name: abName,
+              energyType: abEnergyKey,
+              abilityMode: 'damage',
+              targetSide: foe,
+              targetSlot: ts,
+              targetUid: board[foe][ts].card?.uid || '',
+              damage: dmgS,
+              isKo: board[foe][ts].hp <= 0
+            });
             if (ts === 0) handleActiveKo(session, foe, side, false, 0);
             else handleBenchKo(session, foe, side, ts, false);
+          } else {
+            pushBattleFx(session, { kind: 'ability', side, slot: action.boardSlot, uid: sl.card?.uid || '', cardId: ac.cardId, monName: ac.name, name: abName, energyType: abEnergyKey, abilityMode: 'damage' });
           }
         }
       } else if (op === 12 && discardSlotTypedE(session, side, sl, 1, 1) > 0) {
@@ -5625,8 +5759,43 @@ function executeAttackAction(session, cur, foe, action) {
       if (board[foe][0].counter > 0) atkSlot.hp -= board[foe][0].counter;
       if (abActive(board, foe, 0, stadium, turn) && board[foe][0].card.abOp === 13) {
         const amt = board[foe][0].card.abVal & 0xff, mode = (board[foe][0].card.abVal >>> 8) & 0xff;
-        if (mode === 0) atkSlot.hp -= amt;
-        else if (mode === 1) applyStatus(board, cur, 0, ST_POISON, stadium, turn, false);
+        const rCard = board[foe][0].card;
+        if (mode === 0) {
+          atkSlot.hp -= amt;
+          pushBattleFx(session, {
+            kind: 'ability',
+            side: foe,
+            slot: 0,
+            uid: rCard?.uid || '',
+            cardId: rCard?.cardId || '',
+            monName: rCard?.name || '',
+            name: getAbilityName(rCard),
+            energyType: getCardEnergyKey(rCard),
+            abilityMode: 'damage',
+            targetSide: cur,
+            targetSlot: 0,
+            targetUid: atkSlot.card?.uid || '',
+            damage: amt,
+            isKo: atkSlot.hp <= 0
+          });
+        } else if (mode === 1) {
+          applyStatus(board, cur, 0, ST_POISON, stadium, turn, false);
+          pushBattleFx(session, {
+            kind: 'ability',
+            side: foe,
+            slot: 0,
+            uid: rCard?.uid || '',
+            cardId: rCard?.cardId || '',
+            monName: rCard?.name || '',
+            name: getAbilityName(rCard),
+            energyType: getCardEnergyKey(rCard),
+            abilityMode: 'triggered',
+            targetSide: cur,
+            targetSlot: 0,
+            targetUid: atkSlot.card?.uid || '',
+            appliedStatus: 'poison'
+          });
+        }
         else if (mode === 2) {
           const bOpts = [1, 2, 3].filter((s) => board[foe][s].occ);
           if (foe === 0 && !session.autoPromotePlayer && bOpts.length >= 2) {
