@@ -15,11 +15,8 @@ on:
         default: "false"
   schedule:
     # Every 3 hours at :17 UTC for Limitless meta snapshot
+    # (Card catalog sync stays manual via workflow_dispatch because repaired text/mechanics are maintained per release.)
     - cron: "17 */3 * * *"
-    # Daily at 18:30 UTC (02:30 CST, inside 52Poké 02:00-07:59 CST window) for incremental card sync
-    - cron: "30 18 * * *"
-    # Weekly Sunday 19:00 UTC (03:00 CST) full archive refresh
-    - cron: "0 19 * * 0"
 
 permissions:
   contents: write
@@ -53,10 +50,10 @@ jobs:
       - name: Sync Limitless tournament meta snapshot
         if: github.event_name == 'push' || github.event.schedule == '17 */3 * * *' || (github.event_name == 'workflow_dispatch' && inputs.sync_meta == 'true')
         run: |
-          if [ "${{ github.event_name }}" = "push" ]; then
-            node tools/meta/sync.mjs || echo "::warning::Limitless meta sync skipped on push; keeping repo snapshot"
-          else
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
             node tools/meta/sync.mjs
+          else
+            node tools/meta/sync.mjs || echo "::warning::Limitless meta sync skipped; keeping repo snapshot"
           fi
 
       - name: Sync CHT card catalog (daily/weekly 02:30-03:00 CST schedule or manual trigger)

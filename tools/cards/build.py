@@ -832,9 +832,11 @@ def main() -> int:
             }
             set_stats[set_code]["missing"].append(f"{cid} ({en_name})")
 
-        # Ensure SP1-028..030 Mew keeps canonical 夢幻 name
+        # Ensure SP1-028..030 Mew keeps canonical 夢幻 name and B3-154 keeps 古老鬥技場
         if set_code == "SP1" and num in (28, 29, 30):
             name_zh = "夢幻"
+        elif cid == "B3-154" and name_zh == "古老斗技場":
+            name_zh = "古老鬥技場"
 
         card_obj = {
             "id": cid,
