@@ -864,7 +864,16 @@ function syncPlayArena3D() {
     session: uiState.battle.playSession,
     theme: shell?.dataset.arenaTheme || 'swiss',
     animMode: uiState.battle.playAnimMode || 'anim',
-    fxEvents: uiState.battle.playSession?.fxQueue || []
+    fxEvents: uiState.battle.playSession?.fxQueue || [],
+    cardsById: state.cardsById,
+    cobblemonMap: state.cobblemonMap,
+    spriteMap: state.spriteMap,
+    getSlotElevation: (side, slot) => (
+      battlefield3dModels?.getSlotElevation?.(
+        Number(side) === 1 ? 'ai' : 'player',
+        Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
+      ) || null
+    )
   });
   if (!isBattle3D) {
     destroyBattlefield3DModels();

@@ -311,6 +311,209 @@ export function computeBattleWorldZoom({
   return zoom;
 }
 
+// ---------------------------------------------------------------------------
+// Flying / Winged / Hovering Species Classification & Airborne Lift Helpers
+// ---------------------------------------------------------------------------
+
+const WING_BONE_RE = /(?:^|_)wings?(?:$|_|\d)|wing_(?:open|closed|air|left|right|top|bottom|base|mid|tip|bend|elbow|shoulder|upper|lower|front|back|feathers?|membrane|joint)/i;
+const WING_OPEN_BONE_RE = /(?:^|_)wing_(?:open|air)(?:$|_|\d)/i;
+const WING_CLOSED_ONLY_RE = /closed|folded|hidden/i;
+
+// Curated flight tiers so true soaring birds & sky legends sit unmistakably
+// higher than gliders/winged dragons and gentle hovering insects/levitators.
+export const FLYING_SPECIES_TIER = Object.freeze({
+  // High-soaring birds, raptors, soaring legendaries & sky wyverns
+  pidgeot: 'soar', 'pidgeot-mega': 'soar', fearow: 'soar',
+  articuno: 'soar', 'articuno-galar': 'soar',
+  zapdos: 'soar', 'zapdos-galar': 'soar',
+  moltres: 'soar', 'moltres-galar': 'soar',
+  noctowl: 'soar', xatu: 'soar', honchkrow: 'soar',
+  skarmory: 'soar', 'skarmory-mega': 'soar',
+  lugia: 'soar', 'ho-oh': 'soar',
+  swellow: 'soar', pelipper: 'soar',
+  altaria: 'soar', 'altaria-mega': 'soar',
+  staraptor: 'soar', togekiss: 'soar', yanmega: 'soar',
+  braviary: 'soar', 'braviary-hisui': 'soar', mandibuzz: 'soar',
+  unfezant: 'soar', swanna: 'soar', sigilyph: 'soar', archeops: 'soar',
+  talonflame: 'soar', toucannon: 'soar', corviknight: 'soar', cramorant: 'soar',
+  kilowattrel: 'soar', bombirdier: 'soar',
+  'iron-jugulis': 'soar', 'iron-moth': 'soar',
+  crobat: 'soar', aerodactyl: 'soar', 'aerodactyl-mega': 'soar',
+  noivern: 'soar', hydreigon: 'soar', yveltal: 'soar',
+  rayquaza: 'soar', 'rayquaza-mega': 'soar',
+  latias: 'soar', latios: 'soar', 'latios-mega': 'soar',
+  'giratina-origin': 'soar', 'roaring-moon': 'soar',
+  lunala: 'soar', 'necrozma-dawn-wings': 'soar', 'necrozma-ultra': 'soar',
+  naganadel: 'soar', 'shaymin-sky': 'soar',
+  tornadus: 'soar', 'tornadus-therian': 'soar',
+  thundurus: 'soar', 'thundurus-therian': 'soar',
+  landorus: 'soar', 'landorus-therian': 'soar',
+  enamorus: 'soar', 'enamorus-therian': 'soar',
+  'dragonite-mega': 'soar', 'salamence-mega': 'soar',
+
+  // General flying birds, winged dragons, gliders & airborne flyers
+  pidgey: 'glide', pidgeotto: 'glide', spearow: 'glide',
+  hoothoot: 'glide', natu: 'glide', murkrow: 'glide',
+  taillow: 'glide', wingull: 'glide', swablu: 'glide',
+  starly: 'glide', staravia: 'glide', chatot: 'glide', togetic: 'glide',
+  rufflet: 'glide', vullaby: 'glide', pidove: 'glide', tranquill: 'glide', ducklett: 'glide',
+  fletchling: 'glide', fletchinder: 'glide',
+  oricorio: 'glide', 'oricorio-pom-pom': 'glide', 'oricorio-pau': 'glide', 'oricorio-sensu': 'glide',
+  rowlet: 'glide', dartrix: 'glide',
+  pikipek: 'glide', trumbeak: 'glide',
+  rookidee: 'glide', corvisquire: 'glide',
+  wattrel: 'glide', squawkabilly: 'glide', archen: 'glide',
+  charizard: 'glide', 'charizard-mega-x': 'glide', 'charizard-mega-y': 'glide',
+  dragonite: 'glide', salamence: 'glide', flygon: 'glide', vibrava: 'glide',
+  druddigon: 'glide', tropius: 'glide', dragonair: 'glide',
+  gligar: 'glide', gliscor: 'glide', golbat: 'glide', swoobat: 'glide', noibat: 'glide',
+  emolga: 'glide', flapple: 'glide', volcarona: 'glide', frosmoth: 'glide', vikavolt: 'glide',
+  mantine: 'glide', mantyke: 'glide', drifblim: 'glide',
+  cresselia: 'glide', celebi: 'glide', mew: 'glide', jirachi: 'glide', buzzwole: 'glide',
+
+  // Fluttering winged insects, small bats & levitating floaters
+  butterfree: 'hover', 'butterfree-gmax': 'hover',
+  beedrill: 'hover', 'beedrill-mega': 'hover',
+  venomoth: 'hover', yanma: 'hover', zubat: 'hover', woobat: 'hover',
+  ledyba: 'hover', ledian: 'hover', beautifly: 'hover', dustox: 'hover',
+  masquerain: 'hover', mothim: 'hover', combee: 'hover', vespiquen: 'hover',
+  volbeat: 'hover', illumise: 'hover', cutiefly: 'hover', ribombee: 'hover', vivillon: 'hover',
+  ninjask: 'hover', shedinja: 'hover',
+  scyther: 'hover', scizor: 'hover', 'scizor-mega': 'hover', kleavor: 'hover',
+  'heracross-mega': 'hover', 'pinsir-mega': 'hover',
+  gastly: 'hover', haunter: 'hover', misdreavus: 'hover', mismagius: 'hover',
+  shuppet: 'hover', dusknoir: 'hover', drifloon: 'hover',
+  yamask: 'hover', 'yamask-galar': 'hover', cofagrigus: 'hover', runerigus: 'hover',
+  lampent: 'hover', chandelure: 'hover',
+  sinistea: 'hover', polteageist: 'hover', poltchageist: 'hover', sinistcha: 'hover',
+  'flutter-mane': 'hover', dragapult: 'hover', drakloak: 'hover', dreepy: 'hover',
+  rotom: 'hover', 'rotom-fan': 'hover', 'rotom-heat': 'hover', 'rotom-wash': 'hover', 'rotom-frost': 'hover', 'rotom-mow': 'hover',
+  magnemite: 'hover', magneton: 'hover', magnezone: 'hover',
+  bronzor: 'hover', bronzong: 'hover', klink: 'hover', klang: 'hover', klinklang: 'hover',
+  beldum: 'hover', metang: 'hover',
+  unown: 'hover', solrock: 'hover', lunatone: 'hover', baltoy: 'hover', claydol: 'hover',
+  solosis: 'hover', duosion: 'hover', reuniclus: 'hover', elgyem: 'hover', beheeyem: 'hover',
+  uxie: 'hover', mesprit: 'hover', azelf: 'hover',
+  'tapu-koko': 'hover', 'tapu-lele': 'hover', 'tapu-bulu': 'hover', 'tapu-fini': 'hover',
+  hoopa: 'hover', 'hoopa-unbound': 'hover', 'mewtwo-mega-y': 'hover',
+  castform: 'hover', 'castform-sunny': 'hover', 'castform-rainy': 'hover', 'castform-snowy': 'hover',
+  minior: 'hover', glimmet: 'hover', glimmora: 'hover',
+  honedge: 'hover', doublade: 'hover', aegislash: 'hover',
+  spritzee: 'hover', klefki: 'hover', chingling: 'hover', chimecho: 'hover',
+  cosmog: 'hover', cosmoem: 'hover', cryogonal: 'hover', froslass: 'hover',
+  koffing: 'hover', weezing: 'hover', 'weezing-galar': 'hover',
+  pecharunt: 'hover', 'chi-yu': 'hover',
+  porygon: 'hover', porygon2: 'hover', 'porygon-z': 'hover',
+  skiploom: 'hover', jumpluff: 'hover'
+});
+
+// Flightless birds & grounded species that may carry decorative wing/feather bones
+const GROUNDED_SPECIES = new Set([
+  'doduo', 'dodrio', 'farfetchd', 'farfetchd-galar', 'sirfetchd',
+  'piplup', 'prinplup', 'empoleon',
+  'torchic', 'combusken', 'blaziken', 'blaziken-mega',
+  'quaxly', 'quaxwell', 'quaquaval',
+  'espathra', 'flittle', 'eiscue', 'eiscue-noice', 'delibird', 'flamigo',
+  'decidueye', 'decidueye-hisui', 'hawlucha',
+  'venusaur', 'venusaur-mega', 'groudon', 'groudon-primal',
+  'koraidon', 'miraidon', 'skeledirge', 'guzzlord', 'zweilous',
+  'impidimp', 'kecleon', 'thievul', 'skuntank', 'sneasel', 'sneasel-hisui',
+  'revavroom', 'greavard', 'houndstone', 'palossand', 'toedscool', 'toedscruel',
+  'heracross', 'anorith', 'armaldo', 'lumineon', 'finneon', 'kricketune',
+  'magmortar', 'medicham-mega', 'absol-mega', 'gyarados-mega',
+  'zekrom', 'reshiram', 'kyurem', 'kyurem-black', 'kyurem-white',
+  'tentacool', 'tentacruel',
+  'clefable', 'clefairy', 'cottonee', 'dratini', 'dudunsparce', 'dunsparce'
+]);
+
+function normalizeFlyingSlug(slug) {
+  return String(slug || '').trim().toLowerCase().replace(/_/g, '-');
+}
+
+function detectFlyingTierFromRigData(compiledData) {
+  const bones = compiledData?.geo?.bones;
+  if (!Array.isArray(bones) || !bones.length) return null;
+  let hasOpenWing = false;
+  let hasWingBone = false;
+  for (const b of bones) {
+    const name = String(b?.name || '');
+    if (!name || /locator/i.test(name)) continue;
+    if (WING_OPEN_BONE_RE.test(name)) {
+      hasOpenWing = true;
+      hasWingBone = true;
+      break;
+    }
+    if (WING_BONE_RE.test(name) && !WING_CLOSED_ONLY_RE.test(name)) {
+      hasWingBone = true;
+    }
+  }
+  if (hasOpenWing) return 'glide';
+  if (!hasWingBone) return null;
+  const idles = Array.isArray(compiledData?.anims?.idle) ? compiledData.anims.idle : [];
+  for (const clip of idles) {
+    if (!Array.isArray(clip?.tracks)) continue;
+    for (const tr of clip.tracks) {
+      if (WING_BONE_RE.test(tr.name) && !WING_CLOSED_ONLY_RE.test(tr.name) && (tr.rot || tr.pos)) {
+        return 'hover';
+      }
+    }
+  }
+  return null;
+}
+
+export function getFlyingTier(slug, compiledData = null) {
+  const key = normalizeFlyingSlug(slug);
+  if (key && GROUNDED_SPECIES.has(key)) return null;
+  if (key && Object.prototype.hasOwnProperty.call(FLYING_SPECIES_TIER, key)) {
+    return FLYING_SPECIES_TIER[key];
+  }
+  if (compiledData) return detectFlyingTierFromRigData(compiledData);
+  return null;
+}
+
+export function isFlyingPokemon(slug, compiledData = null) {
+  return getFlyingTier(slug, compiledData) !== null;
+}
+
+export function getBattleSlotElevation(slug, {
+  refCardH = 148,
+  isCompactViewport = false,
+  isAi = false,
+  isActive = true,
+  compiledData = null
+} = {}) {
+  const tier = getFlyingTier(slug, compiledData);
+  if (!tier) {
+    return { isFlying: false, tier: null, liftPx: 0, worldLiftFactor: 0 };
+  }
+  const cardH = Math.max(84, Number.isFinite(refCardH) && refCardH > 0 ? refCardH : 148);
+  const depthScale = isActive ? (isAi ? 0.94 : 1.0) : (isAi ? 0.88 : 0.98);
+  let liftPx = 0;
+  let worldLiftFactor = 0;
+  if (tier === 'soar') {
+    worldLiftFactor = isCompactViewport ? 0.175 : 0.255;
+    liftPx = clamp(cardH * worldLiftFactor * depthScale, isCompactViewport ? 15 : 26, isCompactViewport ? 26 : 48);
+  } else if (tier === 'glide') {
+    worldLiftFactor = isCompactViewport ? 0.135 : 0.19;
+    liftPx = clamp(cardH * worldLiftFactor * depthScale, isCompactViewport ? 12 : 20, isCompactViewport ? 20 : 36);
+  } else {
+    worldLiftFactor = isCompactViewport ? 0.095 : 0.125;
+    liftPx = clamp(cardH * worldLiftFactor * depthScale, isCompactViewport ? 8 : 13, isCompactViewport ? 14 : 24);
+  }
+  return { isFlying: true, tier, liftPx, worldLiftFactor };
+}
+
+export function getBattleSlotWorldLift(slug, opts = {}) {
+  return getBattleSlotElevation(slug, opts).liftPx;
+}
+
+function getShowcaseLiftWorld(tier) {
+  if (tier === 'soar') return 0.36;
+  if (tier === 'glide') return 0.25;
+  if (tier === 'hover') return 0.16;
+  return 0;
+}
+
 function computeShowcaseHeightScale(heightM = 1.2) {
   const h = Math.max(0.1, Number(heightM) || 1.2);
   const normH = clamp(Math.log(Math.max(0.15, h) / 0.15) / Math.log(5.5 / 0.15), 0, 1);
@@ -997,7 +1200,188 @@ function isMeshEffectivelyVisible(obj) {
   return true;
 }
 
-export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarget, heightFactor, isShowcase = false) {
+function computeBoxExcludingBones(THREE, rootObj, excludedRecords) {
+  const box = new THREE.Box3();
+  if (!excludedRecords || excludedRecords.length === 0) {
+    box.setFromObject(rootObj, true);
+    return box;
+  }
+  const savedVis = excludedRecords.map((rec) => rec.group.visible);
+  try {
+    for (const rec of excludedRecords) rec.group.visible = false;
+    rootObj.updateMatrixWorld(true);
+    rootObj.traverse((obj) => {
+      if (obj.isMesh && isMeshEffectivelyVisible(obj)) {
+        box.expandByObject(obj);
+      }
+    });
+  } finally {
+    for (let i = 0; i < excludedRecords.length; i++) {
+      excludedRecords[i].group.visible = savedVis[i];
+    }
+  }
+  return box;
+}
+
+function getIdleSampleTimes(anims) {
+  const idles = Array.isArray(anims?.idle) ? anims.idle : [];
+  if (!idles.length) return [0];
+  let maxLen = 0;
+  for (const c of idles) {
+    if (c && Number.isFinite(c.len) && c.len > maxLen) maxLen = c.len;
+  }
+  if (maxLen > 0.05) {
+    const count = 12;
+    const out = [];
+    for (let i = 0; i < count; i++) out.push((maxLen * i) / count);
+    return out;
+  }
+  // Pure Molang q.anim_time clips report len = 0; sample across 4 seconds of flight cycle.
+  return [0, 0.25, 0.5, 0.75, 1.0, 1.33, 1.67, 2.0, 2.5, 3.0, 3.5, 4.0];
+}
+
+// Measures a pose-invariant rest core anchor (excluding flapping wings & decorative trails)
+// alongside the full animated wingspan envelope so neither the 3D bird nor its shadow/HUD
+// jitters as wings flap, while scissor viewports never clip wingtips.
+export function measureStableRigBounds(THREE, root, animState, {
+  rotX = 0.23,
+  rotY = Math.PI,
+  excludeWingBones = true
+} = {}) {
+  const fallback = {
+    envMinX: -0.5, envMaxX: 0.5, envMinY: 0, envMaxY: 1.0, envMinZ: -0.5, envMaxZ: 0.5,
+    envW: 1, envH: 1, envD: 1, envCx: 0, envCy: 0.5, envCz: 0,
+    restW: 1, restH: 1, restD: 1,
+    anchorCx: 0, anchorMinY: 0, anchorMaxY: 1.0, anchorCz: 0,
+    coreW: 1, coreH: 1, coreMinYRange: 0, hasNativeBodyBob: false
+  };
+  if (!THREE || !root) return fallback;
+
+  const savedPos = root.position.clone();
+  const savedRotX = root.rotation.x;
+  const savedRotY = root.rotation.y;
+  const savedRotZ = root.rotation.z;
+  const savedScale = root.scale.clone();
+  const savedIdleTime = animState ? animState.idleTime : 0;
+
+  const boneList = Array.isArray(animState?.orderedRecords)
+    ? animState.orderedRecords
+    : (animState?.boneRecords ? Array.from(animState.boneRecords.values()) : []);
+  const decorativeBones = boneList.filter((rec) => DECORATIVE_BONE_RE.test(rec.name));
+  const coreExclude = excludeWingBones
+    ? boneList.filter((rec) => DECORATIVE_BONE_RE.test(rec.name) || WING_BONE_RE.test(rec.name))
+    : decorativeBones;
+
+  const envBox = new THREE.Box3();
+  const sampleBox = new THREE.Box3();
+  const restBox = new THREE.Box3();
+  let coreSumCx = 0;
+  let coreSumCz = 0;
+  let coreSumMinY = 0;
+  let coreSumMaxY = 0;
+  let coreSumW = 0;
+  let coreSumH = 0;
+  let coreMinYLo = Infinity;
+  let coreMinYHi = -Infinity;
+  let coreSamples = 0;
+  let restCaptured = false;
+
+  try {
+    root.position.set(0, 0, 0);
+    root.scale.set(1, 1, 1);
+    root.rotation.set(rotX, rotY, 0);
+
+    const times = animState ? getIdleSampleTimes(animState.anims) : [0];
+    for (let i = 0; i < times.length; i++) {
+      if (animState) {
+        animState.idleTime = times[i];
+        updateCobblemonAnim(animState, 0, 0, true, null);
+      }
+      root.updateMatrixWorld(true);
+      sampleBox.setFromObject(root, true);
+      if (!sampleBox.isEmpty()) {
+        envBox.union(sampleBox);
+        if (!restCaptured && (times[i] >= 0.24 || i === 0)) {
+          restBox.copy(sampleBox);
+          restCaptured = times[i] >= 0.24;
+        }
+      }
+
+      let cBox = coreExclude.length > 0
+        ? computeBoxExcludingBones(THREE, root, coreExclude)
+        : sampleBox;
+      if (cBox.isEmpty() && decorativeBones.length > 0 && decorativeBones.length < coreExclude.length) {
+        cBox = computeBoxExcludingBones(THREE, root, decorativeBones);
+      }
+      if (cBox.isEmpty()) cBox = sampleBox;
+      if (!cBox.isEmpty()) {
+        const cx = (cBox.min.x + cBox.max.x) * 0.5;
+        const cz = (cBox.min.z + cBox.max.z) * 0.5;
+        const cw = cBox.max.x - cBox.min.x;
+        const ch = cBox.max.y - cBox.min.y;
+        coreSumCx += cx;
+        coreSumCz += cz;
+        coreSumMinY += cBox.min.y;
+        coreSumMaxY += cBox.max.y;
+        coreSumW += cw;
+        coreSumH += ch;
+        if (cBox.min.y < coreMinYLo) coreMinYLo = cBox.min.y;
+        if (cBox.min.y > coreMinYHi) coreMinYHi = cBox.min.y;
+        coreSamples++;
+      }
+    }
+  } finally {
+    if (animState) {
+      animState.idleTime = savedIdleTime;
+      updateCobblemonAnim(animState, 0, 0, true, null);
+    }
+    root.position.copy(savedPos);
+    root.rotation.set(savedRotX, savedRotY, savedRotZ);
+    root.scale.copy(savedScale);
+    root.updateMatrixWorld(true);
+  }
+
+  if (envBox.isEmpty()) return fallback;
+  if (restBox.isEmpty()) restBox.copy(envBox);
+
+  const envW = Math.max(0.001, envBox.max.x - envBox.min.x);
+  const envH = Math.max(0.001, envBox.max.y - envBox.min.y);
+  const envD = Math.max(0.001, envBox.max.z - envBox.min.z);
+  const restW = Math.max(0.001, restBox.max.x - restBox.min.x);
+  const restH = Math.max(0.001, restBox.max.y - restBox.min.y);
+  const restD = Math.max(0.001, restBox.max.z - restBox.min.z);
+  const coreMinYRange = (coreSamples > 1 && Number.isFinite(coreMinYLo) && Number.isFinite(coreMinYHi))
+    ? (coreMinYHi - coreMinYLo)
+    : 0;
+
+  return {
+    envMinX: envBox.min.x,
+    envMaxX: envBox.max.x,
+    envMinY: envBox.min.y,
+    envMaxY: envBox.max.y,
+    envMinZ: envBox.min.z,
+    envMaxZ: envBox.max.z,
+    envW,
+    envH,
+    envD,
+    envCx: (envBox.min.x + envBox.max.x) * 0.5,
+    envCy: (envBox.min.y + envBox.max.y) * 0.5,
+    envCz: (envBox.min.z + envBox.max.z) * 0.5,
+    restW,
+    restH,
+    restD,
+    anchorCx: coreSamples > 0 ? coreSumCx / coreSamples : (restBox.min.x + restBox.max.x) * 0.5,
+    anchorCz: coreSamples > 0 ? coreSumCz / coreSamples : (restBox.min.z + restBox.max.z) * 0.5,
+    anchorMinY: coreSamples > 0 ? coreSumMinY / coreSamples : restBox.min.y,
+    anchorMaxY: coreSamples > 0 ? coreSumMaxY / coreSamples : restBox.max.y,
+    coreW: coreSamples > 0 ? coreSumW / coreSamples : restW,
+    coreH: coreSamples > 0 ? coreSumH / coreSamples : restH,
+    coreMinYRange,
+    hasNativeBodyBob: coreMinYRange >= 0.045
+  };
+}
+
+export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarget, heightFactor, isShowcase = false, slug = '') {
   const geoDef = compiledData.geo;
   const tw = Number(geoDef.tw) || 64;
   const th = Number(geoDef.th) || 64;
@@ -1175,7 +1559,25 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
   }
   bedrockRoot.updateMatrixWorld(true);
 
+  const flyingTier = getFlyingTier(slug, compiledData);
+  const wingBones = orderedRecords.filter((rec) => WING_BONE_RE.test(rec.name));
+  const decorativeBones = orderedRecords.filter((rec) => DECORATIVE_BONE_RE.test(rec.name));
   const box = new THREE.Box3().setFromObject(bedrockRoot);
+  let anchorMinY = box.isEmpty() ? 0 : box.min.y;
+  let coreCenter = null;
+  if (!box.isEmpty() && (flyingTier !== null || wingBones.length > 0)) {
+    const excludeForAnchor = [...decorativeBones, ...wingBones];
+    const coreBox = computeBoxExcludingBones(THREE, bedrockRoot, excludeForAnchor);
+    if (!coreBox.isEmpty()) {
+      const fullH = box.max.y - box.min.y;
+      const coreH = coreBox.max.y - coreBox.min.y;
+      if (coreH >= fullH * 0.14) {
+        anchorMinY = coreBox.min.y;
+        coreCenter = new THREE.Vector3();
+        coreBox.getCenter(coreCenter);
+      }
+    }
+  }
   const size = new THREE.Vector3();
   const center = new THREE.Vector3();
   let scale = 1;
@@ -1200,9 +1602,9 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
         scale = Math.min(desiredH / bodyH, (desiredH * 2.35) / Math.max(maxDim, 0.001));
         shadowRadius = clamp(Math.max(size.x, size.z) * scale * 0.36, 0.22, 0.68);
       }
-      offsetX = -center.x * scale;
-      offsetY = -box.min.y * scale;
-      offsetZ = -center.z * scale;
+      offsetX = -(coreCenter ? coreCenter.x : center.x) * scale;
+      offsetY = -anchorMinY * scale;
+      offsetZ = -(coreCenter ? coreCenter.z : center.z) * scale;
       modelHeight = clamp(size.y * scale, 0.36, desiredH * 1.35);
       rigRefSpan = Math.max(
         (size.y * 0.97 + size.z * 0.23) * scale,
@@ -1223,8 +1625,11 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
   const animState = {
     anims,
     boneRecords,
+    orderedRecords,
     animatedBones,
     topLevelBones,
+    isFlying: flyingTier !== null,
+    flyingTier,
     scale,
     baseMat,
     idleTime: 0.25 + Math.random() * 0.6,
@@ -1240,7 +1645,6 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     let fullSpanX = size.x * scale;
     let fullSpanY = size.y * scale;
     let fullSpanZ = size.z * scale;
-    const decorativeBones = orderedRecords.filter((rec) => DECORATIVE_BONE_RE.test(rec.name));
     let bodySpanX = 0;
     let bodySpanY = 0;
     let bodySpanZ = 0;
@@ -1306,7 +1710,25 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     }
   }
 
-  return { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan, hasDecorativeSpan };
+  const stablePose = measureStableRigBounds(THREE, root, animState, {
+    rotX: isShowcase ? 0 : 0.23,
+    rotY: isShowcase ? 0 : Math.PI,
+    excludeWingBones: true
+  });
+
+  return {
+    root,
+    animState,
+    baseMat,
+    disposables,
+    shadowRadius,
+    modelHeight,
+    rigRefSpan,
+    hasDecorativeSpan,
+    flyingTier,
+    isFlying: flyingTier !== null,
+    stablePose
+  };
 }
 
 export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
@@ -1902,11 +2324,12 @@ function applyThemeLights(rig, theme = 'swiss', shadowHelper = null) {
   }
   if (shadowHelper && shadowHelper.castMat) {
     shadowHelper.castMat.color.setHex(pal.shadowColor);
+    shadowHelper.baseCastOpacity = pal.shadowOpacity;
     shadowHelper.castMat.opacity = pal.shadowOpacity;
   }
 }
 
-function addStudioLights(THREE, scene, theme = 'swiss') {
+function addStudioLights(THREE, scene, theme = 'swiss', { overheadShadow = false } = {}) {
   const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x475569, 0.85);
   scene.add(hemi);
 
@@ -1914,18 +2337,32 @@ function addStudioLights(THREE, scene, theme = 'swiss') {
   key.position.set(3.2, 5.8, 3.6);
   key.target.position.set(0, 0.65, 0);
   scene.add(key.target);
-  key.castShadow = true;
-  if (key.shadow) {
-    key.shadow.mapSize.set(512, 512);
-    key.shadow.camera.near = 0.5;
-    key.shadow.camera.far = 20;
-    key.shadow.camera.left = -2.8;
-    key.shadow.camera.right = 2.8;
-    key.shadow.camera.top = 2.8;
-    key.shadow.camera.bottom = -2.8;
-    key.shadow.bias = -0.0015;
-    key.shadow.normalBias = 0.025;
-    key.shadow.radius = 2.4;
+
+  const shadowSource = overheadShadow
+    ? new THREE.DirectionalLight(0xffffff, 0.001)
+    : key;
+  if (overheadShadow) {
+    // Cast a tight near-vertical shadow straight underneath each card so elevated birds
+    // stay centered with zero spill onto neighbor cards and zero scissor-edge clipping.
+    shadowSource.position.set(0.45, 7.6, 0.35);
+    shadowSource.target.position.set(0, 0, 0);
+    scene.add(shadowSource.target);
+    scene.add(shadowSource);
+  }
+  key.castShadow = !overheadShadow;
+  shadowSource.castShadow = true;
+  if (shadowSource.shadow) {
+    shadowSource.shadow.mapSize.set(512, 512);
+    shadowSource.shadow.camera.near = 0.5;
+    shadowSource.shadow.camera.far = 20;
+    const frustum = overheadShadow ? 2.15 : 2.8;
+    shadowSource.shadow.camera.left = -frustum;
+    shadowSource.shadow.camera.right = frustum;
+    shadowSource.shadow.camera.top = frustum;
+    shadowSource.shadow.camera.bottom = -frustum;
+    shadowSource.shadow.bias = -0.0015;
+    shadowSource.shadow.normalBias = 0.025;
+    shadowSource.shadow.radius = overheadShadow ? 3.0 : 2.4;
   }
   scene.add(key);
 
@@ -1937,12 +2374,12 @@ function addStudioLights(THREE, scene, theme = 'swiss') {
   bounce.position.set(0.4, -2.6, 2.5);
   scene.add(bounce);
 
-  const rig = { hemi, key, rim, bounce };
+  const rig = { hemi, key, rim, bounce, shadowLight: overheadShadow ? shadowSource : null };
   applyThemeLights(rig, theme);
   return rig;
 }
 
-function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
+function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCast = false } = {}) {
   const geo = new THREE.CircleGeometry(radius, 32);
   const tex = createSoftShadowTexture(THREE);
   const mat = new THREE.MeshBasicMaterial({
@@ -1957,7 +2394,8 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
   mesh.position.set(0, 0.004, 0);
 
   const pal = THEME_LIGHT_PALETTES[theme] || THEME_LIGHT_PALETTES.swiss;
-  const castGeo = new THREE.PlaneGeometry(6.4, 6.4);
+  const planeSize = tightCast ? 2.3 : 6.4;
+  const castGeo = new THREE.PlaneGeometry(planeSize, planeSize);
   const castMat = new THREE.ShadowMaterial({
     color: pal.shadowColor,
     opacity: pal.shadowOpacity,
@@ -1969,7 +2407,7 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss') {
   castMesh.receiveShadow = true;
   castMesh.position.set(0, -0.002, 0);
 
-  return { mesh, geo, mat, tex, castMesh, castGeo, castMat };
+  return { mesh, geo, mat, tex, castMesh, castGeo, castMat, baseCastOpacity: pal.shadowOpacity };
 }
 
 function configureRenderer(THREE, canvasEl) {
@@ -2118,6 +2556,36 @@ export class Battlefield3DModels {
     }
   }
 
+  getSlotElevation(side, role = 'active') {
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (!entry) {
+      return { isFlying: false, tier: null, liftPx: 0, baseLiftPx: 0, slug: '' };
+    }
+    if (entry.ready && typeof entry.flyingLiftPx === 'number') {
+      return {
+        isFlying: Boolean(entry.isFlying),
+        tier: entry.flyingTier || null,
+        liftPx: entry.flyingLiftPx,
+        baseLiftPx: entry.baseFlyingLiftPx || 0,
+        slug: entry.slug || ''
+      };
+    }
+    const elev = getBattleSlotElevation(entry.slug, {
+      refCardH: this.cssH > 0 ? (this.cssW < 960 ? this.cssH * 0.145 : this.cssH * 0.165) : 148,
+      isCompactViewport: this.cssW > 0 ? this.cssW < 960 : false,
+      isAi: entry.side === 'ai',
+      isActive: entry.role === 'active'
+    });
+    return {
+      isFlying: elev.isFlying,
+      tier: elev.tier,
+      liftPx: elev.liftPx,
+      baseLiftPx: elev.liftPx,
+      slug: entry.slug || ''
+    };
+  }
+
   _resetSlotTransientState(entry, socketEl, uid, statuses) {
     if (!entry) return;
     entry.socketEl = socketEl;
@@ -2212,6 +2680,13 @@ export class Battlefield3DModels {
         gen,
         ready: false,
         hasDecorativeSpan: false,
+        flyingTier: getFlyingTier(slug),
+        isFlying: isFlyingPokemon(slug),
+        flyingLiftPx: 0,
+        baseFlyingLiftPx: 0,
+        hasNativeBodyBob: false,
+        stablePose: null,
+        stablePoseSide: null,
         scene: null,
         root: null,
         baseMat: null,
@@ -2258,18 +2733,26 @@ export class Battlefield3DModels {
       if (cobData) {
         const scene = new THREE.Scene();
         if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
-        const lightRig = addStudioLights(THREE, scene, this.theme);
+        const lightRig = addStudioLights(THREE, scene, this.theme, { overheadShadow: true });
 
-        const { root, animState, baseMat, disposables, shadowRadius, modelHeight, rigRefSpan, hasDecorativeSpan } = buildCobblemonRig(
+        const {
+          root, animState, baseMat, disposables, shadowRadius, modelHeight,
+          rigRefSpan, hasDecorativeSpan, flyingTier, isFlying, stablePose
+        } = buildCobblemonRig(
           THREE,
           cobData.compiledData,
           cobData.baseTex,
           cobData.emiTex,
           baseTarget,
           heightFactor,
-          false
+          false,
+          current.slug
         );
-        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme);
+        const sideRotY = current.side === 'ai' ? 0 : Math.PI;
+        const sideStablePose = sideRotY === Math.PI
+          ? stablePose
+          : measureStableRigBounds(THREE, root, animState, { rotX: 0.23, rotY: sideRotY, excludeWingBones: true });
+        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme, { tightCast: true });
         const statusVfx = createStatusVfxController(THREE, modelHeight);
         if (shadowHelper.castMesh) scene.add(shadowHelper.castMesh);
         scene.add(shadowHelper.mesh);
@@ -2282,6 +2765,11 @@ export class Battlefield3DModels {
         current.root = root;
         current.rigRefSpan = rigRefSpan;
         current.hasDecorativeSpan = Boolean(hasDecorativeSpan);
+        current.flyingTier = flyingTier;
+        current.isFlying = Boolean(isFlying);
+        current.hasNativeBodyBob = Boolean(sideStablePose?.hasNativeBodyBob);
+        current.stablePose = sideStablePose;
+        current.stablePoseSide = current.side;
         current.baseMat = baseMat;
         current.cobblemonAnim = animState;
         current.statusVfx = statusVfx;
@@ -2561,17 +3049,20 @@ export class Battlefield3DModels {
 
       updateMaterialEmissive(entry.baseMat, entry.statuses, tSec, hitFlashFrac);
 
-      // Pitch the pose into the camera plane. Measure after animation, including
-      // skinning, rotated bones, tails and wings, excluding shadows and badges.
-      entry.root.rotation.set(rotX + 0.23, rotY, rotZ);
-      entry.root.scale.set(1, scaleY, 1);
-      entry.root.updateMatrixWorld(true);
-      const bounds = this.poseBounds.setFromObject(entry.root, true);
-      if (bounds.isEmpty()) continue;
-      const w = bounds.max.x - bounds.min.x;
-      const h = bounds.max.y - bounds.min.y;
-      const cx = (bounds.max.x + bounds.min.x) / 2;
-      const cy = (bounds.max.y + bounds.min.y) / 2;
+      // Ensure cached pose-invariant rest anchor matches this slot's facing direction.
+      // Never re-measure dynamic Box3 every frame, so flapping wings never shift body Y/X or zoom.
+      if (!entry.stablePose || entry.stablePoseSide !== entry.side) {
+        entry.stablePose = measureStableRigBounds(this.bundle.THREE, entry.root, entry.cobblemonAnim, {
+          rotX: 0.23,
+          rotY: baseRotY,
+          excludeWingBones: true
+        });
+        entry.stablePoseSide = entry.side;
+        entry.hasNativeBodyBob = Boolean(entry.stablePose.hasNativeBodyBob);
+      }
+      const sp = entry.stablePose;
+      const w = sp.restW;
+      const h = sp.restH;
       const zoom = computeBattleWorldZoom({
         heightM: entry.heightM,
         slug: entry.slug,
@@ -2597,16 +3088,74 @@ export class Battlefield3DModels {
         : (isActive ? (isCompactViewport ? 0.69 : 0.68) : 0.80);
       const targetFeetY = cardTop + cardH * feetAnchorFrac;
 
-      const modelCenterX = cardCenterX + clamp(posX * zoom, -cardW * 0.38, cardW * 0.38);
-      const modelCenterY = targetFeetY - modelPxH * 0.5 + (posZ * 0.38 - posY) * zoom;
+      // Compute clean, intentional airborne elevation for birds/winged flyers/floaters.
+      const elev = getBattleSlotElevation(entry.slug, {
+        refCardH,
+        isCompactViewport,
+        isAi,
+        isActive,
+        compiledData: entry.cobblemonAnim ? { geo: null, anims: entry.cobblemonAnim.anims } : null
+      });
+      const tier = entry.flyingTier || elev.tier;
+      const isFlying = Boolean(entry.isFlying || tier);
+      const desiredLiftPx = isFlying
+        ? (elev.isFlying ? elev.liftPx : getBattleSlotElevation('pidgey', { refCardH, isCompactViewport, isAi, isActive }).liftPx)
+        : 0;
+      const coreAboveAnchorPx = Math.max(modelPxH, (sp.anchorMaxY - sp.anchorMinY) * zoom);
+      const topMarginPx = isCompactViewport ? 8 : 10;
+      const maxSafeLift = Math.max(isCompactViewport ? 6 : 12, (targetFeetY - coreAboveAnchorPx) - topMarginPx);
+      const baseLiftPx = isFlying ? Math.min(desiredLiftPx, maxSafeLift) : 0;
+
+      // Subtle smooth hover breath only for flying species with static native idle body Y.
+      let hoverBobPx = 0;
+      if (isFlying && !this.reduced && !entry.faintStartMs && !entry.hasNativeBodyBob) {
+        const bobAmp = tier === 'soar'
+          ? (isCompactViewport ? 2.2 : 3.4)
+          : (tier === 'glide' ? (isCompactViewport ? 1.8 : 2.6) : (isCompactViewport ? 1.4 : 2.0));
+        const bobFreq = tier === 'hover' ? 2.5 : 1.85;
+        hoverBobPx = Math.sin(tSec * bobFreq + entry.phase) * bobAmp;
+      }
+
+      // Drop fainting airborne Pokémon smoothly toward the card surface.
+      let faintDropFrac = 0;
+      if (entry.faintStartMs > 0) {
+        const fDur = entry.faintDurMs || entry.cobblemonAnim?.faintState?.durationMs || 680;
+        const fp = clamp((tMs - entry.faintStartMs) / Math.max(200, fDur), 0, 1);
+        faintDropFrac = 1 - Math.pow(1 - fp, 3);
+      }
+      const activeLiftPx = (baseLiftPx + hoverBobPx) * (1 - faintDropFrac);
+      entry.flyingTier = tier;
+      entry.isFlying = isFlying;
+      entry.baseFlyingLiftPx = baseLiftPx * (1 - faintDropFrac);
+      entry.flyingLiftPx = activeLiftPx;
+
+      const clampedPosX = clamp(posX, (-cardW * 0.38) / zoom, (cardW * 0.38) / zoom);
+      const lungeHitOffsetY = posY - posZ * 0.38;
+      const totalLiftWorld = activeLiftPx / zoom + lungeHitOffsetY;
+
+      // Apply pose and airborne lift directly to entry.root; camera & shadow remain rock-steady.
+      entry.root.rotation.set(rotX + 0.23, rotY, rotZ);
+      entry.root.scale.set(1, scaleY, 1);
+      entry.root.position.set(clampedPosX, totalLiftWorld, 0);
+
+      // Enclose the entire animated wingspan envelope + flying lift + active lunge/hit offsets.
+      const extraLiftTopPx = Math.max(0, activeLiftPx + lungeHitOffsetY * zoom);
+      const extraDropBotPx = Math.max(0, -lungeHitOffsetY * zoom);
+      const envAboveFeetPx = Math.max(modelPxH, (sp.envMaxY - sp.anchorMinY) * zoom + extraLiftTopPx);
+      const envBelowFeetPx = Math.max(0, (sp.anchorMinY - sp.envMinY) * zoom - activeLiftPx + extraDropBotPx);
+      const halfEnvX = Math.max(
+        cardW * 0.5,
+        (sp.anchorCx - sp.envMinX) * zoom,
+        (sp.envMaxX - sp.anchorCx) * zoom
+      ) + Math.abs(clampedPosX * zoom);
 
       const padX = Math.max(cardW * 0.46, modelPxW * 0.26, 36);
       const padTop = Math.max(cardH * 0.34, modelPxH * 0.28, 40);
       const padBottom = Math.max(cardH * 0.30, modelPxH * 0.24, 34);
-      const vpW = Math.ceil(Math.max(cardW, modelPxW) + padX * 2);
-      const vpH = Math.ceil(Math.max(cardH, modelPxH) + padTop + padBottom);
-      const vpLeft = modelCenterX - vpW * 0.5;
-      const vpTop = modelCenterY - modelPxH * 0.5 - padTop;
+      const vpW = Math.ceil(Math.max(cardW, halfEnvX * 2) + padX * 2);
+      const vpH = Math.ceil(Math.max(cardH, envAboveFeetPx + envBelowFeetPx) + padTop + padBottom);
+      const vpLeft = cardCenterX - vpW * 0.5;
+      const vpTop = targetFeetY - envAboveFeetPx - padTop;
       const vx = vpLeft;
       const vy = cssH - (vpTop + vpH);
 
@@ -2618,25 +3167,49 @@ export class Battlefield3DModels {
       const sh = sy2 - sy;
       if (sw < 2 || sh < 2) continue;
 
-      const yFromVpTop = modelCenterY - vpTop;
       const cam = this.camera;
-      cam.left = cx - (vpW * 0.5) / zoom;
-      cam.right = cx + (vpW * 0.5) / zoom;
-      cam.top = cy + yFromVpTop / zoom;
+      cam.left = sp.anchorCx - (vpW * 0.5) / zoom;
+      cam.right = sp.anchorCx + (vpW * 0.5) / zoom;
+      cam.top = sp.anchorMinY + (targetFeetY - vpTop) / zoom;
       cam.bottom = cam.top - vpH / zoom;
       cam.updateProjectionMatrix();
 
+      // Ground shadow stays smoothly anchored on the card plane below; higher flyers cast
+      // a slightly wider, softer shadow so altitude reads unmistakably.
       const shadow = entry.shadowHelper.mesh;
-      shadow.position.set(cx, -0.001, 0);
+      shadow.position.set(sp.anchorCx, sp.anchorMinY - 0.001, 0);
       shadow.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
       const radius = shadow.geometry.parameters.radius;
-      const footprint = Math.min(w * 0.42, 0.95);
-      shadow.scale.set(footprint / radius, (footprint * 0.72) / radius, 1);
-      if (entry.shadowHelper.castMesh) {
-        entry.shadowHelper.castMesh.position.set(cx, -0.004, 0);
-        entry.shadowHelper.castMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+      const altitudeRatio = isFlying ? clamp(Math.max(0, activeLiftPx) / Math.max(24, refCardH * 0.28), 0, 1.5) : 0;
+      const shadowSpread = 1 + altitudeRatio * 0.26;
+      const baseFootprint = Math.min((sp.coreW > 0.15 ? sp.coreW * 0.48 : w * 0.42), 0.95);
+      shadow.scale.set((baseFootprint * shadowSpread) / radius, (baseFootprint * 0.72 * shadowSpread) / radius, 1);
+      if (shadow.material) {
+        shadow.material.opacity = clamp(0.52 - altitudeRatio * 0.17, 0.24, 0.52);
       }
-      entry.statusVfx.group.position.set(cx, bounds.min.y, 0);
+      if (entry.shadowHelper.castMesh) {
+        const castMesh = entry.shadowHelper.castMesh;
+        castMesh.position.set(sp.anchorCx, sp.anchorMinY - 0.004, 0);
+        castMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+        const baseCastOpacity = Number.isFinite(entry.shadowHelper.baseCastOpacity)
+          ? entry.shadowHelper.baseCastOpacity
+          : (THEME_LIGHT_PALETTES[this.theme] || THEME_LIGHT_PALETTES.swiss).shadowOpacity;
+        // Fade cast silhouette smoothly as altitude increases so elevated flyers never
+        // throw heavy dark shadows across adjacent cards or clip sharply at scissor bounds.
+        if (entry.shadowHelper.castMat) {
+          const castAtten = isFlying ? clamp(1 - altitudeRatio * 0.72, 0.14, 1) : 1;
+          entry.shadowHelper.castMat.opacity = baseCastOpacity * castAtten;
+        }
+        // Keep directional shadow receiver sized to the bird's own envelope (never slicing wingtips).
+        const receiverScale = Math.min(Math.max(1.4, sp.envW * 1.06), 2.3) / 2.3;
+        castMesh.scale.set(receiverScale, receiverScale, 1);
+      }
+      if (entry.lightRig?.shadowLight?.target) {
+        entry.lightRig.shadowLight.position.set(sp.anchorCx + 0.45, sp.anchorMinY + 7.6, 0.35);
+        entry.lightRig.shadowLight.target.position.set(sp.anchorCx, sp.anchorMinY, 0);
+        entry.lightRig.shadowLight.target.updateMatrixWorld();
+      }
+      entry.statusVfx.group.position.set(sp.anchorCx + clampedPosX, sp.anchorMinY + totalLiftWorld, 0);
 
       renderer.setViewport(vx, vy, vpW, vpH);
       renderer.setScissor(sx, sy, sw, sh);
@@ -2699,6 +3272,16 @@ export class Showcase3DModel {
     this.scene = null;
     this.camera = null;
     this.modelRoot = null;
+    this.stablePose = null;
+    this.showcaseScale = 1;
+    this.showcaseFlyingTier = null;
+    this.showcaseHasNativeBob = false;
+    this.shadowMesh = null;
+    this.shadowCastMat = null;
+    this.shadowBaseCastOpacity = 0.36;
+    this.shadowBaseRadius = 0.5;
+    this.shadowBaseFootprint = 0.5;
+    this.hoverPhase = Math.random() * Math.PI * 2;
     this.baseMat = null;
     this.cobblemonAnim = null;
     this.statusVfx = null;
@@ -2800,11 +3383,18 @@ export class Showcase3DModel {
         cobData.emiTex,
         1.95,
         heightFactor,
-        true
+        true,
+        this.cobblemonSpec?.slug || ''
       );
       this.modelRoot = res.root;
       this.baseMat = res.baseMat;
       this.cobblemonAnim = res.animState;
+      this.stablePose = res.stablePose;
+      this.showcaseFlyingTier = res.flyingTier;
+      this.showcaseHasNativeBob = Boolean(res.stablePose?.hasNativeBodyBob);
+      const sp = res.stablePose;
+      const maxHoriz = Math.max(sp.envW, sp.envD, 0.001);
+      this.showcaseScale = Math.min(1, 2.42 / maxHoriz, 1.98 / Math.max(sp.envH, 0.001));
       this.helpersToDispose.push(...res.disposables);
       const shadowRadius = clamp(res.shadowRadius * 1.35, 0.45, 0.96);
       const modelHeight = res.modelHeight;
@@ -2812,10 +3402,14 @@ export class Showcase3DModel {
 
       const shadow = createGroundShadowMesh(THREE, shadowRadius, 'swiss');
       shadow.mesh.position.y = 0.012;
+      this.shadowMesh = shadow.mesh;
+      this.shadowBaseRadius = shadowRadius;
       this.scene.add(shadow.mesh);
       this.helpersToDispose.push(shadow.geo, shadow.mat);
       if (shadow.castMesh) {
         shadow.castMesh.position.y = 0.010;
+        this.shadowCastMat = shadow.castMat;
+        this.shadowBaseCastOpacity = shadow.baseCastOpacity ?? 0.36;
         this.scene.add(shadow.castMesh);
         this.helpersToDispose.push(shadow.castGeo, shadow.castMat);
       }
@@ -3087,21 +3681,41 @@ export class Showcase3DModel {
 
     updateMaterialEmissive(this.baseMat, this.previewStatuses, tSec, hitFlashFrac);
 
-    if (this.modelRoot) {
-      this.modelRoot.position.set(0, 0, 0);
-      this.modelRoot.scale.setScalar(1);
-      this.modelRoot.rotation.set(rotX, this.yaw + statusPose.bodyRotY, rotZ);
-      this.modelRoot.updateMatrixWorld(true);
-      const box = this.poseBounds.setFromObject(this.modelRoot, true);
-      if (!box.isEmpty()) {
-        const { min, max } = box;
-        const scale = Math.min(1, 2.42 / (max.x - min.x), 2.02 / (max.y - min.y), 2.42 / (max.z - min.z));
-        this.modelRoot.scale.setScalar(scale);
-        this.modelRoot.position.set(
-          posX - (min.x + max.x) * 0.5 * scale,
-          posY - min.y * scale,
-          posZ - (min.z + max.z) * 0.5 * scale
-        );
+    if (this.modelRoot && this.stablePose) {
+      // Cached rest-pose scale and core anchor prevent wing flaps from bouncing or resizing in Showcase.
+      const sp = this.stablePose;
+      const scale = this.showcaseScale || 1;
+      const baseLift = getShowcaseLiftWorld(this.showcaseFlyingTier);
+      const hoverBob = (this.showcaseFlyingTier && !this.reduced && !this.showcaseHasNativeBob)
+        ? Math.sin(tSec * 1.9 + this.hoverPhase) * 0.032
+        : 0;
+      const liftY = baseLift + hoverBob;
+      const yaw = this.yaw + statusPose.bodyRotY;
+      const cosY = Math.cos(yaw);
+      const sinY = Math.sin(yaw);
+      const rCx = sp.anchorCx * cosY + sp.anchorCz * sinY;
+      const rCz = -sp.anchorCx * sinY + sp.anchorCz * cosY;
+
+      this.modelRoot.scale.setScalar(scale);
+      this.modelRoot.rotation.set(rotX, yaw, rotZ);
+      this.modelRoot.position.set(
+        posX - rCx * scale,
+        posY + liftY - sp.anchorMinY * scale,
+        posZ - rCz * scale
+      );
+      if (this.shadowMesh) {
+        const altFrac = this.showcaseFlyingTier ? clamp(liftY / 0.42, 0, 1.2) : 0;
+        const spread = 1 + altFrac * 0.24;
+        this.shadowMesh.scale.set(spread, spread, 1);
+        if (this.shadowMesh.material) {
+          this.shadowMesh.material.opacity = clamp(0.52 - altFrac * 0.17, 0.24, 0.52);
+        }
+        if (this.shadowCastMat) {
+          this.shadowCastMat.opacity = this.shadowBaseCastOpacity * clamp(1 - altFrac * 0.55, 0.28, 1);
+        }
+      }
+      if (this.statusVfx) {
+        this.statusVfx.group.position.set(posX, posY + liftY, posZ);
       }
     }
 
@@ -3155,6 +3769,9 @@ export class Showcase3DModel {
     this.scene = null;
     this.camera = null;
     this.modelRoot = null;
+    this.stablePose = null;
+    this.shadowMesh = null;
+    this.shadowCastMat = null;
     this.canvasEl = null;
     this.stageEl = null;
   }
