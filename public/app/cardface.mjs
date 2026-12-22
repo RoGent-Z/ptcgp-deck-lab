@@ -184,7 +184,12 @@ export function renderCardImgTag(card, className = 'cf-img', hiResOrOpts = false
   if (!urls.length) return '';
   const [primary, ...rest] = urls;
   const loadingAttr = eager ? ' fetchpriority="high"' : ' loading="lazy"';
-  return `<img class="${esc(resolvedClass)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}" alt="${esc(altText)}"${loadingAttr} decoding="async" referrerpolicy="no-referrer">`;
+  const cardIdAttr = card?.id ? ` data-card-id="${esc(card.id)}"` : '';
+  const cardTypeKey = card?.type === 'trainer'
+    ? 'trainer'
+    : (Array.isArray(card?.types) && card.types[0] ? String(card.types[0]).toLowerCase() : 'colorless');
+  const cardTypeAttr = ` data-fb-type="${esc(cardTypeKey)}"`;
+  return `<img class="${esc(resolvedClass)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}"${cardIdAttr}${cardTypeAttr} alt="${esc(altText)}"${loadingAttr} decoding="async" referrerpolicy="no-referrer">`;
 }
 
 export function renderEnergyToken(raw, size = 'md') {
@@ -798,7 +803,21 @@ export function bindCardImageFallback(root) {
       img.src = next;
     } else {
       img.hidden = true;
-      img.parentElement?.classList.add('is-img-failed');
+      const parent = img.parentElement;
+      parent?.classList.add('is-img-failed');
+      // If container lacks a built-in .cf-fallback (e.g. Inspector hero / battle slot / stadium), inject Swiss fallback face
+      if (parent && !parent.querySelector('.cf-fallback, .cardface-fallback')) {
+        const typeKey = img.dataset.fbType || 'trainer';
+        const t = resolveType(typeKey);
+        const cardName = img.alt || img.dataset.cardId || '';
+        const cardId = img.dataset.cardId || '';
+        const fb = document.createElement('div');
+        fb.className = 'cardface-fallback';
+        fb.setAttribute('role', 'img');
+        fb.setAttribute('aria-label', cardName);
+        fb.innerHTML = `<span class="cardface-fallback-badge" style="background:${t.color};color:${t.ink}">${esc(t.zh)}</span><strong class="cardface-fallback-name">${esc(cardName)}</strong>${cardId ? `<span class="cardface-fallback-id">${esc(cardId)}</span>` : ''}`;
+        parent.appendChild(fb);
+      }
     }
   }, true);
 }

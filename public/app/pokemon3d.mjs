@@ -2276,42 +2276,168 @@ const arenaLight = {
   hemiSky: 0xf5f9ff, hemiGround: 0x566a87, hemiInt: 0.72,
   keyColor: 0xfff8eb, keyInt: 2.38, keyPos: [4.0, 5.4, 2.8],
   rimColor: 0x7dd3fc, rimInt: 1.48, rimPos: [-4.0, 3.2, -3.4],
+  backRimColor: 0xffe8cc, backRimInt: 0.92,
   bounceColor: 0xffe2d6, bounceInt: 0.46, bouncePos: [0.4, -2.6, 2.5],
-  shadowColor: 0x0f172a, shadowOpacity: 0.36
+  shadowColor: 0x0f172a, shadowOpacity: 0.38
+};
+const trainingLight = {
+  ...arenaLight,
+  hemiSky: 0xf0f6ff, hemiGround: 0x475569, hemiInt: 0.74,
+  keyColor: 0xffffff, keyInt: 2.42, keyPos: [3.6, 5.8, 3.0],
+  rimColor: 0x93c5fd, rimInt: 1.54,
+  backRimColor: 0xe0f2fe, backRimInt: 0.94,
+  bounceColor: 0xe2e8f0, bounceInt: 0.48,
+  shadowColor: 0x0f172a, shadowOpacity: 0.37
+};
+const cityLight = {
+  ...arenaLight,
+  hemiSky: 0xf4f8ff, hemiGround: 0x7c5e4d, hemiInt: 0.74,
+  keyColor: 0xfff1d6, keyInt: 2.46, keyPos: [4.2, 5.4, 2.8],
+  rimColor: 0x60a5fa, rimInt: 1.46,
+  backRimColor: 0xfde68a, backRimInt: 0.90,
+  bounceColor: 0xfed7aa, bounceInt: 0.50,
+  shadowColor: 0x1e1b2e, shadowOpacity: 0.38
 };
 const sunlight = {
   hemiSky: 0xedf8ff, hemiGround: 0x3b7a4c, hemiInt: 0.76,
   keyColor: 0xfff0c4, keyInt: 2.48, keyPos: [4.2, 5.2, 2.6],
   rimColor: 0x93c5fd, rimInt: 1.38, rimPos: [-4.0, 3.2, -3.4],
-  bounceColor: 0xbbf7d0, bounceInt: 0.45, bouncePos: [0, -2.8, 2.2],
-  shadowColor: 0x082012, shadowOpacity: 0.38
+  backRimColor: 0xfef08a, backRimInt: 0.92,
+  bounceColor: 0x86efac, bounceInt: 0.56, bouncePos: [0, -2.8, 2.2],
+  shadowColor: 0x082012, shadowOpacity: 0.40
+};
+const trailLight = {
+  ...sunlight,
+  hemiSky: 0xe8f7ff, hemiGround: 0x2f6f46, hemiInt: 0.75,
+  keyColor: 0xffefc0, keyInt: 2.52, keyPos: [4.4, 5.4, 2.4],
+  rimColor: 0x7dd3fc, rimInt: 1.46,
+  backRimColor: 0xfde68a, backRimInt: 0.96,
+  bounceColor: 0x4ade80, bounceInt: 0.62,
+  shadowColor: 0x072315, shadowOpacity: 0.40
+};
+const forestLight = {
+  ...sunlight,
+  hemiSky: 0xdff5eb, hemiGround: 0x1f593b, hemiInt: 0.70,
+  keyColor: 0xffe8b0, keyInt: 2.46, keyPos: [3.8, 5.8, 2.2],
+  rimColor: 0x5eead4, rimInt: 1.54,
+  backRimColor: 0xfcd34d, backRimInt: 0.98,
+  bounceColor: 0x34d399, bounceInt: 0.68,
+  shadowColor: 0x051f14, shadowOpacity: 0.42
+};
+const craterLight = {
+  hemiSky: 0xdbeafe, hemiGround: 0x26354d, hemiInt: 0.64,
+  keyColor: 0xffe6a3, keyInt: 2.56, keyPos: [1.8, 6.4, 2.0],
+  rimColor: 0x38bdf8, rimInt: 1.82, rimPos: [-4.0, 3.0, -3.4],
+  backRimColor: 0x67e8f9, backRimInt: 1.04,
+  bounceColor: 0x64748b, bounceInt: 0.62, bouncePos: [0, -2.6, 2.2],
+  shadowColor: 0x071222, shadowOpacity: 0.44
+};
+const prismLight = {
+  ...craterLight,
+  hemiSky: 0xe0e7ff, hemiGround: 0x2c2e54, hemiInt: 0.66,
+  keyColor: 0xffebb8, keyInt: 2.52, keyPos: [1.6, 6.4, 2.2],
+  rimColor: 0x22d3ee, rimInt: 1.88,
+  backRimColor: 0xc084fc, backRimInt: 1.02,
+  bounceColor: 0x818cf8, bounceInt: 0.68,
+  shadowColor: 0x0b1026, shadowOpacity: 0.44
 };
 const neonLight = {
   hemiSky: 0xc4b5fd, hemiGround: 0x2e1b4d, hemiInt: 0.58,
   keyColor: 0xfff2dc, keyInt: 2.30, keyPos: [3.6, 5.4, 2.6],
   rimColor: 0x00e5ff, rimInt: 1.95, rimPos: [-3.8, 3.0, -3.2],
+  backRimColor: 0xf472b6, backRimInt: 0.98,
   bounceColor: 0xff2e63, bounceInt: 1.05, bouncePos: [2.4, -2.2, 2.0],
   shadowColor: 0x040610, shadowOpacity: 0.44
 };
+const arcadeLight = {
+  ...neonLight,
+  hemiSky: 0xd8b4fe, hemiGround: 0x1e1b4b, hemiInt: 0.60,
+  keyColor: 0xf5f3ff, keyInt: 2.36, keyPos: [3.2, 5.6, 2.8],
+  rimColor: 0x38bdf8, rimInt: 2.02,
+  backRimColor: 0xfb7185, backRimInt: 1.00,
+  bounceColor: 0xe879f9, bounceInt: 0.94,
+  shadowColor: 0x050714, shadowOpacity: 0.45
+};
 const oceanLight = {
-  hemiSky: 0xbae6fd, hemiGround: 0x1e3554, hemiInt: 0.62,
-  keyColor: 0xeef6ff, keyInt: 2.35, keyPos: [3.8, 5.6, 2.4],
-  rimColor: 0xfbbf24, rimInt: 1.50, rimPos: [-4.0, 3.2, -3.4],
+  hemiSky: 0xbae6fd, hemiGround: 0x1e3554, hemiInt: 0.64,
+  keyColor: 0xeef6ff, keyInt: 2.38, keyPos: [3.8, 5.6, 2.4],
+  rimColor: 0xfbbf24, rimInt: 1.52, rimPos: [-4.0, 3.2, -3.4],
+  backRimColor: 0x7dd3fc, backRimInt: 0.94,
   bounceColor: 0x38bdf8, bounceInt: 0.85, bouncePos: [0, -2.6, 2.4],
   shadowColor: 0x030914, shadowOpacity: 0.40
 };
+const templeLight = {
+  ...oceanLight,
+  hemiSky: 0x99f6e4, hemiGround: 0x13384a, hemiInt: 0.62,
+  keyColor: 0xdcfce7, keyInt: 2.32, keyPos: [2.4, 6.2, 2.2],
+  rimColor: 0x2dd4bf, rimInt: 1.78,
+  backRimColor: 0x67e8f9, backRimInt: 1.00,
+  bounceColor: 0x0ea5e9, bounceInt: 0.88,
+  shadowColor: 0x02121a, shadowOpacity: 0.44
+};
 const lanternLight = {
   ...arenaLight, keyColor: 0xffedd0, rimColor: 0xffb156, rimInt: 1.72,
-  bounceColor: 0xffb674, bounceInt: 0.62, shadowColor: 0x302031
+  backRimColor: 0xfcd34d, backRimInt: 0.94,
+  bounceColor: 0xffb674, bounceInt: 0.62, shadowColor: 0x302031, shadowOpacity: 0.40
+};
+const barrierLight = {
+  ...lanternLight,
+  hemiSky: 0xddd6fe, hemiGround: 0x2e1f47, hemiInt: 0.64,
+  keyColor: 0xfef3c7, keyInt: 2.34,
+  rimColor: 0xa78bfa, rimInt: 1.82,
+  backRimColor: 0xfbbf24, backRimInt: 0.96,
+  bounceColor: 0x818cf8, bounceInt: 0.66,
+  shadowColor: 0x1a102e, shadowOpacity: 0.43
+};
+const antiquityLight = {
+  ...lanternLight,
+  hemiSky: 0xfef3c7, hemiGround: 0x6b4b32, hemiInt: 0.72,
+  keyColor: 0xffe4b5, keyInt: 2.48, keyPos: [4.2, 5.2, 2.6],
+  rimColor: 0xf59e0b, rimInt: 1.66,
+  backRimColor: 0xfde68a, backRimInt: 0.96,
+  bounceColor: 0xfdba74, bounceInt: 0.64,
+  shadowColor: 0x291a0e, shadowOpacity: 0.42
+};
+const stationLight = {
+  ...lanternLight,
+  hemiSky: 0xcbd5e1, hemiGround: 0x334155, hemiInt: 0.64,
+  keyColor: 0xffe7c2, keyInt: 2.28, keyPos: [3.4, 5.2, 2.6],
+  rimColor: 0xfb923c, rimInt: 1.76,
+  backRimColor: 0x94a3b8, backRimInt: 0.94,
+  bounceColor: 0x64748b, bounceInt: 0.56,
+  shadowColor: 0x0f172a, shadowOpacity: 0.43
+};
+const nurseryLight = {
+  ...lanternLight,
+  hemiSky: 0xfffbeb, hemiGround: 0x8a6d5c, hemiInt: 0.78,
+  keyColor: 0xfff5e0, keyInt: 2.36, keyPos: [3.8, 5.6, 3.0],
+  rimColor: 0xfda4af, rimInt: 1.48,
+  backRimColor: 0xfef08a, backRimInt: 0.88,
+  bounceColor: 0xfde68a, bounceInt: 0.56,
+  shadowColor: 0x312028, shadowOpacity: 0.35
 };
 
 // Reflect the environment on the pieces, without changing their materials.
 const THEME_LIGHT_PALETTES = {
-  swiss: arenaLight, training: arenaLight, city: arenaLight,
-  plains: sunlight, trail: sunlight, forest: sunlight,
-  barrier: lanternLight, antiquity: lanternLight, station: lanternLight, nursery: lanternLight,
-  prism: lanternLight, plaza: neonLight, arcade: neonLight,
-  shore: oceanLight, crater: sunlight, temple: oceanLight
+  swiss: arenaLight,
+  training: trainingLight,
+  city: cityLight,
+  plains: sunlight,
+  trail: trailLight,
+  forest: forestLight,
+  park: trailLight,
+  barrier: barrierLight,
+  antiquity: antiquityLight,
+  station: stationLight,
+  nursery: nurseryLight,
+  prism: prismLight,
+  rainbow: prismLight,
+  cave: craterLight,
+  plaza: neonLight,
+  arcade: arcadeLight,
+  shore: oceanLight,
+  crater: craterLight,
+  temple: templeLight
 };
 
 function createStudioEnvMap(THREE, renderer) {
@@ -2366,8 +2492,8 @@ function createSoftShadowTexture(THREE) {
   const ctx = cv.getContext('2d');
   if (!ctx) return null;
   const grad = ctx.createRadialGradient(64, 64, 6, 64, 64, 60);
-  grad.addColorStop(0, 'rgba(10, 14, 24, 0.52)');
-  grad.addColorStop(0.52, 'rgba(10, 14, 24, 0.24)');
+  grad.addColorStop(0, 'rgba(10, 14, 24, 0.60)');
+  grad.addColorStop(0.52, 'rgba(10, 14, 24, 0.28)');
   grad.addColorStop(1, 'rgba(10, 14, 24, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 128, 128);
@@ -2394,11 +2520,18 @@ function applyThemeLights(rig, theme = 'swiss', shadowHelper = null) {
     rig.rim.intensity = pal.rimInt;
     rig.rim.position.set(pal.rimPos[0], pal.rimPos[1], pal.rimPos[2]);
   }
+  if (rig.backRim) {
+    rig.backRim.color.setHex(pal.backRimColor ?? pal.rimColor);
+    rig.backRim.intensity = pal.backRimInt ?? 0.92;
+  }
   if (rig.bounce) {
     rig.bounce.color.setHex(pal.bounceColor);
     rig.bounce.intensity = pal.bounceInt;
     rig.bounce.position.set(pal.bouncePos[0], pal.bouncePos[1], pal.bouncePos[2]);
   }
+  rig.baseKeyInt = pal.keyInt;
+  rig.baseRimInt = pal.rimInt;
+  rig.baseBackRimInt = pal.backRimInt ?? 0.92;
   if (shadowHelper && shadowHelper.castMat) {
     shadowHelper.castMat.color.setHex(pal.shadowColor);
     shadowHelper.baseCastOpacity = pal.shadowOpacity;
@@ -2406,7 +2539,7 @@ function applyThemeLights(rig, theme = 'swiss', shadowHelper = null) {
   }
 }
 
-function addStudioLights(THREE, scene, theme = 'swiss', { overheadShadow = false } = {}) {
+function addStudioLights(THREE, scene, theme = 'swiss', { overheadShadow = false, side = 'ai' } = {}) {
   const hemi = new THREE.HemisphereLight(0xf4f8ff, 0x475569, 0.85);
   scene.add(hemi);
 
@@ -2451,7 +2584,22 @@ function addStudioLights(THREE, scene, theme = 'swiss', { overheadShadow = false
   bounce.position.set(0.4, -2.6, 2.5);
   scene.add(bounce);
 
-  const rig = { hemi, key, rim, bounce, shadowLight: overheadShadow ? shadowSource : null };
+  // Dedicated sculpted back-rim separation light for rear-facing player Pokémon (Math.PI)
+  // so ears, flames, tails, and wings carve out crisply without brightening matte white cards.
+  let backRim = null;
+  if (side === 'player') {
+    backRim = new THREE.DirectionalLight(0xffe8cc, 0.92);
+    backRim.position.set(3.4, 2.8, -3.6);
+    scene.add(backRim);
+  }
+
+  const rig = {
+    hemi, key, rim, backRim, bounce,
+    shadowLight: overheadShadow ? shadowSource : null,
+    baseKeyInt: 2.38,
+    baseRimInt: 1.48,
+    baseBackRimInt: 0.92
+  };
   applyThemeLights(rig, theme);
   return rig;
 }
@@ -2463,7 +2611,7 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCa
     map: tex,
     color: 0xffffff,
     transparent: true,
-    opacity: 0.52,
+    opacity: 0.58,
     depthWrite: false
   });
   const mesh = new THREE.Mesh(geo, mat);
@@ -2495,18 +2643,18 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCa
     discMat = new THREE.MeshBasicMaterial({
       color: 0x0f172a,
       transparent: true,
-      opacity: 0.14,
+      opacity: 0.18,
       depthWrite: false
     });
     discMesh = new THREE.Mesh(discGeo, discMat);
     discMesh.rotation.x = -Math.PI * 0.5;
     discMesh.position.set(0, -0.0025, 0);
 
-    ringGeo = new THREE.RingGeometry(0.84, 1.0, 36);
+    ringGeo = new THREE.RingGeometry(0.89, 1.0, 36);
     ringMat = new THREE.MeshBasicMaterial({
       color: ringColor,
       transparent: true,
-      opacity: 0.68,
+      opacity: 0.72,
       side: THREE.DoubleSide,
       depthWrite: false
     });
@@ -2564,9 +2712,13 @@ export class Battlefield3DModels {
     this._pendingAuras = null;
     this._lastSlotCoordsMap = {};
     this.cameraImpact = null;
+    this.keyLightPulse = null;
     this.hitStopUntilMs = 0;
     this.hitStopFrozenMs = 0;
     this._lastCamState = { zoom: 1, kickX: 0, kickY: 0, hitStop: false };
+    this._shadersWarmed = false;
+    this.idleThrottled = false;
+    this._idleSkipToggle = false;
 
     this.destroyed = false;
     this.paused = false;
@@ -2656,6 +2808,82 @@ export class Battlefield3DModels {
     } else if (!this.destroyed && this.renderer) {
       this.lastFrameMs = 0;
       this._scheduleFrame();
+    }
+  }
+
+  /**
+   * Modal-only idle cadence guard: when true and no active combat/micro-physics
+   * animation is running, skip every other render tick (~30fps).
+   */
+  setIdleThrottle(throttled) {
+    this.idleThrottled = Boolean(throttled);
+    if (!this.idleThrottled) {
+      this._idleSkipToggle = false;
+      if (!this.destroyed && !this.paused && this.renderer) {
+        this._scheduleFrame();
+      }
+    }
+  }
+
+  /**
+   * Turn-0 WebGL shader/material warmup so mid-turn promotions avoid first-compile frame hitches.
+   */
+  warmupShaders() {
+    if (this.destroyed || !this.renderer || !this.camera || !this.bundle?.THREE) return false;
+    const { THREE } = this.bundle;
+    try {
+      for (const entry of this.slots.values()) {
+        if (entry.ready && entry.scene) {
+          this.renderer.compile(entry.scene, this.camera);
+        }
+      }
+      if (!this._shadersWarmed) {
+        this._shadersWarmed = true;
+        const dummyScene = new THREE.Scene();
+        if (this.envBundle?.envMap) dummyScene.environment = this.envBundle.envMap;
+        addStudioLights(THREE, dummyScene, this.theme, { overheadShadow: true, side: 'player' });
+
+        const px = new Uint8Array([255, 255, 255, 255]);
+        const dummyTex = new THREE.DataTexture(px, 1, 1);
+        dummyTex.needsUpdate = true;
+
+        const boxGeo = new THREE.BoxGeometry(0.1, 0.1, 0.1);
+        const stdMat = new THREE.MeshStandardMaterial({
+          map: dummyTex,
+          roughnessMap: dummyTex,
+          bumpMap: dummyTex,
+          bumpScale: 0.05,
+          alphaTest: 0.1,
+          roughness: 0.76,
+          metalness: 0.08,
+          envMapIntensity: 0.76,
+          side: THREE.DoubleSide
+        });
+        const stdMesh = new THREE.Mesh(boxGeo, stdMat);
+        stdMesh.castShadow = true;
+        stdMesh.receiveShadow = true;
+        dummyScene.add(stdMesh);
+
+        const basicMat = new THREE.MeshBasicMaterial({ map: dummyTex, transparent: true, opacity: 0.8, side: THREE.DoubleSide });
+        const basicMesh = new THREE.Mesh(boxGeo, basicMat);
+        dummyScene.add(basicMesh);
+
+        const shadowMat = new THREE.ShadowMaterial({ opacity: 0.35, transparent: true, depthWrite: false });
+        const shadowMesh = new THREE.Mesh(boxGeo, shadowMat);
+        shadowMesh.receiveShadow = true;
+        dummyScene.add(shadowMesh);
+
+        this.renderer.compile(dummyScene, this.camera);
+
+        boxGeo.dispose();
+        stdMat.dispose();
+        basicMat.dispose();
+        shadowMat.dispose();
+        dummyTex.dispose();
+      }
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -2804,6 +3032,9 @@ export class Battlefield3DModels {
     entry.hitProcedural = false;
     entry.faintStartMs = 0;
     entry.faintProcedural = false;
+    entry.dropBounceStartMs = 0;
+    entry.dropBounceAmp = 1;
+    entry.readyHopStartMs = 0;
     if (entry.cobblemonAnim) {
       entry.cobblemonAnim.faintState = null;
       entry.cobblemonAnim.overlay = null;
@@ -2907,7 +3138,12 @@ export class Battlefield3DModels {
         hitStartMs: 0,
         hitProcedural: false,
         faintStartMs: 0,
-        faintProcedural: false
+        faintProcedural: false,
+        dropBounceStartMs: 0,
+        dropBounceDurMs: 220,
+        dropBounceAmp: 1,
+        readyHopStartMs: 0,
+        readyHopDurMs: 240
       };
       this.slots.set(key, entry);
       this._loadSlotModel(entry, cobSpec);
@@ -2940,7 +3176,7 @@ export class Battlefield3DModels {
       if (cobData) {
         const scene = new THREE.Scene();
         if (this.envBundle?.envMap) scene.environment = this.envBundle.envMap;
-        const lightRig = addStudioLights(THREE, scene, this.theme, { overheadShadow: true });
+        const lightRig = addStudioLights(THREE, scene, this.theme, { overheadShadow: true, side: current.side });
 
         const {
           root, animState, baseMat, disposables, shadowRadius, modelHeight,
@@ -2986,6 +3222,11 @@ export class Battlefield3DModels {
         current.disposables = disposables;
         current.shadowHelper = shadowHelper;
         current.ready = true;
+        if (!this.reduced) {
+          current.dropBounceStartMs = nowMs();
+          current.dropBounceDurMs = 220;
+          current.dropBounceAmp = 0.65;
+        }
 
         if (current.socketEl && current.socketEl.isConnected) {
           current.socketEl.classList.add('has-glb-model');
@@ -3134,9 +3375,50 @@ export class Battlefield3DModels {
     return { peakZoom, kickX: nx * kickMag, kickY: ny * kickMag, durationMs: dur };
   }
 
-  triggerHitStop(durationMs = 68, { fast = false } = {}) {
+  triggerDropBounce(side, role = 'active', uid = '') {
+    if (this.destroyed || this.reduced) return false;
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (!entry) return false;
+    if (uid && entry.uid && entry.uid !== uid) return false;
+    entry.dropBounceStartMs = nowMs();
+    entry.dropBounceDurMs = 220;
+    entry.dropBounceAmp = 1;
+    if (!this.paused) this._scheduleFrame();
+    return true;
+  }
+
+  triggerReadyHop(side, role = 'active', uid = '') {
+    if (this.destroyed || this.reduced) return false;
+    const key = `${normalizeSide(side)}:${normalizeRole(role)}`;
+    const entry = this.slots.get(key);
+    if (!entry) return false;
+    if (uid && entry.uid && entry.uid !== uid) return false;
+    entry.readyHopStartMs = nowMs();
+    entry.readyHopDurMs = 240;
+    if (!this.paused) this._scheduleFrame();
+    return true;
+  }
+
+  triggerKeyLightPulse(intensity = 0.35, durationMs = 240) {
+    if (this.destroyed || this.reduced) return false;
+    const rawInt = Number(intensity);
+    if (Number.isFinite(rawInt) && rawInt <= 0) return false;
+    const pulseInt = clamp(Number.isFinite(rawInt) ? rawInt : 0.35, 0.05, 1.0);
+    const dur = clamp(Number(durationMs) || 240, 80, 600);
+    this.keyLightPulse = {
+      startMs: nowMs(),
+      durationMs: dur,
+      intensity: pulseInt
+    };
+    if (!this.paused) this._scheduleFrame();
+    return { intensity: pulseInt, durationMs: dur };
+  }
+
+  triggerHitStop(durationMs = 64, { fast = false, maxMs = 90 } = {}) {
     if (this.destroyed || this.reduced || fast) return false;
-    const dur = clamp(Number(durationMs) || 68, 25, 100);
+    const upper = clamp(Number(maxMs) || 90, 25, 140);
+    const dur = clamp(Number(durationMs) || 64, 25, upper);
     const now = nowMs();
     if (this.hitStopUntilMs <= now) {
       this.hitStopFrozenMs = now;
@@ -3163,12 +3445,38 @@ export class Battlefield3DModels {
     this.rafId = requestAnimationFrame((ts) => this._frame(ts));
   }
 
+  _hasActiveCombatMotion(tMs) {
+    if (this.cameraImpact || this.keyLightPulse || this.hitStopUntilMs > tMs) return true;
+    for (const entry of this.slots.values()) {
+      if (
+        entry.lungeStartMs > 0 ||
+        entry.hitStartMs > 0 ||
+        entry.faintStartMs > 0 ||
+        entry.dropBounceStartMs > 0 ||
+        entry.readyHopStartMs > 0
+      ) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   _frame(ts) {
     this.rafId = 0;
     if (this.destroyed || this.paused || !this.renderer || !this.canvasEl) return;
     if (!this.canvasEl.isConnected) return;
 
     const tMs = typeof ts === 'number' ? ts : nowMs();
+    if (this.idleThrottled && !this._hasActiveCombatMotion(tMs)) {
+      this._idleSkipToggle = !this._idleSkipToggle;
+      if (this._idleSkipToggle) {
+        this._scheduleFrame();
+        return;
+      }
+    } else {
+      this._idleSkipToggle = false;
+    }
+
     const dt = this.lastFrameMs ? clamp((tMs - this.lastFrameMs) / 1000, 0, 0.05) : 0.016;
     this.lastFrameMs = tMs;
 
@@ -3228,6 +3536,22 @@ export class Battlefield3DModels {
     }
     this._lastCamState = { zoom: camZoom, kickX: camKickX, kickY: camKickY, hitStop: inHitStop };
 
+    // Brief key/rim light pulse on 120+ / KO blows
+    let lightPulseAmt = 0;
+    if (this.keyLightPulse && !this.reduced) {
+      const kp = this.keyLightPulse;
+      const elapsed = tMs - kp.startMs;
+      if (elapsed >= 0 && elapsed < kp.durationMs) {
+        const p = elapsed / kp.durationMs;
+        const env = p < 0.18
+          ? Math.sin((p / 0.18) * Math.PI * 0.5)
+          : Math.exp(-((p - 0.18) / 0.82) * 3.8);
+        lightPulseAmt = kp.intensity * env;
+      } else if (elapsed >= kp.durationMs) {
+        this.keyLightPulse = null;
+      }
+    }
+
     // Sort back-to-front so closer foreground models (Player Active/Bench) draw over distant slots.
     const drawList = [];
     for (const entry of this.slots.values()) {
@@ -3281,6 +3605,9 @@ export class Battlefield3DModels {
       let rotY = baseRotY + statusPose.bodyRotY;
       let rotZ = statusPose.bodyRotZ;
       let scaleY = 1;
+      let scaleXZ = 1;
+      let microLiftPx = 0;
+      let microDropWorld = 0;
 
       const hasNativeIdle = Boolean(entry.cobblemonAnim && entry.cobblemonAnim.anims.idle.length > 0);
       if (!this.reduced && !hasNativeIdle && !entry.faintStartMs) {
@@ -3289,35 +3616,97 @@ export class Battlefield3DModels {
         posY += Math.max(0, wave) * 0.028;
       }
 
-      // Attack Lunge (with wind-up -> strike procedural fallback if clip missing)
+      // 220ms physical squash-and-stretch drop bounce (visual child only, zero shadow/anchor shift)
+      if (entry.dropBounceStartMs > 0) {
+        const bDur = entry.dropBounceDurMs || 220;
+        const elapsed = poseMs - entry.dropBounceStartMs;
+        if (elapsed >= 0 && elapsed < bDur) {
+          const p = elapsed / bDur;
+          const amp = Number.isFinite(entry.dropBounceAmp) ? entry.dropBounceAmp : 1;
+          let targetSy;
+          if (p < 0.25) {
+            const u = p / 0.25;
+            targetSy = lerp(1.18, 0.88, u * u);
+            microDropWorld += lerp(0.14, 0, u * u) * amp;
+          } else if (p < 0.65) {
+            const u = (p - 0.25) / 0.40;
+            const ease = 1 - Math.pow(1 - u, 3);
+            targetSy = lerp(0.88, 1.04, ease);
+          } else {
+            const u = (p - 0.65) / 0.35;
+            const ease = 1 - Math.pow(1 - u, 2);
+            targetSy = lerp(1.04, 1.0, ease);
+          }
+          const blendedSy = 1 + (targetSy - 1) * amp;
+          scaleY *= blendedSy;
+          scaleXZ *= 1 / Math.sqrt(Math.max(0.55, blendedSy));
+        } else if (elapsed >= bDur) {
+          entry.dropBounceStartMs = 0;
+        }
+      }
+
+      // Crisp +8px ready hop when Energy unlocks a move (zero shadow/anchor shift)
+      if (entry.readyHopStartMs > 0) {
+        const hopDur = entry.readyHopDurMs || 240;
+        const elapsed = poseMs - entry.readyHopStartMs;
+        if (elapsed >= 0 && elapsed < hopDur) {
+          const p = elapsed / hopDur;
+          const arc = Math.sin(p * Math.PI);
+          microLiftPx += arc * 8;
+          const hopSy = 1 + arc * 0.055;
+          scaleY *= hopSy;
+          scaleXZ *= 1 / Math.sqrt(hopSy);
+        } else if (elapsed >= hopDur) {
+          entry.readyHopStartMs = 0;
+        }
+      }
+
+      // Attack Lunge (with 60ms anticipation charge dip + wind-up -> strike procedural fallback)
       if (entry.lungeStartMs > 0) {
         const dur = entry.lungeDurMs || (entry.lungeProcedural ? 440 : 380);
         const elapsed = poseMs - entry.lungeStartMs;
         if (elapsed >= 0 && elapsed < dur) {
-          const p = elapsed / dur;
           const dirZ = isAi ? 1 : -1;
-          if (entry.lungeProcedural) {
-            if (p < 0.28) {
-              const w = p / 0.28;
-              posZ -= dirZ * w * 0.22;
-              rotX -= dirZ * w * 0.16;
-            } else if (p < 0.62) {
-              const s = (p - 0.28) / 0.34;
-              const thrust = Math.sin(s * Math.PI * 0.5);
-              posZ += dirZ * lerp(-0.22, 0.78, thrust);
-              posY += Math.sin(s * Math.PI) * 0.28;
-              rotX += dirZ * lerp(-0.16, 0.28, thrust);
-            } else {
-              const r = (p - 0.62) / 0.38;
-              posZ += dirZ * lerp(0.78, 0, r);
-              rotX += dirZ * lerp(0.28, 0, r);
-            }
+          const chargeMs = dur > 180 ? 60 : 0;
+          if (chargeMs > 0 && elapsed < chargeMs) {
+            const u = elapsed / chargeMs;
+            const dip = Math.sin(u * Math.PI * 0.5);
+            const dipSy = 1 - 0.08 * dip;
+            scaleY *= dipSy;
+            scaleXZ *= 1 / Math.sqrt(dipSy);
+            posZ -= dirZ * 0.11 * dip;
+            rotX -= dirZ * 0.07 * dip;
           } else {
-            const thrust = p < 0.42 ? (p / 0.42) : (1 - (p - 0.42) / 0.58);
-            const smoothThrust = Math.sin(clamp(thrust, 0, 1) * Math.PI * 0.5);
-            posZ += dirZ * smoothThrust * 0.68;
-            posY += Math.sin(p * Math.PI) * 0.26;
-            rotX += dirZ * smoothThrust * 0.14;
+            const p = (elapsed - chargeMs) / Math.max(120, dur - chargeMs);
+            if (p < 0.14 && chargeMs > 0) {
+              const release = 1 - p / 0.14;
+              const dipSy = 1 - 0.08 * release;
+              scaleY *= dipSy;
+              scaleXZ *= 1 / Math.sqrt(dipSy);
+            }
+            if (entry.lungeProcedural) {
+              if (p < 0.24) {
+                const w = p / 0.24;
+                posZ -= dirZ * lerp(0.11, 0.22, w);
+                rotX -= dirZ * lerp(0.07, 0.16, w);
+              } else if (p < 0.60) {
+                const s = (p - 0.24) / 0.36;
+                const thrust = Math.sin(s * Math.PI * 0.5);
+                posZ += dirZ * lerp(-0.22, 0.78, thrust);
+                posY += Math.sin(s * Math.PI) * 0.28;
+                rotX += dirZ * lerp(-0.16, 0.28, thrust);
+              } else {
+                const r = (p - 0.60) / 0.40;
+                posZ += dirZ * lerp(0.78, 0, r);
+                rotX += dirZ * lerp(0.28, 0, r);
+              }
+            } else {
+              const thrust = p < 0.42 ? (p / 0.42) : (1 - (p - 0.42) / 0.58);
+              const smoothThrust = Math.sin(clamp(thrust, 0, 1) * Math.PI * 0.5);
+              posZ += dirZ * lerp(-0.11, 0.68, smoothThrust);
+              posY += Math.sin(p * Math.PI) * 0.26;
+              rotX += dirZ * lerp(-0.07, 0.14, smoothThrust);
+            }
           }
         } else if (elapsed >= dur) {
           entry.lungeStartMs = 0;
@@ -3449,13 +3838,21 @@ export class Battlefield3DModels {
       entry.flyingLiftPx = activeLiftPx;
 
       const clampedPosX = clamp(posX, (-cardW * 0.38) / zoom, (cardW * 0.38) / zoom);
-      const lungeHitOffsetY = posY - posZ * 0.38;
+      const lungeHitOffsetY = posY - posZ * 0.38 + microDropWorld + microLiftPx / zoom;
       const totalLiftWorld = activeLiftPx / zoom + lungeHitOffsetY;
 
-      // Apply pose and airborne lift directly to entry.root; camera & shadow remain rock-steady.
+      // Apply pose, micro-physics and airborne lift directly to entry.root; camera & shadow remain rock-steady.
       entry.root.rotation.set(rotX + 0.23, rotY, rotZ);
-      entry.root.scale.set(1, scaleY, 1);
+      entry.root.scale.set(scaleXZ, scaleY, scaleXZ);
       entry.root.position.set(clampedPosX, totalLiftWorld, 0);
+
+      // Apply brief key/rim light pulse on 120+ / KO blows (and cleanly restore base intensities)
+      if (entry.lightRig) {
+        const rig = entry.lightRig;
+        if (rig.key) rig.key.intensity = (rig.baseKeyInt ?? 2.38) * (1 + lightPulseAmt);
+        if (rig.rim) rig.rim.intensity = (rig.baseRimInt ?? 1.48) * (1 + lightPulseAmt * 1.15);
+        if (rig.backRim) rig.backRim.intensity = (rig.baseBackRimInt ?? 0.92) * (1 + lightPulseAmt * 1.1);
+      }
 
       const effZoom = zoom * camZoom;
       const dispCenterX = cssW * 0.5 + (cardCenterX - cssW * 0.5) * camZoom + camKickX;
@@ -3508,19 +3905,23 @@ export class Battlefield3DModels {
       const radius = shadow.geometry.parameters.radius;
       const altitudeRatio = isFlying ? clamp(Math.max(0, activeLiftPx) / Math.max(24, refCardH * 0.28), 0, 1.5) : 0;
       const shadowSpread = 1 + altitudeRatio * 0.26;
-      const baseFootprint = Math.min((sp.coreW > 0.15 ? sp.coreW * 0.48 : w * 0.42), 0.95);
+      const cardFootprint = cardW / Math.max(1, zoom);
+      const coreFootprint = sp.coreW > 0.15 ? sp.coreW * 0.48 : Math.min(w * 0.42, 0.56);
+      const baseFootprint = Math.min(coreFootprint, cardFootprint * 0.48, 0.56);
       shadow.scale.set((baseFootprint * shadowSpread) / radius, (baseFootprint * 0.72 * shadowSpread) / radius, 1);
       if (shadow.material) {
-        shadow.material.opacity = clamp(0.52 - altitudeRatio * 0.17, 0.24, 0.52);
+        shadow.material.opacity = clamp(0.58 - altitudeRatio * 0.18, 0.26, 0.58);
       }
       if (entry.shadowHelper.ringMesh || entry.shadowHelper.discMesh) {
-        const pedestalR = Math.max(0.28, baseFootprint * 1.18);
+        const maxPedestalR = Math.min(cardFootprint * 0.48, coreFootprint, 0.56);
+        const minPedestalR = Math.min(0.24, cardFootprint * 0.42);
+        const pedestalR = Math.max(minPedestalR, maxPedestalR);
         if (entry.shadowHelper.discMesh) {
           entry.shadowHelper.discMesh.position.set(sp.anchorCx, sp.anchorMinY - 0.0025, 0);
           entry.shadowHelper.discMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
           entry.shadowHelper.discMesh.scale.set(pedestalR, pedestalR * 0.72, 1);
           if (entry.shadowHelper.discMat) {
-            entry.shadowHelper.discMat.opacity = clamp(0.14 - altitudeRatio * 0.06, 0.06, 0.14);
+            entry.shadowHelper.discMat.opacity = clamp(0.18 - altitudeRatio * 0.08, 0.07, 0.18);
           }
         }
         if (entry.shadowHelper.ringMesh) {
@@ -3528,7 +3929,7 @@ export class Battlefield3DModels {
           entry.shadowHelper.ringMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
           entry.shadowHelper.ringMesh.scale.set(pedestalR, pedestalR * 0.72, 1);
           if (entry.shadowHelper.ringMat) {
-            entry.shadowHelper.ringMat.opacity = clamp(0.68 - altitudeRatio * 0.28, 0.30, 0.68);
+            entry.shadowHelper.ringMat.opacity = clamp(0.72 - altitudeRatio * 0.28, 0.32, 0.72);
           }
         }
       }
@@ -3639,8 +4040,11 @@ export class Battlefield3DModels {
     this._pendingAuras = null;
     this._lastSlotCoordsMap = {};
     this.cameraImpact = null;
+    this.keyLightPulse = null;
     this.hitStopUntilMs = 0;
     this.hitStopFrozenMs = 0;
+    this.idleThrottled = false;
+    this._idleSkipToggle = false;
     this._lastCamState = { zoom: 1, kickX: 0, kickY: 0, hitStop: false };
 
     for (const entry of this.slots.values()) {

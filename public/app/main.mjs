@@ -120,6 +120,7 @@ import {
   prefersReducedMotion
 } from './play-cutin.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
+import * as sfx from './sfx.mjs';
 import {
   buildAccountModal,
   buildCardDetailModal,
@@ -544,8 +545,177 @@ let resultModalTimer = null;
 let lastPaceMeta = null;
 let aiPassiveStreak = 0;
 let playPointerOverCard = false;
+let battleGen = 0;
+let playCommitGateTimer = null;
+let playCommitGateActive = false;
+let playStatsByKey = new Map();
+let playLastFinisher = null;
+let cryIndexMap = null;
+let cryIndexLoading = false;
+let warmed3DShaders = false;
+let lastInspHeroSrc = '';
+let lastInspHeroGen = 0;
+
+function safeSfx(fn, ...args) {
+  try {
+    const f = sfx?.[fn];
+    if (typeof f === 'function') f(...args);
+  } catch {}
+}
+
+function loadCryIndex() {
+  if (cryIndexMap || cryIndexLoading || typeof fetch !== 'function') return;
+  cryIndexLoading = true;
+  fetch('assets/cries/index.json')
+    .then((res) => (res.ok ? res.json() : {}))
+    .then((json) => { cryIndexMap = (json && typeof json === 'object') ? json : {}; })
+    .catch(() => { cryIndexMap = {}; })
+    .finally(() => { cryIndexLoading = false; });
+}
+
+function resolveCryDex(cardOrName) {
+  if (!cardOrName) return 0;
+  if (typeof cardOrName === 'number' && Number.isFinite(cardOrName) && cardOrName > 0) return Math.round(cardOrName);
+  const slug = getPokemonSpriteSlug(cardOrName, state.spriteMap);
+  if (!slug) return 0;
+  const dex = cryIndexMap?.[slug];
+  return Number.isFinite(Number(dex)) && Number(dex) > 0 ? Number(dex) : 0;
+}
+
+function clearCommitGate() {
+  if (playCommitGateTimer) {
+    clearTimeout(playCommitGateTimer);
+    playCommitGateTimer = null;
+  }
+  playCommitGateActive = false;
+}
+
+function computeLowHpAuras(session) {
+  const out = [];
+  if (!session?.board || !battlefield3dModels) return out;
+  for (const side of [0, 1]) {
+    const row = session.board[side];
+    if (!Array.isArray(row)) continue;
+    for (let slot = 0; slot < Math.min(4, row.length); slot++) {
+      const sl = row[slot];
+      if (!sl?.occ || !sl.maxHp || sl.hp <= 0) continue;
+      const ratio = sl.hp / Math.max(1, sl.maxHp);
+      if (ratio > 0.25) continue;
+      const role = slot > 0 ? `bench-${slot - 1}` : 'active';
+      const wi = battlefield3dModels.getSlotWorldInfo?.(side === 1 ? 'ai' : 'player', role);
+      if (!wi?.valid) continue;
+      out.push({ x: wi.screenX, y: wi.feetY ?? wi.screenY, r: Math.max(24, (wi.bodyWidthPx || 72) * 0.56), ratio });
+    }
+  }
+  return out;
+}
+
+function computeToolGlints(session) {
+  const out = [];
+  if (!session?.board || !battlefield3dModels) return out;
+  for (const side of [0, 1]) {
+    const row = session.board[side];
+    if (!Array.isArray(row)) continue;
+    for (let slot = 0; slot < Math.min(4, row.length); slot++) {
+      const sl = row[slot];
+      if (!sl?.occ || sl.hp <= 0) continue;
+      const tName = sl.toolName1 || sl.toolName2 || '';
+      if (!tName && !sl.tool && !sl.tool2) continue;
+      const role = slot > 0 ? `bench-${slot - 1}` : 'active';
+      const wi = battlefield3dModels.getSlotWorldInfo?.(side === 1 ? 'ai' : 'player', role);
+      if (!wi?.valid) continue;
+      out.push({
+        x: wi.screenX,
+        y: wi.screenY,
+        r: Math.max(18, (wi.bodyWidthPx || 68) * 0.42),
+        kind: tName.includes('記憶燈泡') ? 'memory' : 'tool'
+      });
+    }
+  }
+  return out;
+}
+
+function recordMatchMvpEvents(session, prevFxId) {
+  if (!session || !Array.isArray(session.fxQueue)) return;
+  for (const ev of session.fxQueue) {
+    if (!ev || ev.id <= prevFxId) continue;
+    if (ev.kind === 'attack' || (ev.kind === 'ability' && Number(ev.damage) > 0)) {
+      const side = Number(ev.attackerSide ?? ev.side ?? 0);
+      const name = String(ev.attackerName || ev.monName || '');
+      if (!name) continue;
+      const key = `${side}:${name}`;
+      const rec = playStatsByKey.get(key) || { side, name, dmg: 0, kos: 0 };
+      const dmg = Math.max(0, Math.round(Number(ev.damage) || 0));
+      rec.dmg += dmg;
+      if (ev.isKo) {
+        rec.kos += 1;
+        playLastFinisher = { side, name, dmg };
+      }
+      playStatsByKey.set(key, rec);
+    }
+  }
+}
+
+function computeMvpBadgeText(session) {
+  const winner = session?.winner;
+  const preferredSide = (winner === 0 || winner === 1) ? winner : null;
+  let best = null;
+  for (const rec of playStatsByKey.values()) {
+    if (preferredSide !== null && rec.side !== preferredSide) continue;
+    if (!best || rec.kos > best.kos || (rec.kos === best.kos && rec.dmg > best.dmg)) {
+      best = rec;
+    }
+  }
+  if (best && best.dmg > 0) {
+    return `MVP：${best.name} · ${best.dmg} 傷${best.kos > 0 ? ` · ${best.kos} 擊倒` : ''}`;
+  }
+  if (playLastFinisher?.name) {
+    return `決勝：${playLastFinisher.name}`;
+  }
+  return '';
+}
+
+function doubleBufferInspectorHero(rootEl) {
+  const img = rootEl?.querySelector?.('.play-insp-img');
+  if (!img) return;
+  const nextSrc = img.getAttribute('src') || '';
+  if (!nextSrc) return;
+  if (!lastInspHeroSrc || lastInspHeroSrc === nextSrc || (img.complete && img.naturalWidth > 0)) {
+    lastInspHeroSrc = nextSrc;
+    return;
+  }
+  const gen = ++lastInspHeroGen;
+  const priorSrc = lastInspHeroSrc;
+  const thumb = img.parentElement;
+  if (!thumb) return;
+  let phantom = thumb.querySelector('.play-insp-img-prior');
+  if (!phantom) {
+    phantom = document.createElement('img');
+    phantom.className = 'play-insp-img play-insp-img-prior';
+    phantom.alt = '';
+    phantom.setAttribute('aria-hidden', 'true');
+    phantom.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;object-fit:contain;pointer-events:none;';
+    if (getComputedStyle(thumb).position === 'static') thumb.style.position = 'relative';
+    thumb.insertBefore(phantom, img);
+  }
+  phantom.src = priorSrc;
+  img.style.opacity = '0';
+  const swapIn = () => {
+    if (gen !== lastInspHeroGen) return;
+    lastInspHeroSrc = nextSrc;
+    img.style.opacity = '';
+    phantom?.remove();
+  };
+  if (typeof img.decode === 'function') {
+    img.decode().then(swapIn).catch(swapIn);
+  } else {
+    img.addEventListener('load', swapIn, { once: true });
+    img.addEventListener('error', swapIn, { once: true });
+  }
+}
 
 function clearTransitionTimers() {
+  clearCommitGate();
   if (turnWipeTimer) {
     clearTimeout(turnWipeTimer);
     turnWipeTimer = null;
@@ -1059,7 +1229,12 @@ function loadArena3DPrefs() {
     const savedAnim = localStorage.getItem(PLAY_ANIM_STORAGE_KEY);
     if (savedAnim === 'fast' || savedAnim === 'anim') uiState.battle.playAnimMode = savedAnim;
     else if (!uiState.battle.playAnimMode) uiState.battle.playAnimMode = 'anim';
+    uiState.battle.playSfxMuted = Boolean(sfx.isMuted?.());
   } catch { /* Keep the default view when preferences are unavailable. */ }
+  loadCryIndex();
+  try {
+    playCutin.setOnSkipHook?.(() => safeSfx('playSkipSnap'));
+  } catch {}
 }
 
 function syncDesktopNoticeSlot(shell) {
@@ -1120,6 +1295,7 @@ function syncPlayArena3D() {
   const activeTheme = shell.dataset.arenaTheme || 'swiss';
   if (!battlefield3dModels || battlefield3dCanvas !== modelsCanvas) {
     destroyBattlefield3DModels();
+    warmed3DShaders = false;
     battlefield3dCanvas = modelsCanvas;
     battlefield3dModels = new Battlefield3DModels(modelsCanvas, shell, {
       cobblemonMap: state.cobblemonMap || {},
@@ -1135,8 +1311,17 @@ function syncPlayArena3D() {
   const isReducedNow = prefersReducedMotion();
   const isFastNow = aModeNow === 'fast' || isReducedNow;
   battlefieldVfx3d?.setAmbientEnabled?.(!isFastNow);
+  battlefieldVfx3d?.setVenueTheme?.(activeTheme);
   battlefield3dModels.syncSlots(shell);
+  if (!warmed3DShaders && uiState.battle.playSession?.turn >= 0) {
+    warmed3DShaders = true;
+    try { battlefield3dModels.warmupShaders?.(); } catch {}
+  }
   battlefield3dModels.syncPassiveAuras?.(computePassiveAuras(uiState.battle.playSession));
+  try {
+    battlefieldVfx3d?.setLowHpAuras?.(computeLowHpAuras(uiState.battle.playSession));
+    battlefieldVfx3d?.setToolGlints?.(computeToolGlints(uiState.battle.playSession));
+  } catch {}
   sync3DUiLayers(shell);
 
   const session = uiState.battle.playSession;
@@ -1146,6 +1331,8 @@ function syncPlayArena3D() {
   const curPoints = [Math.max(0, Number(session?.points?.[0]) || 0), Math.max(0, Number(session?.points?.[1]) || 0)];
   const curTurnKey = `${session?.turn || 0}:${session?.cur ?? 0}`;
   const isMatchFinished = Boolean(session && (session.phase === 'finished' || session.winner != null));
+  const shouldThrottleIdle = isMatchFinished && uiState.battle.playResultReady !== false && !uiState.battle.playResultPeeking;
+  try { battlefield3dModels.setIdleThrottle?.(shouldThrottleIdle); } catch {}
 
   if (session !== lastAnimSession) {
     clearTransitionTimers();
@@ -1173,20 +1360,27 @@ function syncPlayArena3D() {
         if (holdMs > 0) wipeDelayMs = Math.min(3200, Math.max(0, Math.round(holdMs - elapsed)));
       }
       if (turnWipeTimer) { clearTimeout(turnWipeTimer); turnWipeTimer = null; }
+      const isMatchPointNow = curPoints[0] >= 2 || curPoints[1] >= 2;
       const fireWipe = () => {
         turnWipeTimer = null;
         if (uiState.battle.playSession !== session || session.phase === 'finished') return;
         if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('turn');
-        playCutin.showTurnWipe?.(wipeTurn, wipeIsPlayer, { animMode: aModeNow, reducedMotion: isReducedNow });
+        playCutin.showTurnWipe?.(wipeTurn, wipeIsPlayer, { animMode: aModeNow, reducedMotion: isReducedNow, matchPoint: isMatchPointNow });
+        safeSfx('playTurnTick', wipeIsPlayer);
+        if (isMatchPointNow) safeSfx('playMatchPointPulse');
       };
       if (wipeDelayMs > 40) turnWipeTimer = setTimeout(fireWipe, wipeDelayMs);
       else fireWipe();
     }
     if (curStadiumKey !== lastAnimStadiumKey) {
       lastAnimStadiumKey = curStadiumKey;
-      if (curStadiumKey && !isFastNow) {
-        const [wMain, wAcc] = VENUE_WAVE_PALETTES[activeTheme] || VENUE_WAVE_PALETTES.swiss;
-        battlefieldVfx3d?.triggerStadiumWave?.(wMain, wAcc, globalAnimScale);
+      if (curStadiumKey) {
+        safeSfx('playStadiumSwap');
+        battlefieldVfx3d?.setVenueTheme?.(activeTheme);
+        if (!isFastNow) {
+          const [wMain, wAcc] = VENUE_WAVE_PALETTES[activeTheme] || VENUE_WAVE_PALETTES.swiss;
+          battlefieldVfx3d?.triggerStadiumWave?.(wMain, wAcc, globalAnimScale);
+        }
       }
     }
   }
@@ -1232,6 +1426,13 @@ function syncPlayArena3D() {
         const dmg = Math.max(0, Number(ev.damage) || 0);
         const rawDef = liveTarget?.card?.cardId ? state.cardsById.get(liveTarget.card.cardId) : liveTarget?.card?.card;
         const isWeak = Boolean(ev.isWeakness) || (ev.targetSlot === 0 && rawDef?.weakness && String(rawDef.weakness).toLowerCase() === String(ev.energyType || '').toLowerCase());
+        safeSfx('playMoveImpact', { damage: dmg, isWeakness: isWeak, isKo: Boolean(ev.isKo), elem: ev.energyType || 'colorless' });
+        if (dmg >= 120 || ev.isKo) {
+          try {
+            battlefield3dModels?.triggerKeyLightPulse?.(ev.isKo ? 0.52 : 0.35, ev.isKo ? 300 : 240);
+            battlefieldVfx3d?.triggerVenuePulse?.(ev.isKo ? 0.72 : 0.45);
+          } catch {}
+        }
         if (dmg >= 90 || isWeak || ev.isKo) {
           battlefield3dModels?.triggerCameraImpact?.({
             intensity: ev.isKo ? 1.32 : (dmg >= 120 ? 1.12 : 0.78),
@@ -1277,19 +1478,37 @@ function syncPlayArena3D() {
       } else if (ev.kind === 'play_basic' || ev.kind === 'evolve') {
         const sSide = Number(ev.side ?? ev.targetSide ?? 0) === 1 ? 1 : 0;
         const sSlot = Number(ev.slot ?? ev.targetSlot ?? 0) || 0;
+        const sRole = sSlot > 0 ? `bench-${sSlot - 1}` : 'active';
         activeSlamSlots.push({ side: sSide, slot: sSlot, untilMs: nowPerf + 520 });
+        const rawCard = ev.cardId ? state.cardsById.get(ev.cardId) : null;
+        if (ev.kind === 'evolve') safeSfx('playEvolveChime');
+        else safeSfx('playCardPlay');
+        const cryDex = resolveCryDex(rawCard || ev.name);
+        if (cryDex) safeSfx('playCry', cryDex, { faint: false });
+        try {
+          battlefield3dModels?.triggerDropBounce?.(sSide === 1 ? 'ai' : 'player', sRole, ev.uid || '');
+        } catch {}
         if (!isFastNow) {
-          const role = sSlot > 0 ? `bench-${sSlot - 1}` : 'active';
-          const wi = battlefield3dModels?.getSlotWorldInfo?.(sSide === 1 ? 'ai' : 'player', role);
-          const rawCard = ev.cardId ? state.cardsById.get(ev.cardId) : null;
+          const wi = battlefield3dModels?.getSlotWorldInfo?.(sSide === 1 ? 'ai' : 'player', sRole);
           const et = String(rawCard?.types?.[0] || ev.energyType || 'colorless').toLowerCase();
           if (wi?.valid) {
-            battlefieldVfx3d?.triggerCardSlamPuff?.({ ...wi, x: wi.screenX, y: wi.screenY, side: sSide, slot: sSlot, role }, et, globalAnimScale);
+            battlefieldVfx3d?.triggerCardSlamPuff?.({ ...wi, x: wi.screenX, y: wi.screenY, side: sSide, slot: sSlot, role: sRole }, et, globalAnimScale);
           }
         }
+      } else if (ev.kind === 'energy') {
+        const eSide = Number(ev.side ?? ev.targetSide ?? 0) === 1 ? 'ai' : 'player';
+        const eSlot = Number(ev.slot ?? ev.targetSlot ?? 0) || 0;
+        const eRole = eSlot > 0 ? `bench-${eSlot - 1}` : 'active';
+        safeSfx('playEnergyAttach', 1);
+        try { battlefield3dModels?.triggerReadyHop?.(eSide, eRole, ev.uid || ''); } catch {}
+      } else if (ev.kind === 'ability') {
+        safeSfx('playAbilityPing');
       } else if (ev.kind === 'trainer' && ev.subType === 'stadium' && !isFastNow) {
+        safeSfx('playStadiumSwap');
         const [wMain, wAcc] = VENUE_WAVE_PALETTES[activeTheme] || VENUE_WAVE_PALETTES.swiss;
         battlefieldVfx3d?.triggerStadiumWave?.(wMain, wAcc, globalAnimScale);
+      } else if (ev.kind === 'trainer' || ev.kind === 'supporter') {
+        safeSfx('playCardPlay');
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
         const rawSlot = Number(ev.targetSlot ?? ev.slot ?? 0) || 0;
@@ -1301,6 +1520,10 @@ function syncPlayArena3D() {
         }
         const liveTarget = session.board?.[rawSide]?.[rawSlot];
         const aScale = (uiState.battle.playAnimMode || 'anim') === 'fast' ? 1 : PLAY_ANIM_SCALE;
+        safeSfx('playKoShatter');
+        const koCard = ev.cardId ? state.cardsById.get(ev.cardId) : liveTarget?.card?.card;
+        const koDex = resolveCryDex(koCard || ev.name);
+        if (koDex) safeSfx('playCry', koDex, { faint: true });
         if (!liveTarget?.occ || (ev.uid && liveTarget.card?.uid === ev.uid && liveTarget.hp <= 0)) {
           battlefield3dModels?.triggerFaint?.(koSide, koRole, ev.uid || '', aScale);
         }
@@ -1313,6 +1536,7 @@ function syncPlayArena3D() {
       if (curPoints[s] > lastAnimPoints[s]) {
         for (let idx = lastAnimPoints[s]; idx < Math.min(3, curPoints[s]); idx++) {
           activePrizePops.push({ side: s, idx, untilMs: nowPerf + 720 });
+          safeSfx('playPrizeOrb', idx + 1);
           if (!isFastNow) {
             const victim = 1 - s;
             const foeInfo = battlefield3dModels?.getSlotWorldInfo?.(victim === 1 ? 'ai' : 'player', 'active');
@@ -1328,23 +1552,38 @@ function syncPlayArena3D() {
     if (isMatchFinished && !lastAnimEnded) {
       lastAnimEnded = true;
       if (turnWipeTimer) { clearTimeout(turnWipeTimer); turnWipeTimer = null; }
-      if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('finish');
-      else playCutin.clear?.();
+      uiState.battle.playMvpText = computeMvpBadgeText(session);
       const outcome = session.winner === 0 ? 'win' : (session.winner === 1 ? 'lose' : 'draw');
-      playCutin.showMatchEndStamp?.(outcome, { animMode: aModeNow, reducedMotion: isReducedNow });
-      if (!isFastNow) {
-        battlefieldVfx3d?.triggerVictoryConfetti?.(outcome, globalAnimScale);
-        if (uiState.battle.playResultReady !== true && !resultModalTimer) {
-          resultModalTimer = setTimeout(() => {
-            resultModalTimer = null;
-            if (uiState.battle.playSession === session) {
-              uiState.battle.playResultReady = true;
-              refreshPlayView();
-            }
-          }, 900);
+      const fireFinish = () => {
+        if (uiState.battle.playSession !== session) return;
+        if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('finish');
+        else playCutin.clear?.();
+        playCutin.showMatchEndStamp?.(outcome, { animMode: aModeNow, reducedMotion: isReducedNow });
+        if (outcome === 'win') safeSfx('playVictoryFanfare');
+        else if (outcome === 'lose') safeSfx('playDefeatChord');
+        if (!isFastNow) {
+          battlefieldVfx3d?.triggerVictoryConfetti?.(outcome, globalAnimScale);
+          if (uiState.battle.playResultReady !== true && !resultModalTimer) {
+            resultModalTimer = setTimeout(() => {
+              resultModalTimer = null;
+              if (uiState.battle.playSession === session) {
+                uiState.battle.playResultReady = true;
+                refreshPlayView();
+              }
+            }, 900);
+          }
+        } else {
+          uiState.battle.playResultReady = true;
         }
+      };
+      if (!isFastNow) {
+        if (resultModalTimer) clearTimeout(resultModalTimer);
+        resultModalTimer = setTimeout(() => {
+          resultModalTimer = null;
+          fireFinish();
+        }, 750);
       } else {
-        uiState.battle.playResultReady = true;
+        fireFinish();
       }
     }
   }
@@ -1531,6 +1770,7 @@ function schedulePlayCoinAutoDismiss(session) {
 
 function processPostPlayFx(session, actorSide) {
   const prevFxId = lastBattlefield3dFxId;
+  recordMatchMvpEvents(session, prevFxId);
   const pace = playCutin.processFxEvents(session, {
     actorSide,
     animMode: uiState.battle.playAnimMode,
@@ -1546,20 +1786,29 @@ function processPostPlayFx(session, actorSide) {
       at: nowPerf,
       turnKey: `${session.turn || 0}:${session.cur ?? 0}`
     };
-    if (actorSide === 1 && Array.isArray(session.fxQueue)) {
-      let latestAiCardId = null;
+    if (Array.isArray(session.fxQueue)) {
+      let latestFeaturedCardId = null;
       for (let i = session.fxQueue.length - 1; i >= 0; i--) {
         const ev = session.fxQueue[i];
         if (!ev || ev.id <= prevFxId) break;
         const cid = ev.attackerCardId || ev.cardId || ev.sourceCardId || '';
-        if (cid && (ev.side === 1 || ev.attackerSide === 1)) {
-          latestAiCardId = cid;
+        const evSide = ev.attackerSide ?? ev.side;
+        if (cid && (evSide === actorSide || actorSide === 1) && ['supporter', 'trainer', 'attack', 'play_basic', 'evolve', 'ability'].includes(ev.kind)) {
+          latestFeaturedCardId = cid;
           break;
         }
       }
-      if (latestAiCardId) {
-        uiState.battle.playLastAiCardId = latestAiCardId;
-        if (!playPointerOverCard) uiState.battle.playInspectCardId = null;
+      if (latestFeaturedCardId) {
+        if (actorSide === 1) uiState.battle.playLastAiCardId = latestFeaturedCardId;
+        if (!playPointerOverCard) {
+          uiState.battle.playInspectCardId = latestFeaturedCardId;
+          const inspEl = document.getElementById('play-inspector-body');
+          if (inspEl) {
+            inspEl.innerHTML = renderPlayInspectorBody();
+            doubleBufferInspectorHero(inspEl);
+            bindCardImageFallback(inspEl);
+          }
+        }
       }
     }
     if (['need_slot_pick', 'need_choice', 'need_hand_pick', 'need_energy_pick', 'need_gust_pick', 'need_promote'].includes(session.phase)) {
@@ -1767,23 +2016,43 @@ function runPlayAiLoop(initialDelay = null) {
     }
     stepAiTurn(cur);
     const pace = processPostPlayFx(cur, 1);
-    if (cur.phase === 'ai_turn' && cur.cur === 1) {
-      refreshPlayView();
-      const baseStep = pace.aiStep || (isAnim ? Math.round(540 * PLAY_ANIM_SCALE) : 280);
-      const isPassive = pace.kind === 'energy' || pace.kind === 'idle' || pace.kind === 'action';
-      let nextDelay = baseStep;
-      if (isPassive) {
-        aiPassiveStreak++;
-        const mul = aiPassiveStreak >= 2 ? 0.58 : 0.68;
-        nextDelay = Math.max(isAnim ? 240 : 280, Math.round(baseStep * mul));
+    const isInteractiveWait = ['need_slot_pick', 'need_choice', 'need_hand_pick', 'need_energy_pick', 'need_gust_pick', 'need_promote'].includes(cur.phase);
+    const isAttackBeat = pace.kind === 'attack' && !isInteractiveWait && uiState.battle.playAnimMode !== 'fast' && !prefersReducedMotion();
+    const commitAiStep = () => {
+      if (cur !== uiState.battle.playSession || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
+      if (cur.phase === 'ai_turn' && cur.cur === 1) {
+        refreshPlayView();
+        const baseStep = pace.aiStep || (isAnim ? Math.round(540 * PLAY_ANIM_SCALE) : 280);
+        const isPassive = pace.kind === 'energy' || pace.kind === 'idle' || pace.kind === 'action';
+        let nextDelay = baseStep;
+        if (isPassive) {
+          aiPassiveStreak++;
+          const mul = aiPassiveStreak >= 2 ? 0.58 : 0.68;
+          nextDelay = Math.max(isAnim ? 240 : 280, Math.round(baseStep * mul));
+        } else {
+          aiPassiveStreak = 0;
+        }
+        playAiTimer = setTimeout(tick, isAttackBeat ? Math.max(120, nextDelay - 820) : nextDelay);
       } else {
+        uiState.battle.playAiBusy = false;
         aiPassiveStreak = 0;
+        refreshPlayView();
       }
-      playAiTimer = setTimeout(tick, nextDelay);
+    };
+    if (isAttackBeat) {
+      const gateGen = battleGen;
+      const gateMs = cur.phase === 'finished' ? 750 : Math.min(920, Math.max(680, Math.round((pace.visualMs || 860) * 0.55)));
+      clearCommitGate();
+      playCommitGateActive = true;
+      // Immediately trigger 3D lunge/VFX without swapping DOM HP/turn/log prematurely
+      playCommitGateTimer = setTimeout(() => {
+        playCommitGateTimer = null;
+        playCommitGateActive = false;
+        if (gateGen !== battleGen) return;
+        commitAiStep();
+      }, gateMs);
     } else {
-      uiState.battle.playAiBusy = false;
-      aiPassiveStreak = 0;
-      refreshPlayView();
+      commitAiStep();
     }
   };
   playAiTimer = setTimeout(tick, leadMs);
@@ -1839,7 +2108,13 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playSelectedSlot = null;
   uiState.battle.playInspectCardId = null;
   uiState.battle.playLastAiCardId = null;
+  battleGen++;
+  clearCommitGate();
+  playStatsByKey = new Map();
+  playLastFinisher = null;
   uiState.battle.playResultReady = true;
+  uiState.battle.playResultPeeking = false;
+  uiState.battle.playMvpText = '';
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playCoinDismissedId = null;
@@ -1909,9 +2184,28 @@ function dispatchPlayerAction(action) {
   uiState.battle.playMenuOpen = false;
   applyPlayAction(s, 0, action);
   const pace = processPostPlayFx(s, 0);
-  refreshPlayView();
-  if (s.phase === 'ai_turn' && s.cur === 1) {
-    runPlayAiLoop(pace.handoff || null);
+  const isInteractiveWait = ['need_slot_pick', 'need_choice', 'need_hand_pick', 'need_energy_pick', 'need_gust_pick', 'need_promote'].includes(s.phase);
+  const isAttackBeat = pace.kind === 'attack' && !isInteractiveWait && uiState.battle.playAnimMode !== 'fast' && !prefersReducedMotion();
+  const commitPlayerStep = () => {
+    if (uiState.battle.playSession !== s) return;
+    refreshPlayView();
+    if (s.phase === 'ai_turn' && s.cur === 1) {
+      runPlayAiLoop(isAttackBeat ? Math.max(240, (pace.handoff || 800) - 820) : (pace.handoff || null));
+    }
+  };
+  if (isAttackBeat) {
+    const gateGen = battleGen;
+    const gateMs = s.phase === 'finished' ? 750 : Math.min(920, Math.max(680, Math.round((pace.visualMs || 860) * 0.55)));
+    clearCommitGate();
+    playCommitGateActive = true;
+    playCommitGateTimer = setTimeout(() => {
+      playCommitGateTimer = null;
+      playCommitGateActive = false;
+      if (gateGen !== battleGen) return;
+      commitPlayerStep();
+    }, gateMs);
+  } else {
+    commitPlayerStep();
   }
 }
 
@@ -3312,9 +3606,25 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'play-sfx-toggle') {
+    const nextMuted = Boolean(sfx.toggleMuted?.());
+    uiState.battle.playSfxMuted = nextMuted;
+    if (!nextMuted) safeSfx('playUiClick');
+    refreshPlayView();
+    return;
+  }
+
+  if (action === 'play-end-peek') {
+    uiState.battle.playResultPeeking = !uiState.battle.playResultPeeking;
+    safeSfx('playUiClick');
+    refreshPlayView();
+    return;
+  }
+
   if (action === 'play-dismiss-coin') {
     clearPlayCoinTimer();
     uiState.battle.playCoinDismissedId = Number(el.dataset.coinId || 0);
+    safeSfx('playUiClick');
     refreshPlayView();
     return;
   }
@@ -3442,6 +3752,7 @@ async function handleAction(el) {
   }
 
   if (action === 'play-exit') {
+    battleGen++;
     stopPlayAiLoop();
     clearPlayCoinTimer();
     playCutin.clear();
@@ -3450,6 +3761,8 @@ async function handleAction(el) {
     uiState.battle.playSelectedSlot = null;
     uiState.battle.playInspectCardId = null;
     uiState.battle.playCoinDismissedId = null;
+    uiState.battle.playResultPeeking = false;
+    uiState.battle.playMvpText = '';
     uiState.battle.playSession = null;
     uiState.battle.playPendingAction = null;
     syncPtCgpFullscreenClass();
@@ -3914,6 +4227,7 @@ document.addEventListener('pointerover', (e) => {
   const inspEl = document.getElementById('play-inspector-body');
   if (inspEl) {
     inspEl.innerHTML = renderPlayInspectorBody();
+    doubleBufferInspectorHero(inspEl);
     bindCardImageFallback(inspEl);
   }
 });
@@ -3925,6 +4239,18 @@ document.addEventListener('pointerout', (e) => {
 });
 
 document.addEventListener('click', (e) => {
+  safeSfx('unlock');
+  if (e.target.closest?.('#ptcgp-cutin-layer .cutin-supporter, #ptcgp-cutin-layer .cutin-entry, #ptcgp-cutin-layer .cutin-move, #ptcgp-cutin-layer .cutin-ability, #ptcgp-cutin-layer .cutin-turn-wipe, #ptcgp-cutin-layer .cutin-match-stamp')) {
+    if (playCutin.skipActiveBanner?.()) {
+      if (playCommitGateActive) {
+        clearCommitGate();
+        refreshPlayView();
+        const s = uiState.battle.playSession;
+        if (s?.phase === 'ai_turn' && s.cur === 1 && !playAiTimer) runPlayAiLoop(220);
+      }
+      return;
+    }
+  }
   if (performance.now() < suppressPlayClickUntil && (e.target.closest?.('#play-arena-shell') || !e.target.isConnected)) {
     suppressPlayClickUntil = 0;
     return;
@@ -3952,6 +4278,20 @@ document.addEventListener('click', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  safeSfx('unlock');
+  const tag = (e.target?.tagName || '').toLowerCase();
+  const isTyping = tag === 'input' || tag === 'textarea' || tag === 'select' || Boolean(e.target?.isContentEditable);
+  if (!isTyping && (e.key === ' ' || e.key === 'Escape') && playCutin.hasActiveBanner?.()) {
+    e.preventDefault();
+    playCutin.skipActiveBanner?.();
+    if (playCommitGateActive) {
+      clearCommitGate();
+      refreshPlayView();
+      const s = uiState.battle.playSession;
+      if (s?.phase === 'ai_turn' && s.cur === 1 && !playAiTimer) runPlayAiLoop(220);
+    }
+    return;
+  }
   if (e.key === 'Escape' && (uiState.battle.playMenuOpen || uiState.battle.playActiveMenu || uiState.battle.playSelectedSlot != null)) {
     uiState.battle.playMenuOpen = false;
     uiState.battle.playActiveMenu = false;

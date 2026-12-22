@@ -8,6 +8,7 @@ const IMMUTABLE_PREFIXES = [
   'assets/cards/',
   'assets/cards-atlas/',
   'assets/pokemon/',
+  'assets/cries/',
   'assets/energy/',
   'assets/supporters/',
   'assets/cobblemon/',

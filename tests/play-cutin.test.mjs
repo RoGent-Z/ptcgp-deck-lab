@@ -266,19 +266,24 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
   assert.equal(getAbilityDurationMs('passive'), 0);
   assert.ok(getAbilityDurationMs('damage') >= getAbilityDurationMs('active'));
 
-  const checkReveal = (name, maxBlackPct, maxFullColorPct) => {
+  const checkReveal = (name, maxFlashPct, maxFullColorPct) => {
     const m = css.match(new RegExp(`@keyframes\\s+${name}\\s*\\{([\\s\\S]*?)\\n\\}`));
     assert.ok(m, `Missing @keyframes ${name}`);
     const body = m[1];
-    const blackM = body.match(/0%,\s*(\d+(?:\.\d+)?)%\s*\{\s*filter:\s*brightness\(0\)/);
-    const fullM = body.match(/(\d+(?:\.\d+)?)%,\s*100%\s*\{\s*filter:\s*none/);
-    assert.ok(blackM, `${name} must start with brightness(0) black silhouette stop`);
+    const flashM = body.match(/0%\s*\{[^}]*filter:\s*brightness\(0\)\s*invert\(1\)/);
+    const fullM = body.match(/(\d+(?:\.\d+)?)%,\s*100%\s*\{[^}]*filter:\s*none/);
+    assert.ok(flashM, `${name} must start with crisp pure-white flash stop (v0.3.a.23)`);
     assert.ok(fullM, `${name} must settle to filter: none full-color sprite`);
-    assert.ok(Number(blackM[1]) <= maxBlackPct, `${name} black stop ${blackM[1]}% must be <= ${maxBlackPct}%`);
-    assert.ok(Number(fullM[1]) <= maxFullColorPct, `${name} full-color stop ${fullM[1]}% must be <= ${maxFullColorPct}%`);
-    assert.ok(Number(fullM[1]) <= 25, `${name} full-color duration (${100 - Number(fullM[1])}%) must be >= 75%`);
+    assert.ok(Number(fullM[1]) <= maxFlashPct && Number(fullM[1]) <= maxFullColorPct, `${name} full-color stop ${fullM[1]}% must be <= ${Math.min(maxFlashPct, maxFullColorPct)}%`);
+    assert.ok(Number(fullM[1]) <= 10, `${name} full-color duration (${100 - Number(fullM[1])}%) must be >= 90%`);
   };
-  checkReveal('cutin-entry-sil-reveal', 12, 22);
-  checkReveal('cutin-ability-sil-reveal', 12, 22);
-  checkReveal('cutin-move-sil-reveal', 13, 23);
+  checkReveal('cutin-entry-sil-reveal', 6, 10);
+  checkReveal('cutin-ability-sil-reveal', 6, 10);
+  checkReveal('cutin-move-sil-reveal', 6, 10);
+  assert.match(css, /\.cutin-sil-flash\b/);
+  assert.match(css, /\.cutin-sil-color\b/);
+  assert.match(css, /\.cutin-turn-wipe\.is-match-point\b/);
+  assert.match(css, /\.play-end-card\.is-peeking\b/);
+  assert.match(css, /\.ptcgp-energy-medallion\b/);
+  assert.match(css, /\.ptcgp-hp-fill\b/);
 });

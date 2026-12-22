@@ -1,9 +1,24 @@
 // Smart asset preloader & Service Worker bootstrapper (100% same-origin, SSR/Node-safe).
+import { STADIUM_VENUES } from './venues.mjs';
 
 const ENERGY_ICON_KEYS = [
   'grass', 'fire', 'water', 'lightning', 'psychic', 'fighting',
   'darkness', 'metal', 'colorless', 'dragon', 'fairy', 'trainer'
 ];
+
+const VENUE_SLUG_BY_NAME = new Map();
+for (const v of STADIUM_VENUES) {
+  if (v?.label && v?.id) VENUE_SLUG_BY_NAME.set(v.label, v.id);
+}
+
+function resolveVenueTextureUrl(card) {
+  if (!card || card.type !== 'trainer' || String(card.subtype || '').toLowerCase() !== 'stadium') return '';
+  const name = String(card.name || '').trim();
+  const slug = VENUE_SLUG_BY_NAME.get(name);
+  if (!slug) return '';
+  const rev = ['prism', 'plaza', 'barrier', 'forest', 'station', 'crater'].includes(slug) ? 3 : 2;
+  return `assets/venues/${slug}.webp?v=${rev}`;
+}
 
 const decodedImageUrls = new Set();
 const inflightImageUrls = new Map();
@@ -236,6 +251,9 @@ export async function preloadMatchAssets({
 
   const allCards = [...extractDeckCards(playerDeck, cardsById), ...extractDeckCards(aiDeck, cardsById)];
   const cardUrls = new Set();
+  const evoCardUrls = new Set();
+  const stadiumUrls = new Set();
+  const venueUrls = new Set();
   const spriteUrls = new Set();
   const cobUrls = new Set();
   const supUrls = new Set();
@@ -243,9 +261,20 @@ export async function preloadMatchAssets({
   for (let i = 0; i < allCards.length; i++) {
     const entry = allCards[i];
     const cardUrl = resolveLocalCardUrl(entry);
-    if (cardUrl) cardUrls.add(cardUrl);
     const card = typeof entry === 'object' ? entry : resolveCardByEntry(entry, cardsById);
+    const isStadium = card && card.type === 'trainer' && String(card.subtype || '').toLowerCase() === 'stadium';
+    const isEvo = card && card.type === 'pokemon' && (card.stage === 'stage1' || card.stage === 'stage2');
+    if (cardUrl) {
+      if (isStadium) stadiumUrls.add(cardUrl);
+      else if (isEvo) evoCardUrls.add(cardUrl);
+      else cardUrls.add(cardUrl);
+    }
     if (!card) continue;
+
+    if (isStadium) {
+      const vUrl = resolveVenueTextureUrl(card);
+      if (vUrl) venueUrls.add(vUrl);
+    }
 
     const slug = resolveSpriteSlug(card, spriteMap);
     if (slug) {
@@ -262,11 +291,13 @@ export async function preloadMatchAssets({
     }
   }
 
+  const orderedCardUrls = [...stadiumUrls, ...evoCardUrls, ...cardUrls];
   const [cardsOk, spritesOk, cobOk, supOk] = await Promise.all([
-    runPool(Array.from(cardUrls), 10, (u) => decodeOneImage(u, 'high')),
+    runPool(orderedCardUrls, 10, (u) => decodeOneImage(u, 'high')),
     runPool(Array.from(spriteUrls), 8, (u) => decodeOneImage(u, 'high')),
     runPool(Array.from(cobUrls), 6, (u) => (u.endsWith('.png') ? decodeOneImage(u, 'high') : warmFetchUrl(u, 'high'))),
-    runPool(Array.from(supUrls), 6, (u) => decodeOneImage(u, 'high'))
+    runPool(Array.from(supUrls), 6, (u) => decodeOneImage(u, 'high')),
+    venueUrls.size ? runPool(Array.from(venueUrls), 4, (u) => decodeOneImage(u, 'high')) : Promise.resolve(0)
   ]);
 
   return { cards: cardsOk, sprites: spritesOk, cobblemon: cobOk, supporters: supOk };

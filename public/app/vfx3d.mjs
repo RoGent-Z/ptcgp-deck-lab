@@ -138,8 +138,55 @@ function buildGeometryBank(THREE) {
   bank.cone = new THREE.ConeGeometry(1, 1, 6);
   bank.torus = new THREE.TorusGeometry(1, 0.11, 6, 18);
   bank.torusThin = new THREE.TorusGeometry(1, 0.042, 5, 22);
+  bank.thinRing = new THREE.TorusGeometry(1, 0.026, 4, 24);
   bank.hexRing = new THREE.TorusGeometry(1, 0.068, 4, 6);
   bank.octRing = new THREE.TorusGeometry(1, 0.045, 4, 8);
+  bank.scorchRing = new THREE.RingGeometry(0.56, 1.0, 14);
+
+  // Sculpted organic teardrop for flame tongues, fire connectors & ember lobs
+  const tearPts = [
+    new THREE.Vector2(0.001, -0.82),
+    new THREE.Vector2(0.42, -0.70),
+    new THREE.Vector2(0.68, -0.36),
+    new THREE.Vector2(0.62, 0.04),
+    new THREE.Vector2(0.40, 0.44),
+    new THREE.Vector2(0.16, 0.78),
+    new THREE.Vector2(0.001, 1.08)
+  ];
+  bank.teardrop = new THREE.LatheGeometry(tearPts, 8);
+
+  // Sculpted curved tapered V-arch jaw ridge (replaces flat rectangular jaw bars)
+  const jawArch = new THREE.Shape();
+  jawArch.moveTo(-1.04, -0.14);
+  jawArch.quadraticCurveTo(-0.48, 0.30, 0, 0.40);
+  jawArch.quadraticCurveTo(0.48, 0.30, 1.04, -0.14);
+  jawArch.quadraticCurveTo(0.46, 0.12, 0, 0.20);
+  jawArch.quadraticCurveTo(-0.46, 0.12, -1.04, -0.14);
+  bank.jawArch = new THREE.ExtrudeGeometry(jawArch, {
+    depth: 0.14,
+    bevelEnabled: true,
+    bevelThickness: 0.02,
+    bevelSize: 0.02,
+    bevelSegments: 1,
+    curveSegments: 8
+  });
+  bank.jawArch.center();
+
+  // Tapered curved fang blade for bite/fang/poison_fang
+  const fang = new THREE.Shape();
+  fang.moveTo(-0.32, 0.62);
+  fang.quadraticCurveTo(0, 0.76, 0.32, 0.62);
+  fang.quadraticCurveTo(0.22, -0.08, 0.0, -0.86);
+  fang.quadraticCurveTo(-0.22, -0.08, -0.32, 0.62);
+  bank.fang = new THREE.ExtrudeGeometry(fang, {
+    depth: 0.22,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 1,
+    curveSegments: 6
+  });
+  bank.fang.center();
 
   // Beveled crescent blade (slashes, claws, leaf blade, crescent moon)
   const crescent = new THREE.Shape();
@@ -302,20 +349,69 @@ export function createVfx3d(THREE, opts = {}) {
   const passiveGroup = new THREE.Group();
   scene.add(passiveGroup);
   const passiveNodes = new Map(); // key -> { key, spec, root, matList, update(tSec, sx, sy, w, h, lift) }
-  // Subtle ambient Swiss Stadium court-rim motes (<= 14, strictly along perimeter edges!)
+  // Venue-reactive ambient court-rim motes (<= 12, strictly along perimeter edges, zero per-frame allocs!)
+  const VENUE_AMBIENT_PRESETS = {
+    nature: {
+      mode: 'leaves',
+      colors: ['#16a34a', '#4ade80', '#fde047', '#38bdf8'],
+      pulseCols: ['#22c55e', '#fde047', '#86efac']
+    },
+    cavern: {
+      mode: 'embers',
+      colors: ['#ea580c', '#dc2626', '#fbbf24', '#38bdf8'],
+      pulseCols: ['#f97316', '#fde047', '#38bdf8']
+    },
+    aquatic: {
+      mode: 'spray',
+      colors: ['#0284c7', '#38bdf8', '#bae6fd', '#64748b'],
+      pulseCols: ['#0ea5e9', '#bae6fd', '#38bdf8']
+    },
+    arcane: {
+      mode: 'arcane',
+      colors: ['#7c3aed', '#c084fc', '#38bdf8', '#f59e0b'],
+      pulseCols: ['#a855f7', '#38bdf8', '#fde047']
+    },
+    swiss: {
+      mode: 'swiss',
+      colors: ['#d62828', '#eab308', '#f8fafc', '#94a3b8'],
+      pulseCols: ['#d62828', '#fde047', '#f8fafc']
+    }
+  };
+
+  function resolveVenuePresetKey(theme) {
+    const raw = typeof theme === 'string'
+      ? theme
+      : String(theme?.id || theme?.theme || theme?.slug || theme?.name || '');
+    const k = raw.toLowerCase().trim();
+    if (!k || k === 'swiss' || k === 'default' || k === 'arena' || k === 'training' || k === 'plaza') return 'swiss';
+    if (/(trail|park|forest|meadow|garden|grove|jungle|verdant|grass|woods|leaf|plains|nursery)/.test(k)) return 'nature';
+    if (/(crater|cave|rainbow|prism|volcano|magma|cavern|lava|forge|fire|crystal|ember|mountain)/.test(k)) return 'cavern';
+    if (/(ocean|beach|shore|sea|lake|glacier|snow|ice|water|harbor|coast|arctic|river)/.test(k)) return 'aquatic';
+    if (/(ruin|temple|tower|antiquity|barrier|arcade|station|nebula|space|night|dusk|city|cyber|psychic|dark|shadow|moon|star)/.test(k)) return 'arcane';
+    return 'swiss';
+  }
+
   const ambientGroup = new THREE.Group();
   const ambientMt = makeMatsTracker();
   const ambientMotes = [];
-  const ambientCols = ['#d62828', '#eab308', '#94a3b8'];
+  let currentVenueKey = 'swiss';
+  const ambientCols = VENUE_AMBIENT_PRESETS.swiss.colors;
   for (let i = 0; i < 12; i++) {
     const col = ambientCols[i % ambientCols.length];
-    const m = new THREE.Mesh(i % 2 === 0 ? geo.octa : geo.box, ambientMt.basic(col, { opacity: 0.36 + (i % 3) * 0.08, depthWrite: false }));
+    const m = new THREE.Mesh(
+      i % 2 === 0 ? geo.octa : geo.box,
+      ambientMt.basic(col, { opacity: 0.36 + (i % 3) * 0.08, depthWrite: false })
+    );
     const sz = 4.2 + (i % 3) * 1.7;
     m.scale.set(sz, sz, sz);
     ambientGroup.add(m);
     ambientMotes.push({
       mesh: m,
+      idx: i,
       baseSz: sz,
+      scaleX: 1,
+      scaleY: 1,
+      scaleZ: 1,
       side: i % 2 === 0 ? -1 : 1,
       bandX: 0.40 + (i % 4) * 0.025,
       phase: (i / 12) * Math.PI * 2,
@@ -324,7 +420,55 @@ export function createVfx3d(THREE, opts = {}) {
     });
   }
   scene.add(ambientGroup);
+
+  // Pre-allocated zero-allocation pools for Low-HP crimson rings & Tool warm amber filament glints
+  const LOW_HP_POOL_SIZE = 8;
+  const lowHpGroup = new THREE.Group();
+  const lowHpMt = makeMatsTracker();
+  const lowHpPool = [];
+  for (let i = 0; i < LOW_HP_POOL_SIZE; i++) {
+    const grp = new THREE.Group();
+    const rimMat = lowHpMt.basic('#0f172a', { opacity: 0.48, depthWrite: false });
+    const ringMat = lowHpMt.basic('#dc2626', { opacity: 0.80, depthWrite: false });
+    const rim = new THREE.Mesh(geo.thinRing, rimMat);
+    const ring = new THREE.Mesh(geo.thinRing, ringMat);
+    rim.rotation.x = Math.PI * 0.42;
+    ring.rotation.x = Math.PI * 0.42;
+    grp.add(rim, ring);
+    grp.visible = false;
+    lowHpGroup.add(grp);
+    lowHpPool.push({ grp, rim, ring, rimMat, ringMat, data: null });
+  }
+  lowHpGroup.visible = false;
+  scene.add(lowHpGroup);
+  let lowHpActiveCount = 0;
+
+  const TOOL_GLINT_POOL_SIZE = 8;
+  const toolGlintGroup = new THREE.Group();
+  const toolGlintMt = makeMatsTracker();
+  const toolGlintPool = [];
+  for (let i = 0; i < TOOL_GLINT_POOL_SIZE; i++) {
+    const grp = new THREE.Group();
+    const rimMat = toolGlintMt.basic('#78350f', { opacity: 0.52, depthWrite: false });
+    const ringMat = toolGlintMt.basic('#f59e0b', { opacity: 0.84, depthWrite: false });
+    const sparkMat = toolGlintMt.basic('#fde047', { opacity: 0.94, depthWrite: false });
+    const rim = new THREE.Mesh(geo.thinRing, rimMat);
+    const ring = new THREE.Mesh(geo.thinRing, ringMat);
+    const spark = new THREE.Mesh(geo.octa, sparkMat);
+    rim.rotation.x = Math.PI * 0.42;
+    ring.rotation.x = Math.PI * 0.42;
+    grp.add(rim, ring, spark);
+    grp.visible = false;
+    toolGlintGroup.add(grp);
+    toolGlintPool.push({ grp, rim, ring, spark, rimMat, ringMat, sparkMat, data: null });
+  }
+  toolGlintGroup.visible = false;
+  scene.add(toolGlintGroup);
+  let toolGlintActiveCount = 0;
+
   let ambientEnabled = true;
+  let lastCamW = 0;
+  let lastCamH = 0;
   let fxSeq = 1;
   let disposed = false;
 
@@ -341,7 +485,8 @@ export function createVfx3d(THREE, opts = {}) {
         flatShading: true,
         transparent: extra.transparent ?? true,
         opacity: extra.opacity ?? 1,
-        side: extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide
+        depthWrite: extra.depthWrite ?? true,
+        side: extra.side ?? (extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide)
       });
       mats.push(m);
       return m;
@@ -352,7 +497,7 @@ export function createVfx3d(THREE, opts = {}) {
         transparent: extra.transparent ?? true,
         opacity: extra.opacity ?? 1,
         wireframe: Boolean(extra.wireframe),
-        side: extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide,
+        side: extra.side ?? (extra.doubleSide ? THREE.DoubleSide : THREE.FrontSide),
         depthWrite: extra.depthWrite ?? true
       });
       mats.push(m);
@@ -376,6 +521,21 @@ export function createVfx3d(THREE, opts = {}) {
       const edge = new THREE.LineSegments(geo.edges[edgeKey], mt.lineMat(edgeColor, edgeOpacity));
       mesh.add(edge);
     }
+    parent.add(mesh);
+    return mesh;
+  }
+
+  // Clean inverted-hull outer silhouette rim (zero interior wireframe criss-cross on stacked puffs!)
+  function addSilhouetteMesh(parent, geometry, mat, rimColor, mt, rimScale = 1.15, rimOpacity = 0.86) {
+    const mesh = new THREE.Mesh(geometry, mat);
+    mesh.renderOrder = 2;
+    const hull = new THREE.Mesh(
+      geometry,
+      mt.basic(rimColor, { side: THREE.BackSide, opacity: rimOpacity, depthWrite: false })
+    );
+    hull.scale.setScalar(rimScale);
+    hull.renderOrder = 1;
+    mesh.add(hull);
     parent.add(mesh);
     return mesh;
   }
@@ -627,20 +787,44 @@ export function createVfx3d(THREE, opts = {}) {
       const isFlame = arch === 'flame_wave';
       const isHyper = arch === 'hyperbeam';
       if (isFlame) {
-        // Tapered pulsing undulating 3D flame jet with dark-rimmed core streak (no detached beige puffs!)
-        const flameRim = new THREE.Mesh(geo.cyl, mt.basic('#0f172a', { opacity: 0.72, depthWrite: false }));
-        const flameCore = new THREE.Mesh(geo.cyl, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
+        // Tapered pulsing undulating 3D flame jet with clean inverted-hull outer silhouette rims (zero wireframe criss-cross!)
+        const flameRim = new THREE.Mesh(geo.teardrop, mt.basic('#7f1d1d', { opacity: 0.72, depthWrite: false }));
+        const flameCore = new THREE.Mesh(geo.teardrop, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
+        flameRim.renderOrder = 1;
+        flameCore.renderOrder = 3;
         grp.add(flameRim, flameCore);
         props.flameRim = flameRim;
         props.flameCore = flameCore;
         const puffs = [];
-        for (let i = 0; i < 9; i++) {
-          const edgeCol = i % 3 === 0 ? '#0f172a' : '#7f1d1d';
-          const p = addOutlinedMesh(grp, i % 2 === 0 ? geo.cone : geo.octa, mt.lit(i % 3 === 0 ? '#fde047' : (i % 3 === 1 ? '#f97316' : '#dc2626'), { emissiveIntensity: 0.78, opacity: 0.94 }), 'octa', edgeCol, mt, 0.84);
-          grp.add(p);
+        for (let i = 0; i < 8; i++) {
+          const rimCol = i % 3 === 0 ? '#0f172a' : '#7f1d1d';
+          const bodyCol = i % 3 === 0 ? '#fde047' : (i % 3 === 1 ? '#f97316' : '#dc2626');
+          const p = addSilhouetteMesh(
+            grp,
+            i % 2 === 0 ? geo.teardrop : geo.sphere,
+            mt.lit(bodyCol, { emissive: i % 3 === 0 ? '#fef08a' : '#f97316', emissiveIntensity: 0.78, opacity: 0.96 }),
+            rimCol,
+            mt,
+            1.16,
+            0.86
+          );
           puffs.push({ p, i });
         }
         props.flamePuffs = puffs;
+        const smokeTufts = [];
+        for (let i = 0; i < 4; i++) {
+          const st = addSilhouetteMesh(
+            grp,
+            geo.sphere,
+            mt.basic(i % 2 === 0 ? '#44403c' : '#7c2d12', { opacity: 0.52, depthWrite: false }),
+            '#0f172a',
+            mt,
+            1.14,
+            0.42
+          );
+          smokeTufts.push({ m: st, i, side: i % 2 === 0 ? 1 : -1 });
+        }
+        props.flameSmoke = smokeTufts;
       } else {
         const outer = new THREE.Mesh(geo.cyl, mt.basic(isHyper ? '#f59e0b' : pal[3], { opacity: isHyper ? 0.42 : 0.64, depthWrite: false }));
         const mid = new THREE.Mesh(geo.cyl, mt.lit(isHyper ? '#fde047' : pal[0], { emissiveIntensity: isHyper ? 0.85 : 0.68, opacity: isHyper ? 0.72 : 0.88 }));
@@ -657,7 +841,9 @@ export function createVfx3d(THREE, opts = {}) {
         grp.add(rg);
         rings.push(rg);
       }
-      const flare = addOutlinedMesh(grp, geo.octa, mt.lit(isHyper ? '#ffffff' : pal[2], { emissiveIntensity: 0.95 }), 'octa', isHyper ? '#0ea5e9' : pal[3], mt);
+      const flare = isFlame
+        ? addSilhouetteMesh(grp, geo.teardrop, mt.lit('#fef08a', { emissive: '#f97316', emissiveIntensity: 0.92 }), '#7f1d1d', mt, 1.18, 0.88)
+        : addOutlinedMesh(grp, geo.octa, mt.lit(isHyper ? '#ffffff' : pal[2], { emissiveIntensity: 0.95 }), 'octa', isHyper ? '#0ea5e9' : pal[3], mt);
       root.add(grp);
       props.grp = grp;
       props.rings = rings;
@@ -674,29 +860,112 @@ export function createVfx3d(THREE, opts = {}) {
       props.blades = blades;
       props.cloud = makeParticleCloud(root, 10, arch === 'leaf_blade' || arch === 'petal_storm' ? 'leaf' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 115, upBias: 20, gravity: -60 });
     } else if (family === 'jaw') {
+      // Sculpted curved tapered V-arch glowing fangs (zero flat censorship bars!) + snap cross-flash
       const upper = new THREE.Group();
       const lower = new THREE.Group();
-      const uBar = addOutlinedMesh(upper, geo.box, mt.lit(pal[3], { roughness: 0.25 }), 'box', pal[0], mt, 0.95);
-      uBar.scale.set(78, 9, 20);
-      const lBar = addOutlinedMesh(lower, geo.box, mt.lit(pal[3], { roughness: 0.25 }), 'box', pal[0], mt, 0.95);
-      lBar.scale.set(78, 9, 20);
-      for (let i = 0; i < 5; i++) {
-        const tx = (i - 2) * 16;
-        const tLen = (i === 0 || i === 4) ? 26 : 19;
-        const toothU = new THREE.Mesh(geo.cone, mt.lit(arch === 'poison_fang' && (i === 0 || i === 4) ? '#c084fc' : '#fffbeb', { emissive: '#fef9c3', emissiveIntensity: 0.55, roughness: 0.2 }));
-        toothU.scale.set(6.5, tLen, 6.5);
-        toothU.position.set(tx, -tLen * 0.65 - 2, 2);
-        toothU.rotation.z = Math.PI;
-        upper.add(toothU);
-        const toothL = new THREE.Mesh(geo.cone, mt.lit(arch === 'poison_fang' && (i === 0 || i === 4) ? '#a855f7' : '#ffffff', { emissive: '#f8fafc', emissiveIntensity: 0.48, roughness: 0.2 }));
-        toothL.scale.set(6.5, tLen, 6.5);
-        toothL.position.set(tx, tLen * 0.65 + 2, 2);
-        lower.add(toothL);
+      const isPoison = arch === 'poison_fang';
+      const archColor = isPoison ? '#a855f7' : pal[0];
+      const uArch = addSilhouetteMesh(
+        upper,
+        geo.jawArch,
+        mt.lit(archColor, { emissive: pal[2], emissiveIntensity: 0.62, roughness: 0.22, opacity: 0.94 }),
+        '#0f172a',
+        mt,
+        1.14,
+        0.90
+      );
+      uArch.scale.set(28, 13, 10);
+      uArch.position.set(0, 4, 0);
+      const lArch = addSilhouetteMesh(
+        lower,
+        geo.jawArch,
+        mt.lit(archColor, { emissive: pal[2], emissiveIntensity: 0.62, roughness: 0.22, opacity: 0.94 }),
+        '#0f172a',
+        mt,
+        1.14,
+        0.90
+      );
+      lArch.scale.set(28, -13, 10);
+      lArch.position.set(0, -4, 0);
+
+      // 6 curved tapered fangs per jaw arranged along the parabolic V-arch
+      const fangCount = 6;
+      for (let i = 0; i < fangCount; i++) {
+        const u = (i / (fangCount - 1) - 0.5) * 2; // -1 .. +1
+        const tx = u * 23;
+        const archCurveY = (1 - u * u) * 5.2;
+        const isCanine = i === 1 || i === 4;
+        const isTip = i === 0 || i === 5;
+        const fLen = isCanine ? 17.5 : (isTip ? 11.5 : 13.0);
+        const fW = isCanine ? 5.6 : (isTip ? 3.8 : 4.4);
+        const fColU = isPoison && isCanine ? '#c084fc' : '#fffbeb';
+        const fColL = isPoison && isCanine ? '#a855f7' : '#ffffff';
+        const fEmissive = isPoison && isCanine ? '#d8b4fe' : (pal[2] || '#fef9c3');
+
+        const toothU = addSilhouetteMesh(
+          upper,
+          geo.fang,
+          mt.lit(fColU, { emissive: fEmissive, emissiveIntensity: 0.68, roughness: 0.16 }),
+          '#0f172a',
+          mt,
+          1.18,
+          0.92
+        );
+        toothU.scale.set(fW, fLen, fW * 0.9);
+        toothU.position.set(tx, archCurveY - fLen * 0.48, 2);
+        toothU.rotation.z = -u * 0.16;
+
+        const toothL = addSilhouetteMesh(
+          lower,
+          geo.fang,
+          mt.lit(fColL, { emissive: fEmissive, emissiveIntensity: 0.62, roughness: 0.16 }),
+          '#0f172a',
+          mt,
+          1.18,
+          0.92
+        );
+        toothL.scale.set(fW, fLen, fW * 0.9);
+        toothL.position.set(tx, -archCurveY + fLen * 0.48, 2);
+        toothL.rotation.z = Math.PI + u * 0.16;
       }
-      root.add(upper, lower);
+
+      // Crisp elemental chomp cross-flash that snaps right at closure (t=0.45)
+      const chompFlash = new THREE.Group();
+      const cfBladeA = addSilhouetteMesh(
+        chompFlash,
+        geo.leaf,
+        mt.basic('#ffffff', { opacity: 0.98, depthWrite: false }),
+        pal[0],
+        mt,
+        1.22,
+        0.92
+      );
+      cfBladeA.rotation.z = 0.48;
+      const cfBladeB = addSilhouetteMesh(
+        chompFlash,
+        geo.leaf,
+        mt.basic(pal[2] || '#fef08a', { opacity: 0.96, depthWrite: false }),
+        '#0f172a',
+        mt,
+        1.22,
+        0.88
+      );
+      cfBladeB.rotation.z = -0.48;
+      const cfStar = addSilhouetteMesh(
+        chompFlash,
+        geo.star4,
+        mt.basic('#ffffff', { opacity: 0.98, depthWrite: false }),
+        pal[0],
+        mt,
+        1.24,
+        0.90
+      );
+      chompFlash.visible = false;
+      root.add(upper, lower, chompFlash);
       props.upper = upper;
       props.lower = lower;
-      props.cloud = makeParticleCloud(root, 10, arch === 'poison_fang' ? 'icosa' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 105, upBias: 20 });
+      props.chompFlash = { grp: chompFlash, bladeA: cfBladeA, bladeB: cfBladeB, star: cfStar };
+      props.cloud = makeParticleCloud(root, 10, isPoison ? 'icosa' : 'octa', pal, rng, mt, { minSize: 4, maxSize: 7, maxSpd: 105, upBias: 20 });
     } else if (family === 'pierce') {
       const grp = new THREE.Group();
       const isShield = arch === 'shield_bash';
@@ -810,11 +1079,16 @@ export function createVfx3d(THREE, opts = {}) {
         }
         props.slabs = slabs;
       } else {
-        // bomb / explosion / flare_blitz / sky_dive
-        const core = addOutlinedMesh(root, arch === 'sky_dive' ? geo.star4 : geo.icosa, mt.lit(pal[0], { emissiveIntensity: 0.68 }), arch === 'sky_dive' ? 'star4' : 'icosa', pal[3], mt);
+        // bomb / explosion / flare_blitz / sky_dive — clean silhouette rim on fiery/explosive puff cores
+        const isFieryBlast = element === 'fire' || arch === 'explosion' || arch === 'flare_blitz' || arch === 'bomb';
+        const core = arch === 'sky_dive'
+          ? addOutlinedMesh(root, geo.star4, mt.lit(pal[0], { emissiveIntensity: 0.68 }), 'star4', pal[3], mt)
+          : (isFieryBlast
+            ? addSilhouetteMesh(root, geo.sphere, mt.lit(pal[0], { emissive: pal[1], emissiveIntensity: 0.72 }), pal[3] || '#0f172a', mt, 1.15, 0.88)
+            : addOutlinedMesh(root, geo.icosa, mt.lit(pal[0], { emissiveIntensity: 0.68 }), 'icosa', pal[3], mt));
         const halo = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.9 }));
         halo.rotation.x = Math.PI * 0.42;
-        root.add(core, halo);
+        root.add(halo);
         props.core = core;
         props.halo = halo;
       }
@@ -1030,32 +1304,161 @@ export function createVfx3d(THREE, opts = {}) {
       props.reactCloud = makeParticleCloud(root, 7, reaction === 'steam_burst' ? 'icosa' : 'box', rPal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 95, upBias: reaction === 'steam_burst' || reaction === 'char_ash' ? 85 : 30, gravity: reaction === 'steam_burst' ? 40 : -90 });
     }
 
-    // Guaranteed attacker->defender kinetic connector ribbon for ALL non-beam attacks!
+    // Organic family-tailored attacker->defender connectors (ZERO PowerPoint diagram arrows!)
     if (family !== 'beam') {
       const connGrp = new THREE.Group();
-      const connSegs = [];
-      const segCount = 6;
-      const straightCut = family === 'blade' || family === 'punch' || family === 'jaw' || family === 'pierce' || family === 'bolt_frost';
       const darkInk = element === 'lightning' ? '#0f172a' : (pal[3] || '#0f172a');
-      for (let i = 0; i < segCount; i++) {
-        const seg = new THREE.Group();
-        const rimBar = new THREE.Mesh(geo.box, mt.basic(darkInk, { opacity: 0.88, depthWrite: false }));
-        const coreBar = new THREE.Mesh(geo.box, mt.basic(i % 2 === 0 ? pal[0] : pal[2], { opacity: 0.96, depthWrite: false }));
-        seg.add(rimBar, coreBar);
-        connGrp.add(seg);
-        connSegs.push({ seg, rimBar, coreBar, i, n: segCount });
+      const isFireConn = element === 'fire' || arch === 'flare_blitz' || arch === 'fire_spin';
+      const isSlashConn = family === 'blade' || family === 'jaw' || family === 'punch' || family === 'pierce';
+      const isBenchSrc = (Number(srcRaw?.slot) > 0) || (typeof srcRaw?.role === 'string' && srcRaw.role.includes('bench'));
+      const isBenchDst = Boolean(tCtx.isBench) || (Number(dstRaw?.slot) > 0) || (typeof dstRaw?.role === 'string' && dstRaw.role.includes('bench'));
+      const isAbilityPing = Boolean(ev?._isAbilityBurst);
+      const horizOff = Math.abs((Number(srcRaw?.x) || 0) - (Number(dstRaw?.x) || 0));
+      const isParabolicLob = isBenchSrc || isBenchDst || (isAbilityPing && horizOff > 85);
+
+      const connStyle = isParabolicLob
+        ? 'parabolic_lob'
+        : (isFireConn ? 'flame_teardrop' : (isSlashConn ? 'crescent_dash' : 'organic_stream'));
+
+      const nodes = [];
+      const wisps = [];
+      let head = null;
+
+      if (connStyle === 'parabolic_lob') {
+        // High-arcing parabolic ember/ability lob lifting well over the Active lane!
+        const headGeo = arch === 'shuriken' ? geo.star4 : geo.teardrop;
+        head = addSilhouetteMesh(
+          connGrp,
+          headGeo,
+          mt.lit(isFireConn ? '#fde047' : pal[2], { emissive: pal[0], emissiveIntensity: 0.88, opacity: 0.98 }),
+          darkInk,
+          mt,
+          1.20,
+          0.90
+        );
+        for (let i = 0; i < 6; i++) {
+          const pCol = i % 2 === 0 ? pal[0] : (isFireConn ? '#fbbf24' : pal[1]);
+          const pearl = addSilhouetteMesh(
+            connGrp,
+            i === 0 ? geo.teardrop : geo.sphere,
+            mt.lit(pCol, { emissive: pal[0], emissiveIntensity: 0.72, opacity: 0.92 }),
+            darkInk,
+            mt,
+            1.18,
+            0.82
+          );
+          nodes.push({ m: pearl, i, n: 6 });
+        }
+        for (let i = 0; i < 4; i++) {
+          const wCol = isFireConn ? (i % 2 === 0 ? '#57534e' : '#fb923c') : (i % 2 === 0 ? pal[1] : '#94a3b8');
+          const wisp = addSilhouetteMesh(
+            connGrp,
+            geo.sphere,
+            mt.basic(wCol, { opacity: 0.50, depthWrite: false }),
+            '#0f172a',
+            mt,
+            1.14,
+            0.38
+          );
+          wisps.push({ m: wisp, i, n: 4, driftX: (i % 2 === 0 ? 1 : -1) * (8 + i * 3) });
+        }
+      } else if (connStyle === 'flame_teardrop') {
+        // Pulsing tapered flame teardrops + small trailing smoke/ember wisps
+        for (let i = 0; i < 5; i++) {
+          const tCol = i === 0 ? '#fde047' : (i % 2 === 1 ? '#f97316' : '#dc2626');
+          const drop = addSilhouetteMesh(
+            connGrp,
+            geo.teardrop,
+            mt.lit(tCol, { emissive: i === 0 ? '#fef08a' : '#f97316', emissiveIntensity: 0.82, opacity: 0.96 }),
+            i % 2 === 0 ? '#7f1d1d' : '#0f172a',
+            mt,
+            1.18,
+            0.88
+          );
+          nodes.push({ m: drop, i, n: 5 });
+        }
+        for (let i = 0; i < 4; i++) {
+          const tuft = addSilhouetteMesh(
+            connGrp,
+            geo.sphere,
+            mt.basic(i % 2 === 0 ? '#44403c' : '#fb923c', { opacity: 0.48, depthWrite: false }),
+            '#0f172a',
+            mt,
+            1.12,
+            0.36
+          );
+          wisps.push({ m: tuft, i, n: 4, driftX: (i % 2 === 0 ? 1 : -1) * (10 + i * 4) });
+        }
+      } else if (connStyle === 'crescent_dash') {
+        // Tapered crescent dashes for slash / claw / blade / melee families
+        const dashGeo = (family === 'blade') ? geo.crescent : geo.leaf;
+        for (let i = 0; i < 4; i++) {
+          const dCol = i % 2 === 0 ? pal[0] : pal[2];
+          const dash = addSilhouetteMesh(
+            connGrp,
+            dashGeo,
+            mt.lit(dCol, { emissive: pal[1], emissiveIntensity: 0.74, doubleSide: true, opacity: 0.94 }),
+            darkInk,
+            mt,
+            1.16,
+            0.88
+          );
+          nodes.push({ m: dash, i, n: 4 });
+        }
+      } else {
+        // Clean organic energy droplets / leaves / shards (zero boxy diagram arrow)
+        const streamGeo = element === 'grass' ? geo.leaf : (family === 'bolt_frost' ? geo.leaf : geo.teardrop);
+        for (let i = 0; i < 5; i++) {
+          const oCol = i === 0 ? pal[2] : (i % 2 === 1 ? pal[0] : pal[1]);
+          const drop = addSilhouetteMesh(
+            connGrp,
+            streamGeo,
+            mt.lit(oCol, { emissive: pal[0], emissiveIntensity: 0.72, opacity: 0.94 }),
+            darkInk,
+            mt,
+            1.16,
+            0.86
+          );
+          nodes.push({ m: drop, i, n: 5 });
+        }
       }
-      const connHead = addOutlinedMesh(connGrp, geo.octa, mt.lit(pal[2], { emissive: pal[0], emissiveIntensity: 0.88 }), 'octa', '#0f172a', mt, 0.95);
+
       root.add(connGrp);
       props.connector = {
         grp: connGrp,
-        segs: connSegs,
-        head: connHead,
-        straightCut,
+        style: connStyle,
+        nodes,
+        wisps,
+        head,
+        isAbilityPing,
         sideSign: (seed % 2 === 0 ? 1 : -1),
         reverseFlow: arch === 'drain',
-        bowMul: family === 'meteor' ? 68 : (straightCut ? 0 : 42)
+        bowMul: connStyle === 'parabolic_lob' ? 52 : (family === 'meteor' ? 68 : (connStyle === 'crescent_dash' ? 18 : 34))
       };
+    }
+
+    // Subtle floor scorch / ember crater ring on heavy fire & ground hits
+    const isScorchHit = (element === 'fire' && (dmg >= 50 || arch === 'flame_wave' || arch === 'flare_blitz' || arch === 'explosion' || arch === 'fire_spin'))
+      || GROUND_ORIGIN_ARCHETYPES.has(arch)
+      || arch === 'meteor' || arch === 'draco_meteor' || arch === 'slam' || arch === 'quake'
+      || (element === 'fighting' && dmg >= 60);
+    if (isScorchHit) {
+      const scorchGrp = new THREE.Group();
+      const craterDisc = new THREE.Mesh(geo.scorchRing, mt.basic('#1c1917', { opacity: 0.52, depthWrite: false, doubleSide: true }));
+      craterDisc.rotation.x = Math.PI * 0.42;
+      const emberCol = element === 'fire' ? '#ea580c' : '#b45309';
+      const emberRing = new THREE.Mesh(geo.octRing, mt.basic(emberCol, { opacity: 0.78, depthWrite: false }));
+      emberRing.rotation.x = Math.PI * 0.42;
+      scorchGrp.add(craterDisc, emberRing);
+      const flecks = [];
+      for (let i = 0; i < 5; i++) {
+        const fl = new THREE.Mesh(geo.octa, mt.basic(element === 'fire' ? (i % 2 === 0 ? '#fbbf24' : '#ea580c') : (i % 2 === 0 ? '#78716c' : '#d97706'), { opacity: 0.84, depthWrite: false }));
+        scorchGrp.add(fl);
+        flecks.push({ m: fl, a: (i / 5) * Math.PI * 2 + 0.3, hBias: 0.55 + (i % 3) * 0.25 });
+      }
+      scorchGrp.visible = false;
+      root.add(scorchGrp);
+      props.scorch = { grp: scorchGrp, craterDisc, emberRing, flecks };
     }
 
     // Brief crisp elemental hit afterglow ring + 4 floor motes on feetY
@@ -1184,17 +1587,27 @@ export function createVfx3d(THREE, opts = {}) {
           props.grp.rotation.z = ang - Math.PI * 0.5;
           const bw = (arch === 'hyperbeam' ? 12 : 9) * sc * (1 + Math.sin(t * 42) * 0.12);
           if (props.flamePuffs) {
+            const puffSc = Math.min(sc, clamp(dFit.rad / 38, 0.45 * vpScale, 1.32 * vpScale));
             if (props.flameRim && props.flameCore) {
-              props.flameRim.scale.set(bw * 1.45, len * 0.96, bw * 1.0);
-              props.flameCore.scale.set(bw * 0.62, len * 0.94, bw * 0.62);
+              props.flameRim.scale.set(bw * 1.15, len * 0.46, bw * 0.90);
+              props.flameCore.scale.set(bw * 0.56, len * 0.44, bw * 0.56);
             }
             for (const fp of props.flamePuffs) {
               const u = fp.i / Math.max(1, props.flamePuffs.length - 1);
-              const sway = Math.sin(u * 10 - t * 22) * (6 + u * 16) * sc;
-              fp.p.position.set(sway, lerp(-len * 0.48, len * 0.48, u), Math.cos(u * 8 + t * 14) * 6);
-              const sz = lerp(8, 25, u) * (0.85 + Math.sin(t * 32 + fp.i) * 0.22) * sc;
-              fp.p.scale.set(sz * 0.9, sz * 1.25, sz * 0.9);
-              fp.p.rotation.set(t * 7 + fp.i, t * 9, sway * 0.04);
+              const sway = Math.sin(u * 9 - t * 20) * (5 + u * 12) * puffSc;
+              fp.p.position.set(sway, lerp(-len * 0.46, len * 0.46, u), Math.cos(u * 7 + t * 12) * 5);
+              const sz = lerp(6.5, 19.5, Math.pow(u, 0.85)) * (0.88 + Math.sin(t * 28 + fp.i * 1.3) * 0.16) * puffSc;
+              fp.p.scale.set(sz * 0.88, sz * 1.24, sz * 0.88);
+              fp.p.rotation.set(0.18 * Math.sin(t * 8 + fp.i), t * 4 + fp.i, sway * 0.03);
+            }
+            if (props.flameSmoke) {
+              for (const sm of props.flameSmoke) {
+                const su = (sm.i + 0.5) / props.flameSmoke.length;
+                const drift = (0.35 + t * 0.65) * 18 * puffSc * sm.side;
+                sm.m.position.set(drift, lerp(-len * 0.32, len * 0.44, su) + t * 14 * vpScale, -6);
+                const sSz = (5.5 + su * 6.5) * puffSc * (1 - t * 0.35);
+                sm.m.scale.set(sSz, sSz * 0.92, sSz);
+              }
             }
           } else {
             props.outer.scale.set(bw * 1.42, len, bw * 1.42);
@@ -1234,18 +1647,43 @@ export function createVfx3d(THREE, opts = {}) {
           }
           props.cloud.update(dx, dy, 50, it, sc);
         } else if (family === 'jaw') {
-          const snap = clamp(t / 0.36, 0, 1);
-          const jGap = Math.max(12 * vpScale, ry * 0.92);
-          const open = snap < 0.45 ? lerp(jGap * 0.6, jGap * 1.35, easeOutCubic(snap / 0.45)) : lerp(jGap * 1.35, Math.max(10 * vpScale, ry * 0.36), easeInCubic((snap - 0.45) / 0.55));
-          const tilt = snap < 0.45 ? 0.22 : lerp(0.22, 0.06, (snap - 0.45) / 0.55);
-          const jScaleX = clamp(rx / 38, 0.55 * vpScale, 1.85 * vpScale);
-          const jScaleY = clamp(ry / 42, 0.52 * vpScale, 1.60 * vpScale);
+          const snap = clamp(t / 0.45, 0, 1);
+          const clampH = clamp(dFit.bodyH, 32 * vpScale, 124 * vpScale);
+          const clampW = clamp(dFit.bodyW, 32 * vpScale, 118 * vpScale);
+          const jGap = clamp(clampH * 0.42, 11 * vpScale, 44 * vpScale);
+          const open = snap < 0.45
+            ? lerp(jGap * 0.52, jGap * 1.15, easeOutCubic(snap / 0.45))
+            : lerp(jGap * 1.15, Math.max(6 * vpScale, clampH * 0.14), easeInCubic((snap - 0.45) / 0.55));
+          const tilt = snap < 0.45 ? 0.14 : lerp(0.14, 0.02, (snap - 0.45) / 0.55);
+          const jScaleX = clamp(clampW / 58, 0.48 * vpScale, 1.38 * vpScale);
+          const jScaleY = clamp(clampH / 64, 0.46 * vpScale, 1.28 * vpScale);
+          const showJaws = t < 0.84;
+          props.upper.visible = showJaws;
+          props.lower.visible = showJaws;
           props.upper.position.set(dx, dy + open, 60);
           props.lower.position.set(dx, dy - open, 60);
           props.upper.rotation.z = tilt;
           props.lower.rotation.z = -tilt;
           props.upper.scale.set(jScaleX, jScaleY, jScaleY);
           props.lower.scale.set(jScaleX, jScaleY, jScaleY);
+          if (props.chompFlash) {
+            const cf = props.chompFlash;
+            const inFlash = t >= 0.37 && t <= 0.64;
+            cf.grp.visible = inFlash;
+            if (inFlash) {
+              const ft = t < 0.45
+                ? easeOutCubic((t - 0.37) / 0.08)
+                : 1 - easeInCubic((t - 0.45) / 0.19);
+              const flashLen = clamp(Math.max(clampW, clampH) * 0.78, 28 * vpScale, 76 * vpScale) * (0.55 + ft * 0.65);
+              const flashW = Math.max(5 * vpScale, flashLen * 0.20) * (0.4 + ft * 0.6);
+              cf.grp.position.set(dx, dy, 66);
+              cf.bladeA.scale.set(flashLen, flashW, 6 * vpScale);
+              cf.bladeB.scale.set(flashLen * 0.88, flashW * 0.92, 6 * vpScale);
+              const stS = Math.max(10 * vpScale, flashLen * 0.36) * ft;
+              cf.star.scale.set(stS, stS, 6 * vpScale);
+              cf.star.rotation.z = (t - 0.37) * 6;
+            }
+          }
           props.cloud.update(dx, dy, 55, it, sc);
         } else if (family === 'pierce') {
           const u = easeOutCubic(clamp(t / 0.42, 0, 1));
@@ -1492,11 +1930,11 @@ export function createVfx3d(THREE, opts = {}) {
           props.cloud.update(dx, dy, 52, it, sc);
         }
 
-        // Update crisp attacker->defender kinetic connector ribbon (non-beam)
+        // Update organic family-tailored attacker->defender connector (non-beam)
         if (props.connector) {
           const cn = props.connector;
           const dist = Math.hypot(dx - sx, dy - sy);
-          const showConn = t >= 0.03 && t <= 0.68 && dist >= 22 * vpScale;
+          const showConn = t >= 0.02 && t <= 0.68 && dist >= 22 * vpScale;
           cn.grp.visible = showConn;
           if (showConn) {
             const p0x = cn.reverseFlow ? dx : sx;
@@ -1508,42 +1946,166 @@ export function createVfx3d(THREE, opts = {}) {
             const nLen = Math.max(1, Math.hypot(dirX, dirY));
             const perpX = -dirY / nLen;
             const perpY = dirX / nLen;
-            const bow = cn.bowMul * vpScale * cn.sideSign;
-            const cx = (p0x + p2x) * 0.5 + (family === 'meteor' ? 0 : perpX * bow);
-            const cy = (p0y + p2y) * 0.5 + (family === 'meteor' ? Math.abs(bow) : perpY * bow);
-            const evalB = (u) => {
-              const inv = 1 - u;
-              return {
-                x: inv * inv * p0x + 2 * inv * u * cx + u * u * p2x,
-                y: inv * inv * p0y + 2 * inv * u * cy + u * u * p2y
+
+            if (cn.style === 'parabolic_lob') {
+              // High curved parabolic ember/ability lob lifting well over the Active lane!
+              const arcLiftY = (94 + Math.min(82, dist * 0.22)) * vpScale;
+              const arcLiftZ = 148 * vpScale;
+              const latBow = Math.sign(dirX || cn.sideSign) * 24 * vpScale;
+              const evalLob = (u) => {
+                const sCurve = Math.sin(u * Math.PI);
+                return {
+                  x: lerp(p0x, p2x, u) + perpX * latBow * sCurve,
+                  y: lerp(p0y, p2y, u) + arcLiftY * sCurve,
+                  z: lerp(52, 56, u) + arcLiftZ * sCurve
+                };
               };
-            };
-            const headU = easeOutCubic(clamp((t - 0.03) / 0.34, 0, 1));
-            const tailU = easeInCubic(clamp((t - 0.24) / 0.42, 0, 1));
-            const span = Math.max(0.06, headU - tailU);
-            const baseThick = (cn.straightCut ? 6.5 : 8.5) * vpScale;
-            for (const sItem of cn.segs) {
-              const u0 = tailU + (sItem.i / sItem.n) * span;
-              const u1 = tailU + ((sItem.i + 1) / sItem.n) * span;
-              const q0 = evalB(u0);
-              const q1 = evalB(u1);
-              const sl = Math.max(8 * vpScale, Math.hypot(q1.x - q0.x, q1.y - q0.y) * 1.18);
-              const sa = Math.atan2(q1.y - q0.y, q1.x - q0.x);
-              const midU = (sItem.i + 0.5) / sItem.n;
-              const th = baseThick * (0.62 + 0.52 * Math.sin(midU * Math.PI)) * (1 - tailU * 0.38);
-              sItem.seg.visible = headU > tailU + 0.02;
-              sItem.seg.position.set((q0.x + q1.x) * 0.5, (q0.y + q1.y) * 0.5, 44);
-              sItem.seg.rotation.z = sa;
-              sItem.rimBar.scale.set(sl, th * 1.65, 3 * vpScale);
-              sItem.coreBar.scale.set(sl * 0.96, th, 4 * vpScale);
-              sItem.coreBar.position.set(0, 0, 1.5);
+              const headU = easeInOutQuad(clamp((t - 0.02) / 0.42, 0, 1));
+              const hp = evalLob(headU);
+              const hpPrev = evalLob(Math.max(0, headU - 0.04));
+              const hAng = Math.atan2(hp.y - hpPrev.y, hp.x - hpPrev.x) - Math.PI * 0.5;
+              if (cn.head) {
+                cn.head.visible = t < 0.52;
+                cn.head.position.set(hp.x, hp.y, hp.z);
+                const hs = (12 + Math.sin(t * 26) * 2.2) * vpScale * (1 - clamp((t - 0.38) / 0.16, 0, 0.5));
+                cn.head.scale.set(hs * 0.9, hs * 1.35, hs * 0.9);
+                cn.head.rotation.set(0, t * 8, hAng);
+              }
+              for (const nd of cn.nodes) {
+                const tu = headU - (nd.i + 1) * 0.068;
+                const vis = tu > 0.01 && tu < 0.99 && t < 0.62;
+                nd.m.visible = vis;
+                if (!vis) continue;
+                const q = evalLob(tu);
+                const qNext = evalLob(Math.min(1, tu + 0.03));
+                const ang = Math.atan2(qNext.y - q.y, qNext.x - q.x) - Math.PI * 0.5;
+                const decay = 1 - (nd.i / nd.n) * 0.68;
+                const ps = (8.5 * decay + Math.sin(t * 22 + nd.i) * 1.2) * vpScale;
+                nd.m.position.set(q.x, q.y, q.z - 2);
+                nd.m.scale.set(ps, ps * (nd.i === 0 ? 1.25 : 1.0), ps);
+                nd.m.rotation.set(0, 0, ang);
+              }
+              for (const wp of cn.wisps) {
+                const wu = headU - (wp.i + 1.5) * 0.09;
+                const vis = wu > 0.04 && wu < 0.96 && t < 0.66;
+                wp.m.visible = vis;
+                if (!vis) continue;
+                const q = evalLob(wu);
+                const ws = (6.2 - wp.i * 0.8) * vpScale * (1 - clamp((t - 0.44) / 0.24, 0, 0.7));
+                wp.m.position.set(q.x + wp.driftX * vpScale * (t * 0.8), q.y + (10 + wp.i * 5) * vpScale * t, q.z - 6);
+                wp.m.scale.setScalar(Math.max(2 * vpScale, ws));
+              }
+            } else {
+              const bow = cn.bowMul * vpScale * cn.sideSign;
+              const cx = (p0x + p2x) * 0.5 + (family === 'meteor' ? 0 : perpX * bow);
+              const cy = (p0y + p2y) * 0.5 + (family === 'meteor' ? Math.abs(bow) : perpY * bow);
+              const evalB = (u) => {
+                const inv = 1 - u;
+                return {
+                  x: inv * inv * p0x + 2 * inv * u * cx + u * u * p2x,
+                  y: inv * inv * p0y + 2 * inv * u * cy + u * u * p2y
+                };
+              };
+              const headU = easeOutCubic(clamp((t - 0.02) / 0.34, 0, 1));
+              const tailU = easeInCubic(clamp((t - 0.22) / 0.42, 0, 1));
+              const span = Math.max(0.08, headU - tailU);
+
+              if (cn.style === 'flame_teardrop') {
+                // Pulsing tapered flame teardrops + small trailing smoke/ember wisps
+                for (const nd of cn.nodes) {
+                  const f = 1 - nd.i / Math.max(1, nd.n);
+                  const u = clamp(tailU + f * span, 0, 1);
+                  const vis = headU > tailU + 0.03 && u > 0.01 && u < 0.99;
+                  nd.m.visible = vis;
+                  if (!vis) continue;
+                  const q = evalB(u);
+                  const qNext = evalB(Math.min(1, u + 0.035));
+                  const sway = Math.sin(u * 10 - t * 18 + nd.i) * 7 * vpScale;
+                  const ang = Math.atan2(qNext.y - q.y, qNext.x - q.x) - Math.PI * 0.5;
+                  const pulse = (0.85 + Math.sin(t * 28 + nd.i * 1.4) * 0.22);
+                  const sz = lerp(6.8, 13.8, f) * pulse * vpScale * (1 - tailU * 0.35);
+                  nd.m.position.set(q.x + perpX * sway, q.y + perpY * sway, 46 + f * 6);
+                  nd.m.scale.set(sz * 0.85, sz * 1.42, sz * 0.85);
+                  nd.m.rotation.set(0, t * 5 + nd.i, ang);
+                }
+                for (const wp of cn.wisps) {
+                  const wu = clamp(tailU + (0.18 + (wp.i / wp.n) * 0.62) * span, 0, 1);
+                  const vis = headU > tailU + 0.06 && t < 0.64;
+                  wp.m.visible = vis;
+                  if (!vis) continue;
+                  const q = evalB(wu);
+                  const ws = (5.4 + wp.i * 0.9) * vpScale * (1 - tailU * 0.55);
+                  wp.m.position.set(q.x + wp.driftX * vpScale * t, q.y + (12 + wp.i * 6) * vpScale * t, 40);
+                  wp.m.scale.setScalar(Math.max(2 * vpScale, ws));
+                }
+              } else if (cn.style === 'crescent_dash') {
+                // Sleek tapered crescent dashes for slash / claw / blade / melee
+                for (const nd of cn.nodes) {
+                  const f = (nd.i + 0.5) / nd.n;
+                  const u = clamp(tailU + f * span, 0, 1);
+                  const vis = headU > tailU + 0.03 && t < 0.56;
+                  nd.m.visible = vis;
+                  if (!vis) continue;
+                  const q = evalB(u);
+                  const qNext = evalB(Math.min(1, u + 0.04));
+                  const ang = Math.atan2(qNext.y - q.y, qNext.x - q.x);
+                  const dashS = (12 + Math.sin(f * Math.PI) * 10) * vpScale * (1 - tailU * 0.45);
+                  const lateral = (nd.i % 2 === 0 ? 1 : -1) * 5 * vpScale;
+                  nd.m.position.set(q.x + perpX * lateral, q.y + perpY * lateral, 48 + nd.i);
+                  if (family === 'blade') {
+                    nd.m.scale.set(dashS * 1.05, dashS * 0.88, 6 * vpScale);
+                    nd.m.rotation.set(0.22, 0, ang);
+                  } else {
+                    nd.m.scale.set(dashS * 1.45, dashS * 0.34, 5 * vpScale);
+                    nd.m.rotation.set(0, 0, ang);
+                  }
+                }
+              } else {
+                // Organic tapered energy droplet stream
+                for (const nd of cn.nodes) {
+                  const f = 1 - nd.i / Math.max(1, nd.n);
+                  const u = clamp(tailU + f * span, 0, 1);
+                  const vis = headU > tailU + 0.03 && u > 0.01 && u < 0.99;
+                  nd.m.visible = vis;
+                  if (!vis) continue;
+                  const q = evalB(u);
+                  const qNext = evalB(Math.min(1, u + 0.04));
+                  const ang = Math.atan2(qNext.y - q.y, qNext.x - q.x) - Math.PI * 0.5;
+                  const sz = lerp(6.2, 11.8, f) * vpScale * (1 - tailU * 0.40);
+                  nd.m.position.set(q.x, q.y, 46 + f * 4);
+                  nd.m.scale.set(sz * 0.82, sz * 1.32, sz * 0.82);
+                  nd.m.rotation.set(0, t * 4 + nd.i, ang);
+                }
+              }
             }
-            const hp = evalB(headU);
-            cn.head.visible = t < 0.58;
-            cn.head.position.set(hp.x, hp.y, 47);
-            const hs = (9 + Math.sin(t * 32) * 2.5) * vpScale * (1 - tailU * 0.4);
-            cn.head.scale.set(hs, hs, hs);
-            cn.head.rotation.set(t * 10, t * 12, t * 8);
+          }
+        }
+
+        // Update subtle floor scorch / ember crater ring on heavy fire & ground hits
+        if (props.scorch) {
+          const scFx = props.scorch;
+          const scT = clamp((it - 0.04) / 0.92, 0, 1);
+          const showSc = scT > 0 && scT < 1;
+          scFx.grp.visible = showSc;
+          if (showSc) {
+            const exp = easeOutCubic(clamp(scT / 0.32, 0, 1));
+            const crX = capRing(Math.max(22 * vpScale, footRx * (0.78 + exp * 0.44)));
+            const crY = capRing(crX * (dFit.isWide ? 0.68 : 0.80));
+            scFx.craterDisc.position.set(footPt.x, footPt.y + 1, 18);
+            scFx.craterDisc.scale.set(crX, crY, 1);
+            scFx.emberRing.position.set(footPt.x, footPt.y + 2, 19);
+            scFx.emberRing.scale.set(capRing(crX * 0.92), capRing(crY * 0.92), 4 * vpScale);
+            scFx.emberRing.rotation.z = scT * 0.6;
+            for (const fl of scFx.flecks) {
+              const rad = capRing(crX * (0.68 + scT * 0.34));
+              fl.m.position.set(
+                footPt.x + Math.cos(fl.a + scT * 1.1) * rad,
+                footPt.y + (3 + scT * 20 * fl.hBias) * vpScale,
+                25
+              );
+              fl.m.scale.setScalar((4.6 * (1 - scT * 0.65)) * vpScale);
+              fl.m.rotation.set(scT * 4, fl.a, scT * 3);
+            }
           }
         }
 
@@ -1648,7 +2210,7 @@ export function createVfx3d(THREE, opts = {}) {
       durationMul: 0.92,
       seed: abilitySpec.seed || hashStr(abilitySpec.name || 'ability')
     };
-    return buildAttackNode({ name: moveLikeSpec.name, damage: targetCtx?.damage || 20, energyType: moveLikeSpec.type }, src, dst, targetCtx, moveLikeSpec, animScale, startMs);
+    return buildAttackNode({ name: moveLikeSpec.name, damage: targetCtx?.damage || 20, energyType: moveLikeSpec.type, _isAbilityBurst: true }, src, dst, targetCtx, moveLikeSpec, animScale, startMs);
   }
 
   function triggerEnergy(src, dst, energyType = 'colorless', animScale = 1, startMs = null) {
@@ -1772,12 +2334,25 @@ export function createVfx3d(THREE, opts = {}) {
       root.add(m);
       cubes.push({ m, strand: i % 2, u: Math.floor(i / 2) / 8 });
     }
+    const haloRim = new THREE.Mesh(geo.torusThin, mt.basic('#0f172a', { opacity: 0.72, depthWrite: false }));
+    haloRim.rotation.x = Math.PI * 0.42;
     const halo = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.95 }));
     halo.rotation.x = Math.PI * 0.42;
-    const crown = addOutlinedMesh(root, geo.hexRing, mt.lit('#fbbf24', { metalness: 0.75, emissiveIntensity: 0.55 }), null, '#78350f', mt);
+    const crownRim = new THREE.Mesh(geo.hexRing, mt.basic('#0f172a', { opacity: 0.92, depthWrite: false }));
+    crownRim.rotation.x = Math.PI * 0.42;
+    crownRim.scale.set(25, 25, 18);
+    const crown = addSilhouetteMesh(
+      root,
+      geo.hexRing,
+      mt.lit('#f59e0b', { emissive: '#fbbf24', metalness: 0.72, emissiveIntensity: 0.56 }),
+      '#0f172a',
+      mt,
+      1.12,
+      0.92
+    );
     crown.rotation.x = Math.PI * 0.42;
     crown.scale.set(22, 22, 16);
-    root.add(halo);
+    root.add(haloRim, halo, crownRim);
     scene.add(root);
     const item = {
       id: fxSeq++,
@@ -1805,11 +2380,19 @@ export function createVfx3d(THREE, opts = {}) {
           c.m.scale.setScalar(6 * vpScale);
           c.m.rotation.y = ang;
         }
-        halo.position.set(footPt.x, footPt.y + t * spanH * 0.65, 48);
+        const haloY = footPt.y + t * spanH * 0.65;
+        haloRim.position.set(footPt.x, haloY, 47);
+        halo.position.set(footPt.x, haloY, 48);
         const hs = Math.min(maxCap, Math.max(18 * vpScale, dFit.rx * (0.72 + Math.sin(t * Math.PI) * 0.55)));
+        haloRim.scale.set(Math.min(maxCap, hs * 1.07), Math.min(maxCap, hs * 1.07), 9 * vpScale);
         halo.scale.set(hs, hs, 8 * vpScale);
-        crown.position.set(headPt.x, headPt.y + (18 + Math.sin(t * Math.PI) * 10) * vpScale, 60);
-        crown.scale.setScalar(Math.min(maxCap, clamp(20 * dFit.sc, 14 * vpScale, 28 * vpScale)));
+        const crownY = headPt.y + (18 + Math.sin(t * Math.PI) * 10) * vpScale;
+        const cs = Math.min(maxCap, clamp(20 * dFit.sc, 14 * vpScale, 28 * vpScale));
+        crownRim.position.set(headPt.x, crownY, 59);
+        crownRim.scale.setScalar(Math.min(maxCap, cs * 1.14));
+        crownRim.rotation.z = t * 5;
+        crown.position.set(headPt.x, crownY, 60);
+        crown.scale.setScalar(cs);
         crown.rotation.z = t * 5;
         setFade(mt, t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1));
         return true;
@@ -2263,26 +2846,32 @@ export function createVfx3d(THREE, opts = {}) {
     if (disposed) return { id: 0, duration: 0 };
     const start = startMs ?? nowDefault();
     const isWin = outcome === 'win';
-    const duration = Math.round((isWin ? 2200 : 1600) * clamp(animScale || 1, 0.25, 3));
+    const scaleClamped = clamp(animScale || 1, 0.25, 3);
+    const duration = Math.round((isWin ? 2200 : 1650) * scaleClamped);
     const root = new THREE.Group();
     const mt = makeMatsTracker();
     const rng = mulberry32(hashStr(`victory|${outcome}`));
     const pieces = [];
-    const cols = isWin ? ['#d62828', '#fde047', '#ffffff', '#ef4444', '#fbbf24'] : ['#94a3b8', '#475569', '#dc2626', '#0f172a'];
-    const count = isWin ? 56 : 24;
+    const cols = isWin
+      ? ['#d62828', '#fde047', '#ffffff', '#ef4444', '#fbbf24']
+      : ['#0f172a', '#18181b', '#991b1b', '#dc2626', '#1e1b2e'];
+    const count = isWin ? 56 : 28;
     for (let i = 0; i < count; i++) {
+      const shardGeo = isWin ? geo.box : (i % 3 === 0 ? geo.leaf : geo.octa);
+      const shardEdge = isWin ? 'box' : (i % 3 === 0 ? 'leaf' : 'octa');
       const m = addOutlinedMesh(
         root,
-        isWin ? geo.box : geo.octa,
-        mt.lit(cols[i % cols.length], { emissiveIntensity: isWin ? 0.50 : 0.25, opacity: 0.96 }),
-        isWin ? 'box' : 'octa',
-        '#0f172a',
+        shardGeo,
+        mt.lit(cols[i % cols.length], { emissive: !isWin && i % 5 === 3 ? '#dc2626' : cols[i % cols.length], emissiveIntensity: isWin ? 0.50 : (i % 2 === 0 ? 0.22 : 0.42), opacity: 0.96 }),
+        shardEdge,
+        isWin ? '#0f172a' : '#020617',
         mt,
-        0.92
+        isWin ? 0.92 : 0.96
       );
-      m.scale.set(isWin ? 25 : 13, isWin ? 9 : 28, isWin ? 4 : 4);
+      m.scale.set(isWin ? 25 : 15, isWin ? 9 : 30, isWin ? 4 : 5);
       pieces.push({
         m,
+        isLeaf: !isWin && i % 3 === 0,
         xFrac: (rng() - 0.5) * 0.94,
         yStart: 0.56 + rng() * 0.22,
         spdY: 0.55 + rng() * 0.62,
@@ -2299,6 +2888,11 @@ export function createVfx3d(THREE, opts = {}) {
     let victoryHaloGold = null;
     let victoryHaloRed = null;
     const sideSparks = [];
+    // Defeat: brief t=0..0.4s cracked-octagon shockwave + subtle rising obsidian-crimson ember drift
+    let defeatOctObsidian = null;
+    let defeatOctCrimson = null;
+    const defeatCracks = [];
+    const defeatEmbers = [];
     if (isWin) {
       victoryHaloRim = new THREE.Mesh(geo.octRing, mt.basic('#0f172a', { opacity: 0.68, depthWrite: false }));
       victoryHaloGold = new THREE.Mesh(geo.octRing, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
@@ -2308,7 +2902,37 @@ export function createVfx3d(THREE, opts = {}) {
         const sp = addOutlinedMesh(root, geo.octa, mt.basic(i % 2 === 0 ? '#fde047' : '#d62828', { opacity: 0.96, depthWrite: false }), 'octa', '#0f172a', mt, 0.96);
         sideSparks.push({ m: sp, side: i % 2 === 0 ? -1 : 1, band: 0.34 + (i % 5) * 0.032, phase: rng() });
       }
+    } else {
+      defeatOctObsidian = new THREE.Mesh(geo.octRing, mt.basic('#0f172a', { opacity: 0.88, depthWrite: false }));
+      defeatOctCrimson = new THREE.Mesh(geo.octRing, mt.basic('#b91c1c', { opacity: 0.92, depthWrite: false }));
+      root.add(defeatOctObsidian, defeatOctCrimson);
+      for (let i = 0; i < 8; i++) {
+        const cr = new THREE.Mesh(geo.leaf, mt.basic(i % 2 === 0 ? '#0f172a' : '#991b1b', { opacity: 0.86, depthWrite: false, doubleSide: true }));
+        root.add(cr);
+        defeatCracks.push({ m: cr, a: (i / 8) * Math.PI * 2 + 0.18 });
+      }
+      const emberCols = ['#dc2626', '#f97316', '#fbbf24'];
+      for (let i = 0; i < 14; i++) {
+        const em = addOutlinedMesh(
+          root,
+          geo.octa,
+          mt.basic(emberCols[i % emberCols.length], { opacity: 0.88, depthWrite: false }),
+          'octa',
+          '#0f172a',
+          mt,
+          0.92
+        );
+        defeatEmbers.push({
+          m: em,
+          side: i % 2 === 0 ? -1 : 1,
+          band: 0.26 + (i % 7) * 0.032,
+          phase: rng(),
+          sway: 14 + rng() * 20,
+          sz: 5.5 + (i % 3) * 2.2
+        });
+      }
     }
+    const shockDurationMs = Math.max(200, 400 * scaleClamped);
     scene.add(root);
     const item = {
       id: fxSeq++,
@@ -2350,27 +2974,264 @@ export function createVfx3d(THREE, opts = {}) {
             sp.m.scale.setScalar(11 * vpScale * Math.sin(su * Math.PI));
             sp.m.rotation.set(t * 7, t * 9, 0);
           }
+        } else if (!isWin && defeatOctObsidian) {
+          // Brief t=0..0.4s cracked-octagon shockwave
+          const st = el / shockDurationMs;
+          const showShock = st >= 0 && st < 1;
+          defeatOctObsidian.visible = showShock;
+          defeatOctCrimson.visible = showShock;
+          if (showShock) {
+            const se = easeOutCubic(st);
+            const rMain = lerp(34 * vpScale, Math.min(w, h) * 0.46, se);
+            defeatOctObsidian.position.set(0, 0, 78);
+            defeatOctCrimson.position.set(0, 0, 79);
+            defeatOctObsidian.scale.set(rMain * 1.06, rMain * 0.88, 6 * vpScale);
+            defeatOctCrimson.scale.set(rMain * 0.94, rMain * 0.78, 6 * vpScale);
+            defeatOctObsidian.rotation.z = -st * 0.25;
+            defeatOctCrimson.rotation.z = st * 0.32;
+          }
+          for (const cr of defeatCracks) {
+            cr.m.visible = showShock;
+            if (!showShock) continue;
+            const se = easeOutCubic(st);
+            const d = lerp(42 * vpScale, Math.min(w, h) * 0.44, se);
+            cr.m.position.set(Math.cos(cr.a) * d, Math.sin(cr.a) * d * 0.82, 80);
+            cr.m.rotation.z = cr.a;
+            const len = (36 + (1 - st) * 34) * vpScale;
+            cr.m.scale.set(len, 6.5 * vpScale * (1 - st * 0.45), 4 * vpScale);
+          }
+          // Subtle ember drift framing the court edges
+          for (const em of defeatEmbers) {
+            const eu = (t * 0.85 + em.phase) % 1;
+            const ex = em.side * w * em.band + Math.sin(t * 5.2 + em.phase * 6.28) * em.sway * vpScale;
+            const ey = lerp(-h * 0.44, h * 0.36, eu);
+            em.m.position.set(ex, ey, 82);
+            em.m.scale.setScalar(em.sz * vpScale * Math.sin(eu * Math.PI));
+            em.m.rotation.set(t * 5, t * 7 + em.phase * 4, 0);
+          }
         }
         for (const p of pieces) {
-          p.m.scale.set((isWin ? 25 : 13) * vpScale, (isWin ? 9 : 28) * vpScale, 4 * vpScale);
           if (isWin) {
+            p.m.scale.set(25 * vpScale, 9 * vpScale, 4 * vpScale);
             const x = p.xFrac * w + Math.sin(t * p.freq * Math.PI + p.phase) * p.sway * vpScale;
             const y = (p.yStart - t * p.spdY * 1.35) * h;
             p.m.position.set(x, y, 88);
           } else {
-            // Stark diagonal shard sweep keeping center modal completely clear
+            // Crisp obsidian-crimson cracking shards sweeping diagonally while keeping center modal clear
+            const sx = (p.isLeaf ? 24 : 14) * vpScale;
+            const sy = (p.isLeaf ? 10 : 28) * vpScale;
+            p.m.scale.set(sx, sy, 5 * vpScale);
             const x = p.xFrac * w + t * p.diag * vpScale;
             const y = (p.yStart - t * 0.92 * p.spdY) * h;
             p.m.position.set(x, y, 84);
           }
-          p.m.rotation.set(t * p.spinX + p.phase, t * p.spinY, isWin ? t * 4 : 0.65);
+          p.m.rotation.set(t * p.spinX + p.phase, t * p.spinY, isWin ? t * 4 : (0.65 + t * 2.2));
         }
-        setFade(mt, t > 0.72 ? (1 - t) / 0.28 : 1);
+        const fade = t > 0.72 ? (1 - t) / 0.28 : 1;
+        setFade(mt, fade);
+        if (!isWin && defeatOctObsidian && defeatOctObsidian.visible) {
+          const shockFade = (1 - easeInCubic(clamp(el / shockDurationMs, 0, 1))) * fade;
+          defeatOctObsidian.material.opacity = 0.88 * shockFade;
+          defeatOctCrimson.material.opacity = 0.92 * shockFade;
+          for (const cr of defeatCracks) cr.m.material.opacity = 0.86 * shockFade;
+        }
         return true;
       }
     };
     activeFx.push(item);
     return { id: item.id, duration };
+  }
+
+  function setVenueTheme(theme) {
+    if (disposed) return;
+    const key = resolveVenuePresetKey(theme);
+    currentVenueKey = key;
+    const preset = VENUE_AMBIENT_PRESETS[key] || VENUE_AMBIENT_PRESETS.swiss;
+    for (let i = 0; i < ambientMotes.length; i++) {
+      const am = ambientMotes[i];
+      const col = preset.colors[i % preset.colors.length];
+      if (preset.mode === 'leaves') {
+        const isLeaf = i % 2 === 0;
+        am.mesh.geometry = isLeaf ? geo.leaf : geo.octa;
+        am.scaleX = isLeaf ? 1.55 : 0.92;
+        am.scaleY = isLeaf ? 0.92 : 0.92;
+        am.scaleZ = isLeaf ? 0.70 : 0.92;
+      } else if (preset.mode === 'embers') {
+        am.mesh.geometry = i % 3 === 0 ? geo.teardrop : geo.octa;
+        am.scaleX = 0.85;
+        am.scaleY = i % 3 === 0 ? 1.35 : 1.05;
+        am.scaleZ = 0.85;
+      } else if (preset.mode === 'spray') {
+        am.mesh.geometry = i % 2 === 0 ? geo.sphere : geo.octa;
+        am.scaleX = 0.95;
+        am.scaleY = 0.95;
+        am.scaleZ = 0.95;
+      } else if (preset.mode === 'arcane') {
+        am.mesh.geometry = geo.octa;
+        am.scaleX = 0.88;
+        am.scaleY = 1.25;
+        am.scaleZ = 0.88;
+      } else {
+        am.mesh.geometry = i % 2 === 0 ? geo.octa : geo.box;
+        am.scaleX = 1;
+        am.scaleY = 1;
+        am.scaleZ = 1;
+      }
+      am.mesh.material.color.set(col);
+      am.mesh.material.opacity = preset.mode === 'swiss'
+        ? (0.34 + (i % 3) * 0.08)
+        : (0.44 + (i % 3) * 0.10);
+    }
+  }
+
+  function triggerVenuePulse(intensity = 0.5, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const power = clamp(Number(intensity) || 0.5, 0.15, 1.25);
+    const duration = Math.round(480 + power * 140);
+    const preset = VENUE_AMBIENT_PRESETS[currentVenueKey] || VENUE_AMBIENT_PRESETS.swiss;
+    const [pMain, pAcc, pSoft] = preset.pulseCols;
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+
+    const rippleRim = new THREE.Mesh(geo.octRing, mt.basic('#0f172a', { opacity: 0.36 * power, depthWrite: false }));
+    const rippleMain = new THREE.Mesh(geo.octRing, mt.basic(pAcc, { opacity: 0.62 * power, depthWrite: false }));
+    root.add(rippleRim, rippleMain);
+
+    const rays = [];
+    for (let i = 0; i < 4; i++) {
+      const side = i < 2 ? -1 : 1;
+      const col = i % 2 === 0 ? pAcc : pMain;
+      const ray = new THREE.Mesh(geo.box, mt.basic(col, { opacity: (0.18 + (i % 2) * 0.08) * power, depthWrite: false }));
+      root.add(ray);
+      rays.push({ ray, side, idx: i % 2, tilt: side * (0.34 + (i % 2) * 0.16) });
+    }
+    const glints = [];
+    for (let i = 0; i < 6; i++) {
+      const gl = new THREE.Mesh(geo.octa, mt.basic(i % 2 === 0 ? pSoft : pAcc, { opacity: 0.68 * power, depthWrite: false }));
+      root.add(gl);
+      glints.push({ m: gl, a: (i / 6) * Math.PI * 2 + 0.25 });
+    }
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'venue_pulse',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, _sc, vpScaleIn) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
+        const t = el / duration;
+        const e = easeOutCubic(t);
+        const maxR = Math.hypot(w, h) * 0.50;
+        const r = lerp(48 * vpScale, maxR, e);
+        rippleRim.position.set(0, 0, 10);
+        rippleMain.position.set(0, 0, 11);
+        rippleRim.scale.set(r * 1.03, r * 0.80, 4 * vpScale);
+        rippleMain.scale.set(r, r * 0.77, 4 * vpScale);
+        rippleRim.rotation.z = t * 0.24;
+        rippleMain.rotation.z = t * 0.24;
+
+        for (const ry of rays) {
+          const rx = ry.side * w * (0.32 + ry.idx * 0.10);
+          const rayW = (24 + ry.idx * 14) * vpScale * (0.8 + Math.sin(t * Math.PI) * 0.45);
+          const rayH = h * (0.65 + e * 0.40);
+          ry.ray.position.set(rx, h * 0.14 - t * 28 * vpScale, 9);
+          ry.ray.scale.set(rayW, rayH, 2);
+          ry.ray.rotation.z = ry.tilt;
+        }
+        for (const gl of glints) {
+          const gd = r * 0.88;
+          gl.m.position.set(Math.cos(gl.a) * gd, Math.sin(gl.a) * gd * 0.76, 13);
+          gl.m.scale.setScalar((5.5 + power * 3) * vpScale * Math.sin(t * Math.PI));
+          gl.m.rotation.set(t * 5, t * 6, gl.a);
+        }
+        setFade(mt, Math.sin(t * Math.PI));
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function setLowHpAuras(list = []) {
+    if (disposed) return;
+    const arr = Array.isArray(list) ? list : [];
+    let count = 0;
+    for (let i = 0; i < arr.length && count < LOW_HP_POOL_SIZE; i++) {
+      const entry = arr[i];
+      if (!entry) continue;
+      const ratio = Number(entry.ratio);
+      if (!Number.isFinite(ratio) || ratio <= 0 || ratio > 0.25) continue;
+      const x = Number.isFinite(entry.x) ? entry.x : Number(entry.screenX);
+      const y = Number.isFinite(entry.y) ? entry.y : (Number.isFinite(entry.feetY) ? entry.feetY : Number(entry.screenY));
+      const hasSlotRef = Number.isFinite(entry.side) && (Number.isFinite(entry.slot) || Boolean(entry.role));
+      if (!hasSlotRef && (!Number.isFinite(x) || !Number.isFinite(y))) continue;
+      const slot = lowHpPool[count++];
+      slot.data = {
+        x: Number.isFinite(x) ? x : 0,
+        y: Number.isFinite(y) ? y : 0,
+        r: Number.isFinite(entry.r) ? entry.r : (Number.isFinite(entry.radiusPx) ? entry.radiusPx : 36),
+        ratio: clamp(ratio, 0.01, 0.25),
+        ref: hasSlotRef ? { side: entry.side, slot: entry.slot, role: entry.role } : null
+      };
+      slot.grp.visible = true;
+    }
+    for (let i = count; i < LOW_HP_POOL_SIZE; i++) {
+      lowHpPool[i].data = null;
+      lowHpPool[i].grp.visible = false;
+    }
+    lowHpActiveCount = count;
+    lowHpGroup.visible = count > 0;
+  }
+
+  function setToolGlints(list = []) {
+    if (disposed) return;
+    const arr = Array.isArray(list) ? list : [];
+    let count = 0;
+    for (let i = 0; i < arr.length && count < TOOL_GLINT_POOL_SIZE; i++) {
+      const entry = arr[i];
+      if (!entry) continue;
+      const x = Number.isFinite(entry.x) ? entry.x : Number(entry.screenX);
+      const y = Number.isFinite(entry.y) ? entry.y : (Number.isFinite(entry.feetY) ? entry.feetY : Number(entry.screenY));
+      const hasSlotRef = Number.isFinite(entry.side) && (Number.isFinite(entry.slot) || Boolean(entry.role));
+      if (!hasSlotRef && (!Number.isFinite(x) || !Number.isFinite(y))) continue;
+      const kind = String(entry.kind || 'bulb').toLowerCase();
+      const slot = toolGlintPool[count++];
+      slot.data = {
+        x: Number.isFinite(x) ? x : 0,
+        y: Number.isFinite(y) ? y : 0,
+        r: Number.isFinite(entry.r) ? entry.r : (Number.isFinite(entry.radiusPx) ? entry.radiusPx : 32),
+        kind,
+        ref: hasSlotRef ? { side: entry.side, slot: entry.slot, role: entry.role } : null
+      };
+      // Default warm amber filament for 記憶燈泡 / tools; subtle tool-kind tinting in place
+      if (kind.includes('cape') || kind.includes('leaf') || kind.includes('cloak')) {
+        slot.ringMat.color.set('#16a34a');
+        slot.sparkMat.color.set('#fde047');
+        slot.rimMat.color.set('#14532d');
+      } else if (kind.includes('poison') || kind.includes('barb')) {
+        slot.ringMat.color.set('#a855f7');
+        slot.sparkMat.color.set('#f0abfc');
+        slot.rimMat.color.set('#3b0764');
+      } else {
+        slot.ringMat.color.set('#f59e0b');
+        slot.sparkMat.color.set('#fde047');
+        slot.rimMat.color.set('#78350f');
+      }
+      slot.grp.visible = true;
+    }
+    for (let i = count; i < TOOL_GLINT_POOL_SIZE; i++) {
+      toolGlintPool[i].data = null;
+      toolGlintPool[i].grp.visible = false;
+    }
+    toolGlintActiveCount = count;
+    toolGlintGroup.visible = count > 0;
   }
 
   function setAmbientEnabled(enabled) {
@@ -2379,31 +3240,132 @@ export function createVfx3d(THREE, opts = {}) {
   }
 
   // -------------------------------------------------------------------------
-  // Render inside Battlefield3DModels' shared WebGL context
+  // Render inside Battlefield3DModels' shared WebGL context (idle-skip safe!)
   // -------------------------------------------------------------------------
 
   function render(renderer, width, height, nowMs = nowDefault(), slotCoordsMap = null) {
     if (disposed || !renderer || width < 2 || height < 2) return;
-    if (activeFx.length === 0 && passiveNodes.size === 0 && !ambientEnabled) return;
+    if (
+      activeFx.length === 0
+      && passiveNodes.size === 0
+      && lowHpActiveCount === 0
+      && toolGlintActiveCount === 0
+      && !ambientEnabled
+    ) {
+      return;
+    }
 
-    camera.left = -width * 0.5;
-    camera.right = width * 0.5;
-    camera.top = height * 0.5;
-    camera.bottom = -height * 0.5;
-    camera.updateProjectionMatrix();
+    if (width !== lastCamW || height !== lastCamH) {
+      camera.left = -width * 0.5;
+      camera.right = width * 0.5;
+      camera.top = height * 0.5;
+      camera.bottom = -height * 0.5;
+      camera.updateProjectionMatrix();
+      lastCamW = width;
+      lastCamH = height;
+    }
 
     const vpScale = clamp(Math.min(width / 1280, height / 720), 0.78, 1.9);
     const tSec = nowMs * 0.001;
     ambientGroup.visible = ambientEnabled;
     if (ambientEnabled) {
+      const preset = VENUE_AMBIENT_PRESETS[currentVenueKey] || VENUE_AMBIENT_PRESETS.swiss;
       for (const am of ambientMotes) {
-        const ax = am.side * width * am.bandX + Math.sin(tSec * am.spd + am.phase) * 14 * vpScale;
-        const ay = am.baseY * height + Math.cos(tSec * am.spd * 0.8 + am.phase) * 20 * vpScale;
+        let ax;
+        let ay;
+        if (preset.mode === 'leaves') {
+          const driftU = ((tSec * am.spd * 0.18 + am.idx / 12) % 1);
+          ax = am.side * width * am.bandX + Math.sin(tSec * am.spd * 1.4 + am.phase) * 20 * vpScale;
+          ay = (0.46 - driftU * 0.92) * height + Math.cos(tSec * 1.6 + am.phase) * 10 * vpScale;
+          am.mesh.rotation.set(Math.sin(tSec * 2.1 + am.phase) * 0.6, tSec * 1.2 + am.phase, Math.cos(tSec * 1.8 + am.phase) * 0.5);
+        } else if (preset.mode === 'embers') {
+          const riseU = ((tSec * am.spd * 0.24 + am.idx / 12) % 1);
+          ax = am.side * width * am.bandX + Math.sin(tSec * 2.2 + am.phase) * 14 * vpScale;
+          ay = (-0.46 + riseU * 0.92) * height;
+          am.mesh.rotation.set(0.2, tSec * 1.8 + am.phase, Math.sin(tSec * 2.4 + am.phase) * 0.25);
+        } else if (preset.mode === 'spray') {
+          ax = am.side * width * am.bandX + Math.sin(tSec * am.spd * 1.2 + am.phase) * 22 * vpScale;
+          ay = am.baseY * height + Math.sin(tSec * am.spd * 0.9 + am.phase) * 14 * vpScale;
+          am.mesh.rotation.set(tSec * 0.6 + am.phase, tSec * 0.8, 0);
+        } else {
+          ax = am.side * width * am.bandX + Math.sin(tSec * am.spd + am.phase) * 14 * vpScale;
+          ay = am.baseY * height + Math.cos(tSec * am.spd * 0.8 + am.phase) * 20 * vpScale;
+          am.mesh.rotation.set(tSec * 0.7 + am.phase, tSec * 0.9, 0);
+        }
         am.mesh.position.set(ax, ay, 8);
-        am.mesh.scale.setScalar(am.baseSz * vpScale);
-        am.mesh.rotation.set(tSec * 0.7 + am.phase, tSec * 0.9, 0);
+        const s = am.baseSz * vpScale;
+        am.mesh.scale.set(s * am.scaleX, s * am.scaleY, s * am.scaleZ);
       }
     }
+
+    if (lowHpActiveCount > 0) {
+      for (let i = 0; i < lowHpActiveCount; i++) {
+        const slot = lowHpPool[i];
+        const d = slot.data;
+        if (!d) { slot.grp.visible = false; continue; }
+        let sx = d.x;
+        let fy = d.y;
+        let rad = d.r;
+        if (d.ref && slotCoordsMap) {
+          const live = resolveSlot(slotCoordsMap, d.ref, null);
+          if (live) {
+            sx = live.x;
+            fy = Number.isFinite(live.feetY) ? live.feetY : live.y;
+            rad = live.radiusPx || rad;
+          }
+        }
+        const footPt = toWorld(sx, fy, width, height, 23);
+        const urgency = 1 + (0.25 - d.ratio) * 2.4;
+        const beat = 0.5 + 0.5 * Math.sin(tSec * 3.8 * urgency + i * 1.1);
+        const baseR = clamp(rad * 0.92, 18 * vpScale, 56 * vpScale);
+        const rx = baseR * (0.96 + beat * 0.08);
+        const ry = rx * 0.82;
+        slot.rim.position.set(footPt.x, footPt.y + 3 * vpScale, 22);
+        slot.ring.position.set(footPt.x, footPt.y + 3 * vpScale, 23);
+        slot.rim.scale.set(rx * 1.05, ry * 1.05, 5 * vpScale);
+        slot.ring.scale.set(rx, ry, 5 * vpScale);
+        slot.ringMat.opacity = 0.50 + beat * 0.36;
+        slot.rimMat.opacity = 0.32 + beat * 0.22;
+      }
+    }
+
+    if (toolGlintActiveCount > 0) {
+      for (let i = 0; i < toolGlintActiveCount; i++) {
+        const slot = toolGlintPool[i];
+        const d = slot.data;
+        if (!d) { slot.grp.visible = false; continue; }
+        let sx = d.x;
+        let fy = d.y;
+        let rad = d.r;
+        if (d.ref && slotCoordsMap) {
+          const live = resolveSlot(slotCoordsMap, d.ref, null);
+          if (live) {
+            sx = live.x;
+            fy = Number.isFinite(live.feetY) ? live.feetY : live.y;
+            rad = live.radiusPx || rad;
+          }
+        }
+        const footPt = toWorld(sx, fy, width, height, 25);
+        const rx = clamp(rad * 0.78, 15 * vpScale, 46 * vpScale);
+        const ry = rx * 0.78;
+        const glow = 0.5 + 0.5 * Math.sin(tSec * 2.6 + i * 1.7);
+        slot.rim.position.set(footPt.x, footPt.y + 5 * vpScale, 24);
+        slot.ring.position.set(footPt.x, footPt.y + 5 * vpScale, 25);
+        slot.rim.scale.set(rx * 1.06, ry * 1.06, 4 * vpScale);
+        slot.ring.scale.set(rx, ry, 4 * vpScale);
+        slot.ringMat.opacity = 0.62 + glow * 0.26;
+        const ang = tSec * 1.9 + i * 2.1;
+        slot.spark.position.set(
+          footPt.x + Math.cos(ang) * rx,
+          footPt.y + 5 * vpScale + Math.sin(ang) * ry * 0.36,
+          27
+        );
+        const spS = (3.4 + glow * 1.4) * vpScale;
+        slot.spark.scale.set(spS, spS * 1.25, spS);
+        slot.spark.rotation.set(tSec * 3, ang, 0);
+      }
+    }
+
     for (const node of passiveNodes.values()) {
       node.update(tSec, width, height, slotCoordsMap, vpScale);
     }
@@ -2419,7 +3381,15 @@ export function createVfx3d(THREE, opts = {}) {
       }
     }
 
-    if (activeFx.length === 0 && passiveNodes.size === 0 && !ambientEnabled) return;
+    if (
+      activeFx.length === 0
+      && passiveNodes.size === 0
+      && lowHpActiveCount === 0
+      && toolGlintActiveCount === 0
+      && !ambientEnabled
+    ) {
+      return;
+    }
 
     const prevAutoClear = renderer.autoClear;
     try {
@@ -2432,7 +3402,7 @@ export function createVfx3d(THREE, opts = {}) {
   }
 
   function hasActiveEffects() {
-    return activeFx.length > 0 || passiveNodes.size > 0;
+    return activeFx.length > 0 || passiveNodes.size > 0 || lowHpActiveCount > 0 || toolGlintActiveCount > 0;
   }
 
   function clearEffects() {
@@ -2444,14 +3414,36 @@ export function createVfx3d(THREE, opts = {}) {
     activeFx.length = 0;
   }
 
+  function clearForTransition(reason = 'transition') {
+    clearEffects();
+    if (reason === 'reset' || reason === 'dispose') {
+      setLowHpAuras([]);
+      setToolGlints([]);
+    }
+  }
+
   function dispose() {
     disposed = true;
     clearEffects();
+    for (let i = 0; i < LOW_HP_POOL_SIZE; i++) {
+      lowHpPool[i].data = null;
+      lowHpPool[i].grp.visible = false;
+    }
+    lowHpActiveCount = 0;
+    lowHpGroup.visible = false;
+    for (let i = 0; i < TOOL_GLINT_POOL_SIZE; i++) {
+      toolGlintPool[i].data = null;
+      toolGlintPool[i].grp.visible = false;
+    }
+    toolGlintActiveCount = 0;
+    toolGlintGroup.visible = false;
     for (const node of passiveNodes.values()) {
       passiveGroup.remove(node.root);
       node.mt.disposeAll();
     }
     passiveNodes.clear();
+    lowHpMt.disposeAll();
+    toolGlintMt.disposeAll();
     ambientMt.disposeAll();
     geo.dispose();
   }
@@ -2467,11 +3459,16 @@ export function createVfx3d(THREE, opts = {}) {
     triggerCardSlamPuff,
     triggerPrizeStream,
     triggerVictoryConfetti,
+    triggerVenuePulse,
+    setVenueTheme,
+    setLowHpAuras,
+    setToolGlints,
     setAmbientEnabled,
     syncPassiveAuras,
     render,
     hasActiveEffects,
     clearEffects,
+    clearForTransition,
     dispose
   };
 }

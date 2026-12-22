@@ -200,7 +200,11 @@ export const uiState = {
     playAnimMode: 'anim',
     playModal3DView: 'front',
     playAbortCtrl: null,
-    playAiBusy: false
+    playAiBusy: false,
+    playResultPeeking: false,
+    playSfxMuted: false,
+    playMvpText: '',
+    playFinishSummary: ''
   },
   auth: { mode: 'login' },
   qrImport: {
@@ -1456,9 +1460,9 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
   const energies = decodeSlotEnergyList(slot);
   const energyHtml = energies.length
     ? `<div class="play-slot-energies">${
-        energies.length <= 5
+        energies.length <= 3
           ? energies.map((e) => renderEnergyToken(e, 'xs')).join('')
-          : `${energies.slice(0, 4).map((e) => renderEnergyToken(e, 'xs')).join('')}<span class="ptcgp-e-more">+${energies.length - 4}</span>`
+          : `${energies.slice(0, 3).map((e) => renderEnergyToken(e, 'xs')).join('')}<span class="ptcgp-energy-count-badge">×${energies.length}</span>`
       }</div>`
     : '';
   const tools = [slot.toolName1, slot.toolName2].filter(Boolean);
@@ -1527,7 +1531,7 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
 
   return `
     <div
-      class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${isTarget ? 'is-targetable' : ''} ${hasUsableAbility ? 'has-ability' : ''} ${dragAttrs ? 'is-draggable' : ''}"
+      class="ptcgp-socket play-slot ${isActive ? 'is-active-slot' : 'is-bench-slot'} ${side === 0 ? 'is-player-side' : 'is-ai-side'} ${hpPct <= 30 ? 'is-low-hp' : ''} ${isTarget ? 'is-targetable' : ''} ${hasUsableAbility ? 'has-ability' : ''} ${dragAttrs ? 'is-draggable' : ''}"
       data-card-id="${esc(slot.card.cardId)}"
       ${glbAttrs}
       ${dropZoneAttrs}
@@ -1537,13 +1541,14 @@ function renderArenaSlot(session, side, slotIdx, pending, dragCtx = {}) {
       tabindex="0"
       aria-label="${esc(slot.card.name || rawCard?.name || roleLabel)}"
     >
+      ${glbAttrs ? '<span class="ptcgp-card-3d-backing" aria-hidden="true"></span>' : ''}
       ${renderCardImgTag(rawCard, 'ptcgp-slot-art', { eager: true })}
       ${glbAttrs && !energyHtml && !toolHtml && !statusHtml && !abilityPillHtml
         ? `<span class="ptcgp-model-name" aria-hidden="true">${esc(slot.card.name || rawCard?.name || '')}</span>`
         : ''}
       <div class="ptcgp-hp-badge">
         <strong class="ptcgp-hp-num">${Math.max(0, slot.hp)}</strong>
-        <div class="play-hp-bar"><i class="${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
+        <div class="play-hp-bar ptcgp-hp-bar"><i class="ptcgp-hp-fill ${hpTone}" style="width:${hpPct.toFixed(0)}%"></i></div>
       </div>
       ${abilityPillHtml}
       ${(toolHtml || statusHtml) ? `<div class="ptcgp-slot-tags">${toolHtml}${statusHtml}</div>` : ''}
@@ -1813,9 +1818,10 @@ export function renderPlayArenaSection() {
   else phaseTag = '你的回合';
 
   let matOverlayHtml = '';
+  let promoteAnchorHtml = '';
   if (s.phase === 'need_promote') {
-    matOverlayHtml = `
-      <div class="ptcgp-mat-overlay is-banner">
+    promoteAnchorHtml = `
+      <div class="ptcgp-mat-overlay is-banner play-promote-anchor" role="status">
         <div class="play-prompt-strip is-warn">
           <strong>戰鬥寶可夢已氣絕 — 請選擇接替寶可夢</strong>
         </div>
@@ -1905,15 +1911,19 @@ export function renderPlayArenaSection() {
   } else if (s.phase === 'finished') {
     if (uiState.battle.playResultReady !== false) {
       const winnerText = s.winner === 0 ? '你獲勝了！' : (s.winner === 1 ? 'AI 獲勝' : '雙方平手');
+      const isPeeking = Boolean(uiState.battle.playResultPeeking);
+      const mvpText = String(uiState.battle.playMvpText || '').trim();
       matOverlayHtml = `
-        <div class="ptcgp-mat-overlay is-result" role="dialog" aria-label="${esc(winnerText)}">
-          <div class="play-prompt-strip ptcgp-result-card ${s.winner === 0 ? 'is-win' : 'is-warn'}">
+        <div class="ptcgp-mat-overlay is-result ptcgp-end-backdrop${isPeeking ? ' is-peeking' : ''}" role="dialog" aria-label="${esc(winnerText)}">
+          <div class="play-prompt-strip ptcgp-result-card play-end-card ${s.winner === 0 ? 'is-win' : 'is-warn'}${isPeeking ? ' is-peeking' : ''}">
             <div class="ptcgp-result-head">
               <strong>${winnerText}（${p0Pts} : ${p1Pts} · 共 ${s.turn} 回合）</strong>
+              ${mvpText ? `<span class="play-end-mvp">${esc(mvpText)}</span>` : ''}
             </div>
             <div class="actions">
               <button class="btn btn-primary" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '再戰一局'}</button>
               <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
+              <button class="btn btn-outline" type="button" id="play-end-peek" data-action="play-end-peek" aria-pressed="${isPeeking ? 'true' : 'false'}">${isPeeking ? '顯示結果' : '查看終盤'}</button>
               <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
             </div>
           </div>
@@ -2132,15 +2142,20 @@ export function renderPlayArenaSection() {
         </div>
       ` : ''}
     `
-    : `<div class="play-desktop-status">${esc(phaseTag)}</div>`;
+    : '';
 
   const logsSlice = uiState.battle.playShowFullLog ? [...s.logs].reverse() : [...s.logs].slice(-14).reverse();
-  const logsHtml = logsSlice.map((entry) => `
+  const logsHtml = logsSlice.map((entry) => {
+    const turnBanner = String(entry.text || '').trim().match(/^[—–-]{2,}\s*(.+?)\s*[—–-]{2,}$/);
+    if (turnBanner) {
+      return `<li class="play-log-turn-divider"><span>${esc(turnBanner[1])}</span></li>`;
+    }
+    return `
     <li class="play-log-item is-${esc(entry.actor === 0 ? 'me' : entry.actor === 1 ? 'ai' : 'sys')}">
       <span class="play-log-turn">T${entry.turn}</span>
       <span class="play-log-text">${renderTextWithEnergyTokens(entry.text, 'xs')}</span>
-    </li>
-  `).join('');
+    </li>`;
+  }).join('');
 
   const coinFlip = s.lastCoinFlip;
   const showCoinBanner = Boolean(
@@ -2216,14 +2231,30 @@ export function renderPlayArenaSection() {
   const aiDeckLabel = resolvePlaySideDeckLabel(s, 1, 'AI');
   const playerDeckLabel = resolvePlaySideDeckLabel(s, 0, '玩家');
 
+  const isMatchPoint = p0Pts >= 2 || p1Pts >= 2;
+  const isDefeatCinematic = s.phase === 'finished' && s.winner === 1 && !uiState.battle.playResultPeeking;
+  const sfxMuted = Boolean(uiState.battle.playSfxMuted);
+  const sfxIconSvg = sfxMuted
+    ? '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>'
+    : '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.54 8.46a5 5 0 0 1 0 7.07"/><path d="M19.07 4.93a10 10 0 0 1 0 14.14"/></svg>';
+  const quickDockHtml = isPlayerTurn && (atkButtonsHtml || legalRetreats.length)
+    ? `<div class="ptcgp-quick-dock" role="group" aria-label="快捷操作">
+        ${atkButtonsHtml}
+        ${legalRetreats.length ? `<button class="play-action-chip is-retreat" type="button" data-action="play-start-retreat">撤退</button>` : ''}
+      </div>`
+    : '';
+  const idleNoticeLabel = s.phase === 'finished' ? '對戰結束' : (s.cur === 0 ? '你的回合' : '對手回合');
+  const idleNoticeTone = s.phase === 'finished' ? 'is-end' : (s.cur === 0 ? 'is-me' : 'is-ai');
+  const matchPointAttr = isMatchPoint ? ' data-match-point="1"' : '';
+
   return `
-    <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-anim-mode="${isAnim ? 'anim' : 'fast'}" data-arena-theme="${esc(arenaTheme)}" ${venueVars}>
+    <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}${isDefeatCinematic ? ' is-defeat-cinematic' : ''}" id="play-arena-shell" data-anim-mode="${isAnim ? 'anim' : 'fast'}" data-arena-theme="${esc(arenaTheme)}"${matchPointAttr} ${venueVars}>
       ${is3D ? '<canvas id="ptcgp-3d-env-canvas" class="ptcgp-3d-env-canvas" aria-hidden="true"></canvas>' : ''}
       ${is3D ? venueAir(venue) : ''}
       <div class="play-layout ${uiState.battle.playShowDrawer ? 'is-log-open' : ''}">
         <aside class="panel play-left-rail">
           <div class="play-inspector" id="play-inspector-body">${renderPlayInspectorBody()}</div>
-          <div class="play-desktop-cmds">${desktopCmdsHtml}</div>
+          ${desktopCmdsHtml ? `<div class="play-desktop-cmds">${desktopCmdsHtml}</div>` : ''}
         </aside>
 
         <section class="ptcgp-mat play-board" data-drop-zone="field">
@@ -2297,7 +2328,7 @@ export function renderPlayArenaSection() {
                 `
                 : isPlayerTurn
                   ? `<button class="ptcgp-turn-btn play-end-btn" type="button" data-action="play-run-action" data-key="end_turn"><span class="px-caret" aria-hidden="true">▶</span>結束回合</button>`
-                  : (s.phase === 'ai_turn' ? '' : `<span class="ptcgp-turn-btn is-wait">${esc(phaseTag)}</span>`)
+                  : ((s.phase === 'ai_turn' || s.phase === 'finished') ? '' : `<span class="ptcgp-turn-btn is-wait">${esc(phaseTag)}</span>`)
               }
             </div>
           </div>
@@ -2307,7 +2338,9 @@ export function renderPlayArenaSection() {
             ${playerInlinePickHtml}
             <div class="play-active-row ptcgp-active-row is-player">
               ${renderArenaSlot(s, 0, 0, pending, dragCtx)}
+              ${quickDockHtml}
             </div>
+            ${promoteAnchorHtml}
             <div class="play-bench-row ptcgp-bench is-player">
               ${[1, 2, 3].map((idx) => renderArenaSlot(s, 0, idx, pending, dragCtx)).join('')}
             </div>
@@ -2371,7 +2404,7 @@ export function renderPlayArenaSection() {
 
             <div class="play-energy-zone ptcgp-ez" data-energy-type="${esc(curEnergyKey || nxtEnergyKey || 'colorless')}" title="${esc(curEnergyStatus)}" aria-label="${esc(curEnergyStatus)}">
               <button
-                class="play-ez-orb ${isPlayerTurn && legalEnergies.length ? 'is-ready' : ''}"
+                class="play-ez-orb ptcgp-energy-medallion ${isPlayerTurn && legalEnergies.length ? 'is-ready' : 'is-spent'}"
                 type="button"
                 data-action="play-start-attach"
                 aria-label="${esc(curEnergyStatus)}"
@@ -2379,7 +2412,7 @@ export function renderPlayArenaSection() {
               >
                 ${curEnergyKey ? renderEnergyToken(curEnergyKey, 'md') : '<span class="play-ez-empty" aria-hidden="true"></span>'}
               </button>
-              <span class="ptcgp-ez-next" title="下回合能量">
+              <span class="ptcgp-ez-next ptcgp-energy-next-orb" title="下回合能量">
                 ${renderEnergyToken(nxtEnergyKey, 'xs')}
               </span>
             </div>
@@ -2408,12 +2441,13 @@ export function renderPlayArenaSection() {
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '重開'}</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
+              <button class="mini-pill play-sfx-btn ${sfxMuted ? 'is-muted' : 'is-on'}" type="button" id="play-sfx-toggle" data-action="play-sfx-toggle" aria-pressed="${sfxMuted ? 'true' : 'false'}" aria-label="${sfxMuted ? '開啟音效' : '靜音'}" title="${sfxMuted ? '開啟音效' : '靜音'}">${sfxIconSvg}</button>
             </div>
           </div>
           <div class="play-notice-slot is-idle" id="play-notice-slot" aria-live="polite">
             <div class="play-notice-head"><span class="px-caret" aria-hidden="true">▶</span><span>告示</span></div>
             <div class="play-notice-body" id="play-notice-body">
-              <div class="play-notice-idle ${s.cur === 0 ? 'is-me' : 'is-ai'}"><span class="play-notice-dot" aria-hidden="true"></span><span>${s.cur === 0 ? '待命' : '對手回合'}</span></div>
+              <div class="play-notice-idle ${idleNoticeTone}"><span class="play-notice-dot" aria-hidden="true"></span><span>${idleNoticeLabel}</span></div>
             </div>
           </div>
           <div class="play-log-head">

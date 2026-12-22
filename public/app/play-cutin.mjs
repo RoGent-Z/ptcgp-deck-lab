@@ -262,7 +262,39 @@ export function createPlayCutinController() {
   let stampTimer = null;
   let wipeEl = null;
   let stampEl = null;
+  let supExitTimer = null;
+  let finishGuardTimer = null;
+  let onSkipHook = null;
   let seq = 0;
+
+  function renderSilWrap(src, cls, extraAttrs = '') {
+    return `<span class="cutin-sil-wrap ${cls}"${extraAttrs}>
+      <img class="cutin-sil-color" src="${esc(src)}" alt="" decoding="sync">
+      <span class="cutin-sil-flash" aria-hidden="true" style="--sil-mask:url('${esc(src)}')"></span>
+    </span>`;
+  }
+
+  function mountNoticeToastEl(el) {
+    if (typeof document === 'undefined' || typeof window === 'undefined' || window.innerWidth < 900) return false;
+    const noticeBody = document.getElementById('play-notice-body');
+    const noticeSlot = document.getElementById('play-notice-slot');
+    if (!noticeBody) return false;
+    noticeBody.querySelectorAll('.cutin-toast.is-in-notice').forEach((n) => n.remove());
+    noticeBody.appendChild(el);
+    noticeSlot?.classList.remove('is-idle');
+    return true;
+  }
+
+  function clearNoticeToasts() {
+    if (typeof document === 'undefined') return;
+    document.querySelectorAll('#play-notice-body .cutin-toast.is-in-notice').forEach((el) => el.remove());
+  }
+
+  function clearTimers() {
+    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
+    if (supExitTimer) { clearTimeout(supExitTimer); supExitTimer = null; }
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+  }
 
   function ensureLayer() {
     if (typeof document === 'undefined') return null;
@@ -282,8 +314,8 @@ export function createPlayCutinController() {
   }
 
   function clearTransitionCutins() {
-    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
-    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    clearTimers();
+    clearNoticeToasts();
     if (!layerEl) return;
     for (const sel of ['.cutin-supporter', '.cutin-entry', '.cutin-move', '.cutin-ability', '.cutin-toast']) {
       layerEl.querySelectorAll(sel).forEach((el) => el.remove());
@@ -291,7 +323,22 @@ export function createPlayCutinController() {
     if (!wipeEl && !stampEl) layerEl.classList.remove('is-active');
   }
 
-  function clearForTransition() {
+  function clearForTransition(reason = '') {
+    if (reason === 'finish') {
+      // Keep active lethal move cut-in briefly (~750ms hero beat) before clearing for match-end stamp
+      const hasMove = Boolean(layerEl?.querySelector('.cutin-move'));
+      if (hasMove && cutinTimer) {
+        if (finishGuardTimer) clearTimeout(finishGuardTimer);
+        clearTimeout(cutinTimer);
+        cutinTimer = null;
+        finishGuardTimer = setTimeout(() => {
+          finishGuardTimer = null;
+          clearTransitionCutins();
+        }, 750);
+        return;
+      }
+    }
+    if (finishGuardTimer) { clearTimeout(finishGuardTimer); finishGuardTimer = null; }
     clearTransitionCutins();
   }
 
@@ -301,9 +348,34 @@ export function createPlayCutinController() {
     }
   }
 
+  function hasActiveBanner() {
+    if (wipeEl?.isConnected || stampEl?.isConnected) return true;
+    if (layerEl?.querySelector('.cutin-supporter, .cutin-entry, .cutin-move, .cutin-ability, .cutin-toast')) return true;
+    return false;
+  }
+
+  function skipActiveBanner() {
+    if (!hasActiveBanner()) return false;
+    if (finishGuardTimer) { clearTimeout(finishGuardTimer); finishGuardTimer = null; }
+    clearTimers();
+    clearNoticeToasts();
+    if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
+    if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
+    if (wipeEl) { wipeEl.remove(); wipeEl = null; }
+    if (stampEl) { stampEl.remove(); stampEl = null; }
+    setBodyTurnWipe(false);
+    if (layerEl) {
+      layerEl.innerHTML = '';
+      layerEl.classList.remove('is-active');
+    }
+    try { onSkipHook?.(); } catch {}
+    return true;
+  }
+
   function clear() {
-    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
-    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    if (finishGuardTimer) { clearTimeout(finishGuardTimer); finishGuardTimer = null; }
+    clearTimers();
+    clearNoticeToasts();
     if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
     if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
     if (wipeEl) { wipeEl.remove(); wipeEl = null; }
@@ -315,7 +387,7 @@ export function createPlayCutinController() {
     }
   }
 
-  function showTurnWipe(turn = 1, isPlayer = true, { animMode = 'anim', reducedMotion = prefersReducedMotion() } = {}) {
+  function showTurnWipe(turn = 1, isPlayer = true, { animMode = 'anim', reducedMotion = prefersReducedMotion(), matchPoint = false } = {}) {
     if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
     const root = ensureLayer();
     if (!root) return 0;
@@ -323,15 +395,17 @@ export function createPlayCutinController() {
     if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
     if (wipeEl) { wipeEl.remove(); wipeEl = null; }
     const sideCls = isPlayer ? 'is-me' : 'is-ai';
+    const mpCls = matchPoint ? ' is-match-point' : '';
     const label = isPlayer ? '你的回合' : '對手回合';
     const turnNum = Math.max(1, Math.round(Number(turn) || 1));
     const el = document.createElement('div');
-    el.className = `cutin-turn-wipe ${sideCls}`;
+    el.className = `cutin-turn-wipe ${sideCls}${mpCls}`;
     el.style.setProperty('--wipe-ms', `${TURN_WIPE_MS}ms`);
     el.setAttribute('aria-hidden', 'true');
     el.innerHTML = `
       <div class="cutin-turn-bar">
         <span class="cutin-turn-ticks"></span>
+        ${matchPoint ? '<span class="cutin-turn-mp-chip">賽末點</span>' : ''}
         <span class="cutin-turn-label"><span class="px-caret">▶</span>${esc(label)}</span>
         <span class="cutin-turn-num">第 ${turnNum} 回合</span>
       </div>
@@ -440,20 +514,26 @@ export function createPlayCutinController() {
       </div>
     `;
     cutinTimer = setTimeout(() => {
-      if (root.querySelector(`[data-run="${runId}"]`)) {
-        root.innerHTML = '';
-        root.classList.remove('is-active');
+      const node = root.querySelector(`[data-run="${runId}"]`);
+      if (node) {
+        node.classList.add('is-exiting');
+        supExitTimer = setTimeout(() => {
+          supExitTimer = null;
+          if (root.querySelector(`[data-run="${runId}"]`)) {
+            root.innerHTML = '';
+            root.classList.remove('is-active');
+          }
+        }, 140);
       }
       cutinTimer = null;
-    }, durationMs + 40);
+    }, Math.max(120, durationMs - 140));
   }
 
-  // B. Pokémon Entry / Evolution Cut-in: Vertical rising spotlight column + circular Poké Ball ring + split shutter silhouette
+  // B. Pokémon Entry / Evolution Cut-in: Vertical rising spotlight column + circular Poké Ball ring + GPU white-flash reveal
   function showEntryCutin(ev, card, { durationMs = 1156, spriteMap = null } = {}) {
     const root = ensureLayer();
     if (!root) return;
-    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
-    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    clearTimers();
 
     const isEvolve = ev.kind === 'evolve';
     const sideCls = ev.side === 0 ? 'is-me' : 'is-ai';
@@ -468,7 +548,7 @@ export function createPlayCutinController() {
     const silHtml = spriteUrl
       ? `<div class="cutin-entry-ring">
            <img class="cutin-entry-sil is-rim" src="${esc(spriteUrl)}" alt="" decoding="sync">
-           <img class="cutin-entry-sil is-core" src="${esc(spriteUrl)}" alt="" decoding="sync">
+           ${renderSilWrap(spriteUrl, 'cutin-entry-sil is-core')}
          </div>`
       : (card
           ? `<div class="cutin-entry-ring is-card-fallback">
@@ -511,18 +591,21 @@ export function createPlayCutinController() {
     }, durationMs + 40);
   }
 
-  // C. Pokémon Move Cut-in: Steep diagonal slash-blade slice + oversized chromatic silhouette reveal
+  // C. Pokémon Move Cut-in: Steep diagonal slash-blade slice + GPU white-flash reveal + bonus damage roll-up
   function showMoveCutin(ev, card, { durationMs = 3200, spriteMap = null } = {}) {
     const root = ensureLayer();
     if (!root) return;
-    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
-    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    clearTimers();
 
     const side = Number(ev.attackerSide ?? ev.side ?? 1) === 0 ? 0 : 1;
     const sideCls = side === 0 ? 'is-me' : 'is-ai';
     const eKey = String(ev.energyType || 'colorless').toLowerCase();
     const palette = MOVE_ENERGY_COLORS[eKey] || MOVE_ENERGY_COLORS.colorless;
     const rawDmg = Math.max(0, Number(ev.totalDamage ?? ev.damage) || 0);
+    const baseDmgRaw = Number(ev.baseDamage);
+    const baseDmg = Number.isFinite(baseDmgRaw) && baseDmgRaw > 0 && baseDmgRaw < rawDmg
+      ? Math.round(baseDmgRaw)
+      : (ev.bonusDamage > 0 && rawDmg > Number(ev.bonusDamage) ? Math.round(rawDmg - Number(ev.bonusDamage)) : 0);
     const tierCls = rawDmg >= 120 ? 'tier-max' : (rawDmg >= 60 ? 'tier-heavy' : 'tier-light');
     const atkName = String(ev.attackerName || card?.name || '');
     const moveName = String(ev.moveName || '招式');
@@ -532,13 +615,15 @@ export function createPlayCutinController() {
       ? `<div class="cutin-move-sil-stage">
            <img class="cutin-move-sil is-shadow" src="${esc(spriteUrl)}" alt="" decoding="sync">
            <img class="cutin-move-sil is-rim" src="${esc(spriteUrl)}" alt="" decoding="sync">
-           <img class="cutin-move-sil is-core" src="${esc(spriteUrl)}" alt="" decoding="sync">
+           ${renderSilWrap(spriteUrl, 'cutin-move-sil is-core')}
          </div>`
       : (card
           ? `<div class="cutin-move-sil-stage is-card-fallback">${renderCardImgTag(card, 'cutin-move-card-img', { eager: true, alt: atkName })}</div>`
           : '');
     const dmgHtml = rawDmg > 0
-      ? `<span class="cutin-move-dmg">${Math.round(rawDmg)}</span>`
+      ? (baseDmg > 0
+          ? `<span class="cutin-move-dmg is-rollup"><small class="cutin-move-dmg-base">${baseDmg}</small><span class="cutin-move-dmg-arrow" aria-hidden="true">→</span><b class="cutin-move-dmg-final">${Math.round(rawDmg)}!</b></span>`
+          : `<span class="cutin-move-dmg">${Math.round(rawDmg)}</span>`)
       : '';
     const koHtml = ev.isKo
       ? '<span class="cutin-move-ko">KO</span>'
@@ -603,7 +688,7 @@ export function createPlayCutinController() {
       ? `<div class="cutin-ability-iris">
            <span class="cutin-ability-reticle" aria-hidden="true"></span>
            <img class="cutin-ability-sil is-rim" src="${esc(spriteUrl)}" alt="" decoding="sync">
-           <img class="cutin-ability-sil is-core" src="${esc(spriteUrl)}" alt="" decoding="sync">
+           ${renderSilWrap(spriteUrl, 'cutin-ability-sil is-core')}
          </div>`
       : (card
           ? `<div class="cutin-ability-iris is-card-fallback">
@@ -672,17 +757,8 @@ export function createPlayCutinController() {
       ? `<div class="cutin-toast-card">${renderCardImgTag(card, 'cutin-toast-img', { eager: true, alt: title })}</div>`
       : '';
     const runId = ++seq;
-    const noticeSlot = (typeof document !== 'undefined' && typeof window !== 'undefined' && window.innerWidth >= 900)
-      ? document.getElementById('play-notice-body')
-      : null;
-    const nr = noticeSlot ? noticeSlot.getBoundingClientRect() : null;
-    const inNotice = Boolean(nr && nr.width > 80 && nr.height > 20);
-    const posStyle = inNotice
-      ? `left:${Math.round(nr.left)}px;top:${Math.round(nr.top)}px;width:${Math.round(nr.width)}px;height:${Math.round(nr.height)}px;right:auto;bottom:auto;max-width:${Math.round(nr.width)}px;`
-      : '';
-    root.classList.add('is-active');
-    root.innerHTML = `
-      <div class="cutin-toast ${sideCls} ${inNotice ? 'is-in-notice' : ''} is-kind-${esc(ev.kind)}" data-run="${runId}" style="--toast-ms:${durationMs}ms;${posStyle}">
+    const html = `
+      <div class="cutin-toast ${sideCls} is-kind-${esc(ev.kind)}" data-run="${runId}" style="--toast-ms:${durationMs}ms">
         ${cardHtml}
         <div class="cutin-toast-body">
           <span class="cutin-toast-stamp"><span class="px-caret">▶</span>${esc(sideLabel)} · ${esc(stamp)}</span>
@@ -690,6 +766,20 @@ export function createPlayCutinController() {
         </div>
       </div>
     `;
+    const temp = typeof document !== 'undefined' ? document.createElement('div') : null;
+    if (temp) temp.innerHTML = html.trim();
+    const toastNode = temp?.firstElementChild || null;
+    const mountedInNotice = Boolean(toastNode && mountNoticeToastEl(toastNode));
+    if (mountedInNotice) {
+      toastNode.classList.add('is-in-notice');
+      toastTimer = setTimeout(() => {
+        if (toastNode.isConnected) toastNode.remove();
+        toastTimer = null;
+      }, durationMs + 40);
+      return;
+    }
+    root.classList.add('is-active');
+    root.innerHTML = html;
     toastTimer = setTimeout(() => {
       if (root.querySelector(`[data-run="${runId}"]`)) {
         root.innerHTML = '';
@@ -707,24 +797,16 @@ export function createPlayCutinController() {
       const raw = (map && typeof map === 'object') ? map : {};
       abilityVfxMap = (raw.abilities && typeof raw.abilities === 'object') ? raw.abilities : raw;
     },
+    setOnSkipHook(fn) {
+      onSkipHook = typeof fn === 'function' ? fn : null;
+    },
+    hasActiveBanner,
+    skipActiveBanner,
     showAbilityCutin,
     showTurnWipe,
     showMatchEndStamp,
     repositionToast() {
-      if (!layerEl) return;
-      const toast = layerEl.querySelector('.cutin-toast.is-in-notice');
-      if (!toast) return;
-      const noticeSlot = (typeof document !== 'undefined' && typeof window !== 'undefined' && window.innerWidth >= 900)
-        ? document.getElementById('play-notice-body')
-        : null;
-      const nr = noticeSlot ? noticeSlot.getBoundingClientRect() : null;
-      if (nr && nr.width > 80 && nr.height > 20) {
-        toast.style.left = `${Math.round(nr.left)}px`;
-        toast.style.top = `${Math.round(nr.top)}px`;
-        toast.style.width = `${Math.round(nr.width)}px`;
-        toast.style.maxWidth = `${Math.round(nr.width)}px`;
-        toast.style.height = `${Math.round(nr.height)}px`;
-      }
+      // Toasts are now mounted directly inside #play-notice-body on desktop.
     },
     clear,
     clearForTransition,
