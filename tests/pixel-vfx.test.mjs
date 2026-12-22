@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import * as THREE from '../public/assets/three-0.170.0/three.module.min.js';
-import { getBattleSlotElevation } from '../public/app/pokemon3d.mjs';
+import { computeRealWorldHeightMeters, getBattleSlotElevation } from '../public/app/pokemon3d.mjs';
 import { createVfx3d } from '../public/app/vfx3d.mjs';
 import {
   buildPixelAttackEffect,
@@ -302,4 +302,28 @@ test('vfx3d.mjs contains zero bitmap overlays/backdrop-filter and runs cleanly w
   assert.equal(vfx3d.hasActiveEffects(), true);
   vfx3d.dispose();
   assert.equal(vfx3d.hasActiveEffects(), false);
+});
+
+test('computeRealWorldHeightMeters stays strictly monotonic from 0.1m Joltik to 14.5m Wailord with low floor <= 0.16m', () => {
+  const ladder = [
+    ['joltik', 0.1],
+    ['eevee', 0.3],
+    ['pikachu', 0.4],
+    ['charmander', 0.6],
+    ['raichu', 0.8],
+    ['charizard', 1.7],
+    ['dragonite', 2.2],
+    ['gyarados', 6.5],
+    ['rayquaza', 7.0],
+    ['wailord', 14.5]
+  ];
+  let prev = 0;
+  for (const [slug, rawM] of ladder) {
+    const eff = computeRealWorldHeightMeters(rawM, slug);
+    if (slug === 'joltik') {
+      assert.ok(eff <= 0.16, `Joltik effective height (${eff}m) must be <= 0.16m`);
+    }
+    assert.ok(eff > prev, `${slug} (${rawM}m -> ${eff.toFixed(3)}m) must be strictly taller than previous (${prev.toFixed(3)}m)`);
+    prev = eff;
+  }
 });

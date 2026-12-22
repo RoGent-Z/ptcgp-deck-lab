@@ -752,6 +752,12 @@ function ensureBattlefieldVfx3d(models) {
               Number(side) === 1 ? 'ai' : 'player',
               Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
             ) || null
+          ),
+          getSlotWorldInfo: (side, slot) => (
+            battlefield3dModels?.getSlotWorldInfo?.(
+              Number(side) === 1 ? 'ai' : 'player',
+              Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
+            ) || null
           )
         });
       }
@@ -779,14 +785,32 @@ function computePassiveAuras(session) {
       if (!spec || (spec.mode !== 'passive' && spec.mode !== 'passive_damage')) continue;
       if (!spec.auraStyle || spec.auraStyle === 'none') continue;
       const slug = rawCard ? getPokemonSpriteSlug(rawCard, state.spriteMap) : '';
+      const role = slot > 0 ? `bench-${slot - 1}` : 'active';
+      const wInfo = battlefield3dModels?.getSlotWorldInfo?.(side === 1 ? 'ai' : 'player', role);
+      const liveMeta = wInfo?.valid && (!wInfo.slug || !slug || wInfo.slug === slug)
+        ? {
+            bodyWidthPx: wInfo.bodyWidthPx,
+            bodyHeightPx: wInfo.bodyHeightPx,
+            fullWidthPx: wInfo.fullWidthPx,
+            fullHeightPx: wInfo.fullHeightPx,
+            headTopY: wInfo.headTopY,
+            feetY: wInfo.feetY,
+            radiusPx: wInfo.radiusPx,
+            aspect: wInfo.aspect,
+            liftPx: wInfo.liftPx,
+            isFlying: wInfo.isFlying,
+            effectiveHeightM: wInfo.effectiveHeightM
+          }
+        : {};
       out.push({
         key: `${side}:${slot}:${sl.card?.uid || cid || slug}`,
         side,
         slot,
-        role: slot > 0 ? `bench-${slot - 1}` : 'active',
+        role,
         auraStyle: spec.auraStyle,
         palette: spec.palette,
-        slug
+        slug,
+        ...liveMeta
       });
     }
   }
@@ -965,6 +989,12 @@ function syncPlayArena3D() {
     vfx3d: battlefieldVfx3d,
     getSlotElevation: (side, slot) => (
       battlefield3dModels?.getSlotElevation?.(
+        Number(side) === 1 ? 'ai' : 'player',
+        Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
+      ) || null
+    ),
+    getSlotWorldInfo: (side, slot) => (
+      battlefield3dModels?.getSlotWorldInfo?.(
         Number(side) === 1 ? 'ai' : 'player',
         Number(slot) > 0 ? `bench-${Number(slot) - 1}` : 'active'
       ) || null

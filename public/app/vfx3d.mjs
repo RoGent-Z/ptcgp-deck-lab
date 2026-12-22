@@ -416,18 +416,68 @@ export function createVfx3d(THREE, opts = {}) {
       const found = (kRole && slotCoordsMap.get ? slotCoordsMap.get(kRole) : slotCoordsMap[kRole])
         || (kSlot && slotCoordsMap.get ? slotCoordsMap.get(kSlot) : slotCoordsMap[kSlot]);
       if (found && found.valid) {
+        const hasLiveBody = Number(found.bodyHeightPx) > 0 || Number.isFinite(found.headTopY);
         return {
           x: found.screenX,
           y: found.screenY,
           w: found.widthPx || fallback.w || 96,
           h: found.heightPx || fallback.h || 132,
-          feetY: found.feetY,
-          liftPx: found.liftPx || 0,
-          isFlying: Boolean(found.isFlying)
+          bodyWidthPx: Number(found.bodyWidthPx) || Number(fallback.bodyWidthPx) || 0,
+          bodyHeightPx: Number(found.bodyHeightPx) || Number(fallback.bodyHeightPx) || 0,
+          fullWidthPx: Number(found.fullWidthPx) || Number(fallback.fullWidthPx) || 0,
+          fullHeightPx: Number(found.fullHeightPx) || Number(fallback.fullHeightPx) || 0,
+          headTopY: Number.isFinite(found.headTopY) ? found.headTopY : fallback.headTopY,
+          feetY: Number.isFinite(found.feetY) ? found.feetY : fallback.feetY,
+          radiusPx: Number(found.radiusPx) || Number(fallback.radiusPx) || 0,
+          mouthOffsetX: Number.isFinite(found.mouthOffsetX) ? found.mouthOffsetX : (fallback.mouthOffsetX || 0),
+          mouthOffsetY: Number.isFinite(found.mouthOffsetY) ? found.mouthOffsetY : (fallback.mouthOffsetY || 0),
+          aspect: Number(found.aspect) || Number(fallback.aspect) || 0,
+          liftPx: Number(found.liftPx) || 0,
+          isFlying: Boolean(found.isFlying),
+          effectiveHeightM: Number(found.effectiveHeightM) || Number(found.heightM) || Number(fallback.effectiveHeightM) || 0,
+          _includesLift: hasLiveBody
         };
       }
     }
     return fallback;
+  }
+
+  function computeModelFit(slot, tCtxFallback = {}) {
+    const bodyW = Number(slot?.bodyWidthPx) || Number(tCtxFallback?.bodyWidthPx) || Number(slot?.w) || Number(tCtxFallback?.widthPx) || 76;
+    const bodyH = Number(slot?.bodyHeightPx) || Number(tCtxFallback?.bodyHeightPx) || Number(slot?.h) || Number(tCtxFallback?.heightPx) || 88;
+    const fullW = Math.max(bodyW, Number(slot?.fullWidthPx) || Number(tCtxFallback?.fullWidthPx) || bodyW);
+    const fullH = Math.max(bodyH, Number(slot?.fullHeightPx) || Number(tCtxFallback?.fullHeightPx) || bodyH);
+    const rad = Number(slot?.radiusPx) || Number(tCtxFallback?.radiusPx) || Math.max(12, Math.max(bodyW, bodyH) * 0.5);
+    const aspect = clamp(Number(slot?.aspect) || Number(tCtxFallback?.aspect) || (bodyW / Math.max(1, bodyH)), 0.42, 2.25);
+    const alreadyLifted = Boolean(slot?._includesLift || slot?._lifted);
+    const isFlying = Boolean(slot?.isFlying ?? tCtxFallback?.isFlying);
+    const rawLift = Number(slot?.liftPx) || Number(tCtxFallback?.flyingLiftPx) || (isFlying ? 28 : 0);
+    const liftApplied = alreadyLifted ? 0 : rawLift;
+    const centerY = (Number(slot?.y) || 0) - liftApplied;
+    const feetY = Number.isFinite(slot?.feetY) ? slot.feetY
+      : (Number.isFinite(tCtxFallback?.feetY) ? tCtxFallback.feetY : (centerY + bodyH * 0.5 + rawLift));
+    const headTopY = Number.isFinite(slot?.headTopY) ? slot.headTopY
+      : (Number.isFinite(tCtxFallback?.headTopY) ? tCtxFallback.headTopY : (centerY - bodyH * 0.5));
+    const mouthOffX = Number.isFinite(slot?.mouthOffsetX) ? slot.mouthOffsetX : (Number(tCtxFallback?.mouthOffsetX) || 0);
+    const mouthOffY = Number.isFinite(slot?.mouthOffsetY) ? slot.mouthOffsetY
+      : (Number.isFinite(tCtxFallback?.mouthOffsetY) ? tCtxFallback.mouthOffsetY : -bodyH * 0.14);
+    const sc = clamp(rad / 46, 0.42, 1.54);
+    const rx = clamp(bodyW * 0.56, 14, 78);
+    const ry = clamp(bodyH * 0.56, 14, 82);
+    const footRx = clamp(fullW * 0.46, 18, 68);
+    return {
+      bodyW, bodyH, fullW, fullH, rad, aspect, rx, ry, footRx, sc,
+      x: Number(slot?.x) || 0,
+      centerY,
+      feetY,
+      headTopY,
+      mouthX: (Number(slot?.x) || 0) + mouthOffX,
+      mouthY: centerY + mouthOffY,
+      liftApplied,
+      rawLift,
+      isWide: aspect > 1.28,
+      isTall: aspect < 0.72
+    };
   }
 
   // Converts CSS screen coord (origin top-left, +Y down) into ortho world coord (origin center, +Y up)
@@ -461,8 +511,17 @@ export function createVfx3d(THREE, opts = {}) {
 
     const tCtx = {
       heightM: Number(targetCtx?.heightM) || 1.2,
+      effectiveHeightM: Number(targetCtx?.effectiveHeightM) || Number(targetCtx?.heightM) || 1.2,
       widthPx: Number(targetCtx?.widthPx || dstRaw?.w) || 96,
       heightPx: Number(targetCtx?.heightPx || dstRaw?.h) || 132,
+      bodyWidthPx: Number(targetCtx?.bodyWidthPx || dstRaw?.bodyWidthPx) || 0,
+      bodyHeightPx: Number(targetCtx?.bodyHeightPx || dstRaw?.bodyHeightPx) || 0,
+      fullWidthPx: Number(targetCtx?.fullWidthPx || dstRaw?.fullWidthPx) || 0,
+      fullHeightPx: Number(targetCtx?.fullHeightPx || dstRaw?.fullHeightPx) || 0,
+      headTopY: Number.isFinite(targetCtx?.headTopY) ? targetCtx.headTopY : dstRaw?.headTopY,
+      feetY: Number.isFinite(targetCtx?.feetY) ? targetCtx.feetY : dstRaw?.feetY,
+      radiusPx: Number(targetCtx?.radiusPx || dstRaw?.radiusPx) || 0,
+      aspect: Number(targetCtx?.aspect || dstRaw?.aspect) || 0,
       isFlying: Boolean(targetCtx?.isFlying),
       flyingLiftPx: Number(targetCtx?.flyingLiftPx) || 0,
       targetType: normType(targetCtx?.targetType || 'colorless'),
@@ -475,10 +534,13 @@ export function createVfx3d(THREE, opts = {}) {
       isKo
     };
 
-    const hM = Math.max(0.15, tCtx.heightM);
-    const enemySizeMul = hM < 0.6 ? 0.80 : (hM > 2.2 || tCtx.isMega ? 1.32 : (hM > 1.6 ? 1.12 : 1.0));
-    const dmgMul = clamp(0.86 + Math.min(200, dmg) / 210, 0.86, 1.34);
-    const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.12 : 0) + (tCtx.isEx ? 0.06 : 0), 0.72, 1.56);
+    const hM = Math.max(0.10, tCtx.effectiveHeightM || tCtx.heightM);
+    const liveInitRad = tCtx.radiusPx || (Math.max(tCtx.bodyWidthPx, tCtx.bodyHeightPx) * 0.5);
+    const enemySizeMul = liveInitRad > 0
+      ? clamp(liveInitRad / 46, 0.42, 1.48)
+      : (hM < 0.45 ? 0.52 : (hM < 0.7 ? 0.72 : (hM > 2.2 || tCtx.isMega ? 1.32 : (hM > 1.6 ? 1.12 : 1.0))));
+    const dmgMul = clamp(0.88 + Math.min(200, dmg) / 240, 0.88, 1.28);
+    const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.08 : 0) + (tCtx.isEx ? 0.05 : 0), 0.42, 1.56);
 
     const baseMs = Math.max(820, Math.min(1820, (960 + dmg * 4.5) * (spec.durationMul || 1) * (isKo ? 1.12 : 1)));
     const duration = Math.round(baseMs * clamp(animScale || 1, 0.2, 3));
@@ -947,8 +1009,38 @@ export function createVfx3d(THREE, opts = {}) {
       arch,
       srcRef: srcRaw && Number.isFinite(srcRaw.side) ? { side: srcRaw.side, slot: srcRaw.slot, role: srcRaw.role } : null,
       dstRef: dstRaw && Number.isFinite(dstRaw.side) ? { side: dstRaw.side, slot: dstRaw.slot, role: dstRaw.role } : null,
-      srcFallback: { x: srcRaw?.x ?? 0, y: srcRaw?.y ?? 0, w: srcRaw?.w ?? 96, h: srcRaw?.h ?? 132 },
-      dstFallback: { x: dstRaw?.x ?? 0, y: dstRaw?.y ?? 0, w: dstRaw?.w ?? 96, h: dstRaw?.h ?? 132, _lifted: Boolean(dstRaw?._lifted) },
+      srcFallback: {
+        x: srcRaw?.x ?? 0,
+        y: srcRaw?.y ?? 0,
+        w: srcRaw?.w ?? 96,
+        h: srcRaw?.h ?? 132,
+        bodyWidthPx: srcRaw?.bodyWidthPx || 0,
+        bodyHeightPx: srcRaw?.bodyHeightPx || 0,
+        fullWidthPx: srcRaw?.fullWidthPx || 0,
+        fullHeightPx: srcRaw?.fullHeightPx || 0,
+        mouthOffsetX: srcRaw?.mouthOffsetX || 0,
+        mouthOffsetY: Number.isFinite(srcRaw?.mouthOffsetY) ? srcRaw.mouthOffsetY : undefined,
+        radiusPx: srcRaw?.radiusPx || 0,
+        liftPx: srcRaw?.liftPx || 0,
+        _lifted: Boolean(srcRaw?._lifted)
+      },
+      dstFallback: {
+        x: dstRaw?.x ?? 0,
+        y: dstRaw?.y ?? 0,
+        w: dstRaw?.w ?? 96,
+        h: dstRaw?.h ?? 132,
+        bodyWidthPx: dstRaw?.bodyWidthPx || tCtx.bodyWidthPx || 0,
+        bodyHeightPx: dstRaw?.bodyHeightPx || tCtx.bodyHeightPx || 0,
+        fullWidthPx: dstRaw?.fullWidthPx || tCtx.fullWidthPx || 0,
+        fullHeightPx: dstRaw?.fullHeightPx || tCtx.fullHeightPx || 0,
+        headTopY: Number.isFinite(dstRaw?.headTopY) ? dstRaw.headTopY : tCtx.headTopY,
+        feetY: Number.isFinite(dstRaw?.feetY) ? dstRaw.feetY : tCtx.feetY,
+        radiusPx: dstRaw?.radiusPx || tCtx.radiusPx || 0,
+        aspect: dstRaw?.aspect || tCtx.aspect || 0,
+        liftPx: dstRaw?.liftPx || tCtx.flyingLiftPx || 0,
+        isFlying: Boolean(dstRaw?.isFlying ?? tCtx.isFlying),
+        _lifted: Boolean(dstRaw?._lifted)
+      },
       targetCtx: tCtx,
       sc,
       startMs: start,
@@ -967,15 +1059,22 @@ export function createVfx3d(THREE, opts = {}) {
 
         const sSlot = resolveSlot(slotCoordsMap, item.srcRef, item.srcFallback);
         const dSlot = resolveSlot(slotCoordsMap, item.dstRef, item.dstFallback);
-        const lift = item.dstFallback._lifted ? 0 : (tCtx.isFlying ? (tCtx.flyingLiftPx > 0 ? tCtx.flyingLiftPx : (dSlot.liftPx || 28)) : 0);
-        const srcPt = toWorld(sSlot.x, sSlot.y - (sSlot.liftPx || 0) * 0.5, w, h, 40);
-        const dstPt = toWorld(dSlot.x, dSlot.y - lift, w, h, 50);
-        const footPt = toWorld(dSlot.x, dSlot.feetY ?? (dSlot.y + (dSlot.h || 132) * 0.28), w, h, 20);
+        const sFit = computeModelFit(sSlot, {});
+        const dFit = computeModelFit(dSlot, tCtx);
+        const effSc = clamp(dFit.sc * dmgMul, 0.42, 1.56);
+        const srcPt = toWorld(sFit.mouthX, sFit.mouthY, w, h, 42);
+        const dstPt = toWorld(dFit.x, dFit.centerY, w, h, 50);
+        const footPt = toWorld(dFit.x, dFit.feetY, w, h, 20);
+        const headPt = toWorld(dFit.x, dFit.headTopY, w, h, 56);
         const dx = dstPt.x;
         const dy = dstPt.y;
         const sx = srcPt.x;
         const sy = srcPt.y;
+        const rx = dFit.rx;
+        const ry = dFit.ry;
+        const footRx = dFit.footRx;
         const fade = t > 0.72 ? (1 - t) / 0.28 : 1;
+        const sc = effSc;
 
         if (family === 'hammer') {
           const swingT = easeInCubic(clamp(t / 0.36, 0, 1));
@@ -984,8 +1083,8 @@ export function createVfx3d(THREE, opts = {}) {
           props.arm.scale.setScalar(sc);
           props.arm.visible = t < 0.68;
           props.shock.position.set(footPt.x, footPt.y, 25);
-          const sr = (14 + easeOutCubic(it) * 50) * sc;
-          props.shock.scale.set(sr, sr, 8);
+          const sr = Math.max(14, footRx * (0.45 + easeOutCubic(it) * 0.85));
+          props.shock.scale.set(sr, sr * (dFit.isWide ? 0.72 : 1), 8);
           props.shock.visible = it > 0;
           for (const c of props.cracks) {
             c.wedge.visible = it > 0;
@@ -1052,14 +1151,17 @@ export function createVfx3d(THREE, opts = {}) {
           props.cloud.update(dx, dy, 50, it, sc);
         } else if (family === 'jaw') {
           const snap = clamp(t / 0.36, 0, 1);
-          const open = snap < 0.45 ? lerp(24, 52, easeOutCubic(snap / 0.45)) : lerp(52, 16, easeInCubic((snap - 0.45) / 0.55));
+          const jGap = Math.max(12, ry * 0.92);
+          const open = snap < 0.45 ? lerp(jGap * 0.6, jGap * 1.35, easeOutCubic(snap / 0.45)) : lerp(jGap * 1.35, Math.max(10, ry * 0.36), easeInCubic((snap - 0.45) / 0.55));
           const tilt = snap < 0.45 ? 0.22 : lerp(0.22, 0.06, (snap - 0.45) / 0.55);
-          props.upper.position.set(dx, dy + open * sc, 60);
-          props.lower.position.set(dx, dy - open * sc, 60);
+          const jScaleX = clamp(rx / 38, 0.55, 1.85);
+          const jScaleY = clamp(ry / 42, 0.52, 1.60);
+          props.upper.position.set(dx, dy + open, 60);
+          props.lower.position.set(dx, dy - open, 60);
           props.upper.rotation.z = tilt;
           props.lower.rotation.z = -tilt;
-          props.upper.scale.setScalar(sc);
-          props.lower.scale.setScalar(sc);
+          props.upper.scale.set(jScaleX, jScaleY, jScaleY);
+          props.lower.scale.set(jScaleX, jScaleY, jScaleY);
           props.cloud.update(dx, dy, 55, it, sc);
         } else if (family === 'pierce') {
           const u = easeOutCubic(clamp(t / 0.42, 0, 1));
@@ -1207,26 +1309,32 @@ export function createVfx3d(THREE, opts = {}) {
           props.cloud.update(dx, dy, 54, it, sc);
         } else if (family === 'cosmic') {
           if (props.outer) {
+            const cRad = Math.max(24, Math.max(rx, ry) * 1.15);
             props.outer.position.set(dx, dy, 58);
             props.inner.position.set(dx, dy, 56);
             props.hand1.position.set(dx, dy, 60);
             props.hand2.position.set(dx, dy, 60);
-            const s = (0.85 + Math.sin(t * Math.PI) * 0.25) * sc;
+            const s = (0.85 + Math.sin(t * Math.PI) * 0.22) * (cRad / 54);
             props.outer.scale.set(54 * s, 54 * s, 54);
             props.inner.scale.set(40 * s, 40 * s, 40);
             props.inner.rotation.z = -t * Math.PI * 2;
             props.hand1.rotation.z = -t * Math.PI * (arch === 'roar_time' ? 5.5 : 3.5);
             props.hand2.rotation.z = -t * Math.PI * 1.8;
+            props.hand1.scale.set(4.5 * Math.max(0.6, s), 38 * Math.max(0.6, s), 4);
+            props.hand2.scale.set(3.5 * Math.max(0.6, s), 26 * Math.max(0.6, s), 4);
           } else if (props.rift) {
             const open = Math.sin(clamp(t * 1.3, 0, 1) * Math.PI);
+            const rw = Math.max(30, rx * 1.42) * Math.max(0.2, open);
+            const rh = Math.max(10, ry * 0.42) * Math.max(0.2, open);
             props.rift.position.set(dx, dy, 60);
             props.rimR.position.set(dx, dy, 59);
-            props.rift.scale.set(60 * sc * Math.max(0.2, open), 18 * sc * Math.max(0.2, open), 8);
-            props.rimR.scale.set(42 * sc * Math.max(0.2, open), 14 * sc * Math.max(0.2, open), 8);
+            props.rift.scale.set(rw, rh, 8);
+            props.rimR.scale.set(rw * 0.72, rh * 0.80, 8);
           } else if (props.moon) {
-            props.moon.position.set(dx + 28 * sc, dy + 110 * sc, 60);
+            props.moon.position.set(dx + rx * 0.65, headPt.y + 42, 60);
             props.moon.rotation.z = Math.sin(t * 4) * 0.14;
-            props.col.position.set(dx + 8 * sc, dy + 42 * sc, 48);
+            props.col.position.set(dx + rx * 0.16, (headPt.y + dy) * 0.5 + 16, 48);
+            props.col.scale.set(clamp(rx * 0.65, 16, 44), Math.max(96, dFit.bodyH + 92), clamp(rx * 0.65, 16, 44));
           } else if (props.rings) {
             for (let i = 0; i < props.rings.length; i++) {
               const s = (arch === 'psy_crush' ? (1.15 - t * 0.35) : (0.8 + t * 0.3)) * sc;
@@ -1289,29 +1397,30 @@ export function createVfx3d(THREE, opts = {}) {
         if (props.shieldDome) {
           props.shieldDome.visible = it > 0;
           const dirSign = sy > dy ? -1 : 1;
-          props.shieldDome.position.set(dx, dy + dirSign * 14 * sc, 64);
-          props.shieldDome.scale.setScalar((34 + it * 12) * sc);
+          props.shieldDome.position.set(dx, dy + dirSign * Math.min(18, ry * 0.35), 64);
+          const domeMul = 1.12 + it * 0.24;
+          props.shieldDome.scale.set(Math.max(18, rx * domeMul), Math.max(18, ry * domeMul), Math.max(18, Math.max(rx, ry) * 0.92));
           props.shieldDome.rotation.y = t * 2.2;
         }
         if (props.weakRing) {
           props.weakRing.visible = it > 0;
           props.weakRing.position.set(dx, dy, 62);
-          const wr = (18 + easeOutCubic(it) * 46) * sc;
-          props.weakRing.scale.set(wr, wr, 7);
+          props.weakRing.scale.set(rx * (0.65 + easeOutCubic(it) * 0.85), ry * (0.65 + easeOutCubic(it) * 0.85), 7);
           props.weakShards.update(dx, dy, 64, it, sc);
         }
         if (props.reticle) {
           props.reticle.visible = t < 0.84;
           props.reticle.position.set(dx, dy, 68);
-          const rr = lerp(46, 24, easeOutCubic(clamp(t / 0.36, 0, 1))) * sc;
+          const rBase = Math.max(16, Math.max(rx, ry) * 0.9);
+          const rr = lerp(rBase * 1.48, rBase * 0.86, easeOutCubic(clamp(t / 0.36, 0, 1)));
           props.reticle.scale.set(rr, rr, 8);
           props.reticle.rotation.z = t * 4;
         }
         if (props.bossRing) {
           props.bossRing.visible = it > 0;
           props.bossRing.position.set(footPt.x, footPt.y, 26);
-          const br = (26 + easeOutCubic(it) * 56) * sc;
-          props.bossRing.scale.set(br, br, 7);
+          const brX = Math.max(22, footRx * (0.72 + easeOutCubic(it) * 0.72));
+          props.bossRing.scale.set(brX, brX * (dFit.isWide ? 0.75 : 1), 7);
         }
         if (props.antiAirJet) {
           const jt = clamp((t - item.impactFrac * 0.4) / 0.56, 0, 1);
@@ -1380,19 +1489,21 @@ export function createVfx3d(THREE, opts = {}) {
         root.visible = true;
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
+        const dFit = computeModelFit(dSlot, {});
         const sPt = toWorld(src.x, src.y, w, h, 50);
-        const dPt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 56);
+        const dPt = toWorld(dFit.x, dFit.centerY, w, h, 56);
         const travel = clamp(t / 0.58, 0, 1);
         const q = easeInOutQuad(travel);
         orb.visible = t <= 0.62;
-        orb.position.set(lerp(sPt.x, dPt.x, q), lerp(sPt.y, dPt.y, q) + Math.sin(q * Math.PI) * 86, 60);
+        orb.position.set(lerp(sPt.x, dPt.x, q), lerp(sPt.y, dPt.y, q) + Math.sin(q * Math.PI) * 76, 60);
+        orb.scale.setScalar(clamp(16 * dFit.sc, 11, 24));
         orb.rotation.set(t * 9, t * 11, 0);
         const bt = clamp((t - 0.58) / 0.42, 0, 1);
         ring.visible = bt > 0;
         ring.position.set(dPt.x, dPt.y, 44);
-        const rs = 16 + easeOutCubic(bt) * 52;
-        ring.scale.set(rs, rs, 8);
-        cloud.update(dPt.x, dPt.y, 52, bt, 1);
+        const rs = Math.max(14, dFit.rx * (0.45 + easeOutCubic(bt) * 0.85));
+        ring.scale.set(rs, rs * (dFit.isWide ? 0.72 : 1), 8);
+        cloud.update(dPt.x, dPt.y, 52, bt, clamp(dFit.sc, 0.55, 1.3));
         setFade(mt, bt > 0.55 ? (1 - bt) / 0.45 : 1);
         return true;
       }
@@ -1432,13 +1543,16 @@ export function createVfx3d(THREE, opts = {}) {
         root.visible = true;
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
-        const pt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 50);
-        ring.position.set(pt.x, pt.y - 18, 30);
-        const rs = 22 + easeOutCubic(t) * 58;
+        const dFit = computeModelFit(dSlot, {});
+        const pt = toWorld(dFit.x, dFit.centerY, w, h, 50);
+        const footPt = toWorld(dFit.x, dFit.feetY, w, h, 30);
+        ring.position.set(footPt.x, footPt.y, 30);
+        const rs = Math.max(18, dFit.footRx * (0.5 + easeOutCubic(t) * 0.85));
         ring.scale.set(rs, rs, 8);
         for (const hr of hearts) {
           const a = hr.a + t * 3.8;
-          hr.m.position.set(pt.x + Math.cos(a) * 36, pt.y - 12 + t * 76, 56 + Math.sin(a) * 18);
+          hr.m.position.set(pt.x + Math.cos(a) * clamp(dFit.rx * 0.92, 18, 48), footPt.y + t * Math.max(48, dFit.bodyH + 20), 56 + Math.sin(a) * 18);
+          hr.m.scale.setScalar(clamp(10 * dFit.sc, 6.5, 14));
           hr.m.rotation.y = a;
         }
         setFade(mt, t > 0.65 ? (1 - t) / 0.35 : 1);
@@ -1484,16 +1598,20 @@ export function createVfx3d(THREE, opts = {}) {
         root.visible = true;
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
-        const pt = toWorld(dSlot.x, dSlot.y - (dSlot.liftPx || 0) * 0.5, w, h, 50);
+        const dFit = computeModelFit(dSlot, {});
+        const footPt = toWorld(dFit.x, dFit.feetY, w, h, 48);
+        const headPt = toWorld(dFit.x, dFit.headTopY, w, h, 60);
+        const spanH = Math.max(58, (headPt.y - footPt.y) + 26);
         for (const c of cubes) {
           const ang = c.strand * Math.PI + t * 8 + c.u * Math.PI * 3;
-          c.m.position.set(pt.x + Math.cos(ang) * lerp(48, 22, c.u), pt.y - 26 + ((c.u + t) % 1) * 124, 54 + Math.sin(ang) * 20);
+          c.m.position.set(footPt.x + Math.cos(ang) * clamp(lerp(dFit.rx * 1.15, dFit.rx * 0.45, c.u), 16, 58), footPt.y + ((c.u + t) % 1) * spanH, 54 + Math.sin(ang) * 20);
           c.m.rotation.y = ang;
         }
-        halo.position.set(pt.x, pt.y - 22 + t * 56, 48);
-        const hs = 26 + Math.sin(t * Math.PI) * 34;
+        halo.position.set(footPt.x, footPt.y + t * spanH * 0.65, 48);
+        const hs = Math.max(18, dFit.rx * (0.72 + Math.sin(t * Math.PI) * 0.55));
         halo.scale.set(hs, hs, 8);
-        crown.position.set(pt.x, pt.y + 62 + Math.sin(t * Math.PI) * 18, 60);
+        crown.position.set(headPt.x, headPt.y + 18 + Math.sin(t * Math.PI) * 10, 60);
+        crown.scale.setScalar(clamp(20 * dFit.sc, 14, 28));
         crown.rotation.z = t * 5;
         setFade(mt, t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1));
         return true;
@@ -1538,35 +1656,39 @@ export function createVfx3d(THREE, opts = {}) {
       extraGeos: ballDisposables,
       startMs: start,
       duration,
-      update(nowMs, w, h) {
+      update(nowMs, w, h, slotCoordsMap) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
         const t = el / duration;
-        const sPt = toWorld(src.x, src.y, w, h, 52);
+        const sSlot = resolveSlot(slotCoordsMap, src?.side !== undefined ? src : null, src);
+        const sFit = computeModelFit(sSlot, targetCtx);
+        const sPt = toWorld(sFit.x, sFit.centerY, w, h, 52);
+        const footPt = toWorld(sFit.x, sFit.feetY, w, h, 30);
         const dPt = toWorld(discardDst.x, discardDst.y, w, h, 56);
         const bt = clamp(t / 0.54, 0, 1);
-        ring.position.set(sPt.x, sPt.y - 14, 30);
-        const rs = 16 + easeOutCubic(bt) * 52;
-        ring.scale.set(rs, rs, 6);
+        ring.position.set(footPt.x, footPt.y + 4, 30);
+        const rs = Math.max(16, sFit.footRx * (0.45 + easeOutCubic(bt) * 0.85));
+        ring.scale.set(rs, rs * (sFit.isWide ? 0.72 : 1), 6);
         ring.visible = bt < 1;
-        // Hover & swell prominently right over the KO'd Pokémon through t=0.52 so it reads unmistakably!
+        // Hover & swell scaled proportionally to the KO'd Pokémon's live footprint!
+        const peakBall = clamp(sFit.sc * 1.38, 0.72, 1.56);
         if (t < 0.52) {
-          const hScale = lerp(0.85, 1.48, easeOutCubic(clamp(t / 0.24, 0, 1)));
-          ball.position.set(sPt.x, sPt.y + 8 + Math.sin(t * 14) * 5, 92);
+          const hScale = lerp(peakBall * 0.58, peakBall, easeOutCubic(clamp(t / 0.24, 0, 1)));
+          ball.position.set(sPt.x, sPt.y + 6 + Math.sin(t * 14) * 5, 92);
           ball.scale.setScalar(hScale);
           ball.rotation.set(0.18, Math.sin(t * 10) * 0.45, Math.sin(t * 8) * 0.2);
           ball.visible = t >= 0.04;
         } else {
           const ct = easeInOutQuad(clamp((t - 0.52) / 0.44, 0, 1));
           ball.visible = true;
-          ball.position.set(lerp(sPt.x, dPt.x, ct), lerp(sPt.y + 8, dPt.y, ct) + Math.sin(ct * Math.PI) * 58, 92);
-          ball.scale.setScalar(lerp(1.48, 0.85, ct));
+          ball.position.set(lerp(sPt.x, dPt.x, ct), lerp(sPt.y + 6, dPt.y, ct) + Math.sin(ct * Math.PI) * 58, 92);
+          ball.scale.setScalar(lerp(peakBall, 0.78, ct));
           ball.rotation.z = ct * Math.PI * 5;
           ball.rotation.x = ct * Math.PI * 2;
         }
-        cloud.update(sPt.x, sPt.y, 56, bt, 1);
+        cloud.update(sPt.x, sPt.y, 56, bt, clamp(sFit.sc, 0.52, 1.42));
         setFade(mt, t > 0.84 ? (1 - t) / 0.16 : 1);
         return true;
       }
@@ -1680,26 +1802,37 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       update(tSec, w, h, slotCoordsMap) {
         const ref = spec.role || Number.isFinite(spec.slot) ? { side: spec.side, slot: spec.slot, role: spec.role } : null;
-        const slot = resolveSlot(slotCoordsMap, ref, { x: spec.x ?? 0, y: spec.y ?? 0, w: spec.widthPx || 90, h: spec.heightPx || 124, liftPx: spec.liftPx || 0 });
+        const slot = resolveSlot(slotCoordsMap, ref, {
+          x: spec.x ?? 0, y: spec.y ?? 0,
+          w: spec.widthPx || 90, h: spec.heightPx || 124,
+          bodyWidthPx: spec.bodyWidthPx || 0, bodyHeightPx: spec.bodyHeightPx || 0,
+          fullWidthPx: spec.fullWidthPx || 0, fullHeightPx: spec.fullHeightPx || 0,
+          feetY: spec.feetY, headTopY: spec.headTopY, radiusPx: spec.radiusPx || 0,
+          aspect: spec.aspect || 0, liftPx: spec.liftPx || 0
+        });
         if (!slot || (!slot.x && !slot.y)) { root.visible = false; return; }
         root.visible = true;
-        const pt = toWorld(slot.x, slot.y - (slot.liftPx || 0) * 0.5, w, h, 32);
-        const radScale = clamp((slot.w || 90) / 96, 0.72, 1.25);
+        const fit = computeModelFit(slot, spec);
+        const pt = toWorld(fit.x, fit.centerY, w, h, 32);
+        const footPt = toWorld(fit.x, fit.feetY, w, h, 28);
+        const radScale = clamp(fit.rad / 44, 0.56, 1.32);
+        const ringRx = clamp(fit.rx * 0.96, 18, 58);
+        const ringRy = clamp(fit.isWide ? fit.rx * 0.72 : fit.rx * 0.92, 16, 52);
         for (const it of items) {
           if (it.kind === 'ring') {
-            it.mesh.position.set(pt.x, pt.y - 12 * radScale, 28);
-            const rs = (34 + Math.sin(tSec * 2.2) * 3) * radScale;
-            it.mesh.scale.set(rs, rs, 8);
+            it.mesh.position.set(footPt.x, footPt.y + 6, 28);
+            const pulse = 1 + Math.sin(tSec * 2.2) * 0.08;
+            it.mesh.scale.set(ringRx * pulse, ringRy * pulse, 8);
             it.mesh.rotation.z = tSec * 0.8;
           } else if (it.kind === 'orbit') {
             const a = tSec * it.spd + (it.i / it.n) * Math.PI * 2;
-            it.mesh.position.set(pt.x + Math.cos(a) * it.r * radScale, pt.y + Math.sin(a * 0.7) * 14 * radScale, 42 + Math.sin(a) * 16);
+            it.mesh.position.set(pt.x + Math.cos(a) * clamp(fit.rx * 1.02, 20, 56), pt.y + Math.sin(a * 0.7) * clamp(fit.ry * 0.52, 8, 28), 42 + Math.sin(a) * 16);
             it.mesh.rotation.set(tSec * 2, a, a * 0.5);
           } else if (it.kind === 'rise') {
             const u = (tSec * 0.65 + it.i / it.n) % 1;
             const ang = it.i * 1.6 + tSec;
-            it.mesh.position.set(pt.x + Math.cos(ang) * 26 * radScale, pt.y - 24 + u * 56 * radScale, 38);
-            it.mesh.scale.setScalar((7.2 * (1 - u * 0.48)) * radScale);
+            it.mesh.position.set(pt.x + Math.cos(ang) * clamp(fit.rx * 0.78, 14, 44), footPt.y + u * Math.max(36, fit.bodyH + 8), 38);
+            it.mesh.scale.setScalar((7.0 * (1 - u * 0.45)) * radScale);
           }
         }
       }

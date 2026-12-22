@@ -222,7 +222,7 @@ export function fitBattlePose(width, height, top, bottom, poseWidth, poseHeight,
 export const VISUAL_STANDING_HEIGHT_M = Object.freeze({
   // Serpentine, coiled & elongated bodies
   milotic: 2.25, gyarados: 2.8, 'gyarados-mega': 2.9, giratina: 2.95, 'giratina-origin': 3.05,
-  onix: 3.25, steelix: 3.35, 'steelix-mega': 3.5, rayquaza: 3.6, 'rayquaza-mega': 4.3,
+  onix: 3.15, steelix: 3.45, 'steelix-mega': 3.65, rayquaza: 3.6, 'rayquaza-mega': 4.25,
   dragonair: 2.0, dratini: 0.85, arbok: 1.55, ekans: 0.72, serperior: 1.85,
   seviper: 1.25, sandaconda: 1.45, silicobra: 0.75, centiskorch: 1.55, sizzlipede: 0.38,
   dudunsparce: 1.25, dunsparce: 0.65, orthworm: 0.95, falinks: 0.85, furret: 0.85,
@@ -230,11 +230,11 @@ export const VISUAL_STANDING_HEIGHT_M = Object.freeze({
   wiglett: 0.65, wugtrio: 1.05, hydrapple: 1.8, yanmega: 1.3, yanma: 0.75,
   clodsire: 1.15, slowpoke: 0.75, gastly: 1.0, drapion: 1.3, kingler: 1.2, clawitzer: 1.15,
   // Whales, marine giants & flat swimmers
-  wailord: 3.7, dondozo: 3.35, 'wishiwashi-school': 3.2, kyogre: 2.55, 'kyogre-primal': 3.2,
+  wailord: 3.9, dondozo: 3.55, 'wishiwashi-school': 3.2, kyogre: 2.55, 'kyogre-primal': 3.2,
   cetitan: 2.6, basculegion: 1.8, veluza: 1.35, barraskewda: 0.9, mantine: 1.5,
-  dewgong: 1.2, wailmer: 1.6, sharpedo: 1.45, 'sharpedo-mega': 1.7, lapras: 2.2, avalugg: 1.6,
+  dewgong: 1.45, wailmer: 1.6, sharpedo: 1.45, 'sharpedo-mega': 1.7, lapras: 2.2, avalugg: 1.6,
   // Giant winged, legendary, mega, paradox & kaiju titans
-  eternatus: 3.8, 'eternatus-eternamax': 3.9, 'exeggutor-alola': 3.6,
+  eternatus: 3.85, 'eternatus-eternamax': 4.1, 'exeggutor-alola': 3.75,
   lugia: 3.1, 'ho-oh': 2.65, yveltal: 3.0, lunala: 2.75,
   dialga: 3.1, 'dialga-origin': 3.3, palkia: 2.95, 'palkia-origin': 3.2,
   guzzlord: 3.3, stakataka: 3.1, celesteela: 3.45,
@@ -245,13 +245,13 @@ export const VISUAL_STANDING_HEIGHT_M = Object.freeze({
   arceus: 2.65, reshiram: 2.65, zekrom: 2.55, 'slither-wing': 2.1, farigiraf: 2.5,
   drampa: 2.2, xerneas: 2.65, copperajah: 2.35, araquanid: 1.4, aerodactyl: 1.5,
   'enamorus-therian': 1.35, moltres: 1.85, articuno: 1.75, zapdos: 1.65,
-  corviknight: 1.95, 'pidgeot-mega': 1.75, pidgeot: 1.35, 'roaring-moon': 1.95,
+  corviknight: 1.95, 'pidgeot-mega': 1.9, pidgeot: 1.45, 'roaring-moon': 1.95,
   'great-tusk': 1.9, 'ting-lu': 2.3, 'chien-pao': 1.4, salamence: 1.65, 'salamence-mega': 1.85,
   'latios-mega': 2.0, 'metagross-mega': 2.1, 'camerupt-mega': 2.0, 'venusaur-mega': 2.2,
   'tyranitar-mega': 2.3, cresselia: 1.45, 'ursaluna-bloodmoon': 2.4, ursaluna: 2.15,
   golurk: 2.6, coalossal: 2.5, aurorus: 2.5, beartic: 2.45, melmetal: 2.4,
   stonjourner: 2.4, mamoswine: 2.35, mudsdale: 2.2, tyrantrum: 2.4, rhyperior: 2.35,
-  necrozma: 2.25, buzzwole: 2.3
+  necrozma: 2.25, buzzwole: 2.3, 'victreebel-mega': 2.65, 'eelektross-mega': 2.35
 });
 
 function lookupVisualStandingHeight(slug) {
@@ -261,7 +261,7 @@ function lookupVisualStandingHeight(slug) {
   return null;
 }
 
-// Standing visual Pokédex height in meters: 1:1 linear across [0.36m .. 2.6m],
+// Standing visual Pokédex height in meters: 1:1 linear across [0.16m .. 2.6m],
 // smoothly tapered above 2.6m with a practical 3.95m arena ceiling, using curated
 // standing heights for serpentine / aquatic / wingspan-measured Pokémon.
 export function computeRealWorldHeightMeters(heightM = 1.2, slug = '') {
@@ -269,9 +269,9 @@ export function computeRealWorldHeightMeters(heightM = 1.2, slug = '') {
   const raw = override != null
     ? override
     : (Number.isFinite(heightM) && heightM > 0 ? heightM : 1.2);
-  const clampedLow = Math.max(0.36, raw);
+  const clampedLow = Math.max(0.16, raw);
   if (clampedLow <= 2.6) return clampedLow;
-  return Math.min(3.95, 2.6 + Math.log1p((clampedLow - 2.6) * 0.65) * 1.10);
+  return Math.min(3.95, 2.6 + Math.log1p((clampedLow - 2.6) * 0.72) * 1.18);
 }
 
 // Compute unified battlefield pixels-per-world-unit zoom directly from standing heightM.
@@ -291,9 +291,9 @@ export function computeBattleWorldZoom({
 } = {}) {
   const meters = computeRealWorldHeightMeters(heightM, slug);
   const pxPerMeter = Math.max(22, refCardH * (isCompactViewport ? 0.36 : 0.46));
-  const minHeightPx = isCompactViewport ? 16 : 18;
+  const minHeightPx = isCompactViewport ? 10 : 12;
   const maxHeightPx = cssH * (isCompactViewport ? 0.24 : 0.265);
-  const maxWidthPx = cssW * (isCompactViewport ? 0.44 : 0.195);
+  const maxWidthPx = cssW * (isCompactViewport ? 0.44 : 0.20);
 
   const desiredHeightPx = clamp(meters * pxPerMeter * depthScale, minHeightPx, maxHeightPx);
   const span = Math.max(0.36, Number.isFinite(rigRefSpan) ? rigRefSpan : 1.48);
@@ -301,7 +301,7 @@ export function computeBattleWorldZoom({
 
   // Screen-safety clamp prevents giant tails/wings from spilling into neighboring cards
   const capHeightPx = hasDecorativeSpan ? maxHeightPx * 1.12 : maxHeightPx;
-  const capWidthPx = hasDecorativeSpan ? maxWidthPx * 1.24 : maxWidthPx;
+  const capWidthPx = hasDecorativeSpan ? maxWidthPx * 1.16 : maxWidthPx;
   if (poseHeight > 0.001 && poseHeight * zoom > capHeightPx) {
     zoom = capHeightPx / poseHeight;
   }
@@ -516,8 +516,8 @@ function getShowcaseLiftWorld(tier) {
 
 function computeShowcaseHeightScale(heightM = 1.2) {
   const h = Math.max(0.1, Number(heightM) || 1.2);
-  const normH = clamp(Math.log(Math.max(0.15, h) / 0.15) / Math.log(5.5 / 0.15), 0, 1);
-  return 0.78 + 0.28 * normH;
+  const normH = clamp(Math.log(Math.max(0.12, h) / 0.12) / Math.log(6.5 / 0.12), 0, 1);
+  return 0.62 + 0.46 * normH;
 }
 
 function parseStatusSet(raw) {
@@ -1648,6 +1648,12 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     let bodySpanX = 0;
     let bodySpanY = 0;
     let bodySpanZ = 0;
+    let coreSpanX = 0;
+    let coreSpanY = 0;
+    let coreSpanZ = 0;
+    const coreExcl = (wingBones.length > 0 || decorativeBones.length > 0)
+      ? [...decorativeBones, ...wingBones]
+      : [];
 
     const measureSampleBoxes = () => {
       root.updateMatrixWorld(true);
@@ -1660,26 +1666,23 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
         if (s.z > fullSpanZ) fullSpanZ = s.z;
       }
       if (decorativeBones.length > 0) {
-        const savedVis = decorativeBones.map((rec) => rec.group.visible);
-        try {
-          for (const rec of decorativeBones) rec.group.visible = false;
-          const bodyBox = new THREE.Box3();
-          root.traverse((obj) => {
-            if (obj.isMesh && isMeshEffectivelyVisible(obj)) {
-              bodyBox.expandByObject(obj);
-            }
-          });
-          if (!bodyBox.isEmpty()) {
-            const bs = new THREE.Vector3();
-            bodyBox.getSize(bs);
-            if (bs.x > bodySpanX) bodySpanX = bs.x;
-            if (bs.y > bodySpanY) bodySpanY = bs.y;
-            if (bs.z > bodySpanZ) bodySpanZ = bs.z;
-          }
-        } finally {
-          for (let i = 0; i < decorativeBones.length; i++) {
-            decorativeBones[i].group.visible = savedVis[i];
-          }
+        const bodyBox = computeBoxExcludingBones(THREE, root, decorativeBones);
+        if (!bodyBox.isEmpty()) {
+          const bs = new THREE.Vector3();
+          bodyBox.getSize(bs);
+          if (bs.x > bodySpanX) bodySpanX = bs.x;
+          if (bs.y > bodySpanY) bodySpanY = bs.y;
+          if (bs.z > bodySpanZ) bodySpanZ = bs.z;
+        }
+      }
+      if (coreExcl.length > 0) {
+        const coreBox = computeBoxExcludingBones(THREE, root, coreExcl);
+        if (!coreBox.isEmpty()) {
+          const cs = new THREE.Vector3();
+          coreBox.getSize(cs);
+          if (cs.x > coreSpanX) coreSpanX = cs.x;
+          if (cs.y > coreSpanY) coreSpanY = cs.y;
+          if (cs.z > coreSpanZ) coreSpanZ = cs.z;
         }
       }
     };
@@ -1694,19 +1697,38 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
       animState.idleTime = savedIdleTime;
       updateCobblemonAnim(animState, 0, 0, true, null);
       root.updateMatrixWorld(true);
-    } else if (decorativeBones.length > 0) {
+    } else if (coreExcl.length > 0) {
       measureSampleBoxes();
     }
+
+    const effCoreX = coreSpanY > 0.15 ? coreSpanX : (bodySpanY > 0.15 ? bodySpanX : fullSpanX);
+    const effCoreY = coreSpanY > 0.15 ? coreSpanY : (bodySpanY > 0.15 ? bodySpanY : fullSpanY);
+    const effCoreZ = coreSpanY > 0.15 ? coreSpanZ : (bodySpanY > 0.15 ? bodySpanZ : fullSpanZ);
+    const coreAspect = effCoreY / Math.max(effCoreX, effCoreZ, 0.001);
+    const slugOverride = lookupVisualStandingHeight(slug);
+    const isGiantHorizontal = slugOverride != null && slugOverride >= 2.3;
+    const isFlatHorizontal = wingBones.length === 0 && coreAspect < 0.56 && !isGiantHorizontal;
 
     const fullProjH = fullSpanY * 0.97 + fullSpanZ * 0.23;
     const fullRefSpan = Math.max(fullProjH, fullSpanX * 0.86, fullSpanZ * 0.80, 0.36);
     rigRefSpan = fullRefSpan;
 
-    if (decorativeBones.length > 0 && bodySpanY > 0.15) {
+    if (isFlatHorizontal) {
+      // Keep small horizontal swimmers (Feebas, Magikarp, Stunfisk, Luvdisc) scaled by full span.
+      rigRefSpan = fullRefSpan;
+    } else if (wingBones.length > 0 && coreSpanY > 0.15) {
+      // Winged creatures anchor meter scale to core body height so wide wings never shrink them.
+      const coreProjH = coreSpanY * 0.97 + coreSpanZ * 0.23;
+      rigRefSpan = Math.max(coreProjH, coreSpanX * 0.50, fullSpanY * 0.72, 0.36);
+      hasDecorativeSpan = fullSpanX > coreSpanX * 1.25 || fullSpanY > coreSpanY * 1.18;
+    } else if (decorativeBones.length > 0 && bodySpanY > 0.15) {
       const bodyProjH = bodySpanY * 0.97 + bodySpanZ * 0.23;
-      const bodyRefSpan = Math.max(bodyProjH, bodySpanX * 0.86, bodySpanZ * 0.80, 0.36);
+      const bodyRefSpan = Math.max(bodyProjH, bodySpanX * 0.62, bodySpanZ * 0.52, 0.36);
       rigRefSpan = Math.min(fullRefSpan, Math.max(bodyRefSpan, fullRefSpan * 0.55));
       hasDecorativeSpan = fullSpanX > bodySpanX * 1.25 || fullSpanY > bodySpanY * 1.18;
+    } else {
+      // Upright species & giant whales weight projected height without tail/depth crushing scale.
+      rigRefSpan = Math.max(fullProjH, fullSpanX * 0.56, fullSpanZ * 0.48, 0.36);
     }
   }
 
@@ -1715,6 +1737,31 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     rotY: isShowcase ? 0 : Math.PI,
     excludeWingBones: true
   });
+
+  if (!isShowcase && stablePose.coreH > 0.15) {
+    const slugOverride = lookupVisualStandingHeight(slug);
+    const isGiantHorizontal = slugOverride != null && slugOverride >= 2.3;
+    const hasDecRibbon = decorativeBones.length > 0 && (
+      stablePose.restW > stablePose.coreW * 1.35 || stablePose.restH > stablePose.coreH * 1.25
+    );
+    const flatH = Math.min(stablePose.coreH, stablePose.restH);
+    const flatAspect = flatH / Math.max(stablePose.coreW, stablePose.restD, 0.001);
+    const isFlatHorizontal = wingBones.length === 0 && !hasDecRibbon && !isGiantHorizontal && (
+      flatAspect < 0.56 && Math.max(stablePose.restW, stablePose.restD) >= 2.85 && stablePose.restH <= 1.60
+    );
+    if (isFlatHorizontal) {
+      // Keep small horizontal swimmers (Feebas, Magikarp, Stunfisk, Luvdisc) scaled by full span.
+      rigRefSpan = Math.max(stablePose.restH, stablePose.restW * 0.86, stablePose.restD * 0.80, 0.36);
+      hasDecorativeSpan = false;
+    } else {
+      // Anchor meter scale directly to the rendered core body height (`stablePose.coreH`)
+      // so `bodyHeightPx === effectiveHeightM * pxPerMeter` cleanly across [0.16m..3.95m]!
+      rigRefSpan = Math.max(stablePose.coreH, 0.36);
+      if (wingBones.length > 0 || hasDecRibbon) {
+        hasDecorativeSpan = stablePose.restW > stablePose.coreW * 1.25 || stablePose.restH > stablePose.coreH * 1.18;
+      }
+    }
+  }
 
   return {
     root,
@@ -2581,7 +2628,9 @@ export class Battlefield3DModels {
     if (!entry) {
       return {
         valid: false, screenX: 0, screenY: 0, widthPx: 0, heightPx: 0,
-        feetY: 0, liftPx: 0, isFlying: false, slug: '', heightM: 1.2,
+        bodyWidthPx: 0, bodyHeightPx: 0, fullWidthPx: 0, fullHeightPx: 0,
+        headTopY: 0, feetY: 0, radiusPx: 0, mouthOffsetX: 0, mouthOffsetY: 0,
+        aspect: 1, liftPx: 0, isFlying: false, slug: '', heightM: 1.2, effectiveHeightM: 1.2,
         worldPos: { x: 0, y: 0, z: 0 }
       };
     }
@@ -2589,11 +2638,15 @@ export class Battlefield3DModels {
       return entry.slotWorldInfo;
     }
     const el = entry.socketEl;
+    const rawH = Number.isFinite(entry.heightM) ? entry.heightM : 1.2;
+    const effH = computeRealWorldHeightMeters(rawH, entry.slug || '');
     if (!el || !el.isConnected || !this.canvasEl || !this.canvasEl.isConnected) {
       return {
         valid: false, screenX: 0, screenY: 0, widthPx: 0, heightPx: 0,
-        feetY: 0, liftPx: 0, isFlying: Boolean(entry.isFlying), slug: entry.slug || '',
-        heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+        bodyWidthPx: 0, bodyHeightPx: 0, fullWidthPx: 0, fullHeightPx: 0,
+        headTopY: 0, feetY: 0, radiusPx: 0, mouthOffsetX: 0, mouthOffsetY: 0,
+        aspect: 1, liftPx: 0, isFlying: Boolean(entry.isFlying), slug: entry.slug || '',
+        heightM: rawH, effectiveHeightM: effH,
         worldPos: { x: 0, y: 0, z: 0 }
       };
     }
@@ -2610,18 +2663,33 @@ export class Battlefield3DModels {
     const feetY = (rect.top - canvasRect.top) + rect.height * feetAnchorFrac;
     const screenX = (rect.left - canvasRect.left) + rect.width * 0.5;
     const liftPx = elev.isFlying ? elev.liftPx : 0;
-    const screenY = feetY - liftPx - rect.height * 0.48;
+    const bodyWidthPx = Math.max(12, rect.width * 0.72);
+    const bodyHeightPx = Math.max(12, rect.height * 0.78);
+    const headTopY = feetY - liftPx - bodyHeightPx;
+    const screenY = feetY - liftPx - bodyHeightPx * 0.5;
+    const radiusPx = Math.max(10, Math.max(bodyWidthPx, bodyHeightPx) * 0.5);
+    const mouthOffsetY = isAi ? -bodyHeightPx * 0.10 : -bodyHeightPx * 0.24;
     return {
       valid: rect.width >= 4 && rect.height >= 4,
       screenX,
       screenY,
-      widthPx: rect.width,
-      heightPx: rect.height,
+      widthPx: Math.max(24, rect.width),
+      heightPx: Math.max(24, rect.height),
+      bodyWidthPx,
+      bodyHeightPx,
+      fullWidthPx: Math.max(bodyWidthPx, rect.width),
+      fullHeightPx: Math.max(bodyHeightPx, rect.height),
+      headTopY,
       feetY,
+      radiusPx,
+      mouthOffsetX: 0,
+      mouthOffsetY,
+      aspect: bodyWidthPx / Math.max(1, bodyHeightPx),
       liftPx,
       isFlying: elev.isFlying,
       slug: entry.slug || '',
-      heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+      heightM: rawH,
+      effectiveHeightM: effH,
       worldPos: { x: screenX - cssW * 0.5, y: cssH * 0.5 - screenY, z: 0 }
     };
   }
@@ -3284,19 +3352,38 @@ export class Battlefield3DModels {
 
       const sideIdx = isAi ? 1 : 0;
       const slotIdx = isActive ? 0 : (Number(String(entry.role || '').replace('bench-', '')) + 1 || 0);
-      const bodyCenterY = targetFeetY - activeLiftPx - coreAboveAnchorPx * 0.5 + lungeHitOffsetY * zoom;
+      const bodyWidthPx = Math.max(12, sp.coreW * zoom);
+      const bodyHeightPx = Math.max(12, (sp.anchorMaxY - sp.anchorMinY) * zoom);
+      const fullWidthPx = Math.max(bodyWidthPx, modelPxW);
+      const fullHeightPx = Math.max(bodyHeightPx, modelPxH);
+      const headTopY = targetFeetY - activeLiftPx - bodyHeightPx + lungeHitOffsetY * zoom;
+      const bodyCenterY = targetFeetY - activeLiftPx - bodyHeightPx * 0.5 + lungeHitOffsetY * zoom;
       const bodyScreenX = cardCenterX + clampedPosX * zoom;
+      const radiusPx = Math.max(10, Math.max(bodyWidthPx, bodyHeightPx) * 0.5);
+      const mouthOffsetY = isAi ? -bodyHeightPx * 0.10 : -bodyHeightPx * 0.24;
+      const rawH = Number.isFinite(entry.heightM) ? entry.heightM : 1.2;
+      const effH = computeRealWorldHeightMeters(rawH, entry.slug || '');
       const info = {
         valid: true,
         screenX: bodyScreenX,
         screenY: bodyCenterY,
         widthPx: Math.max(24, modelPxW),
         heightPx: Math.max(24, modelPxH),
+        bodyWidthPx,
+        bodyHeightPx,
+        fullWidthPx,
+        fullHeightPx,
+        headTopY,
         feetY: targetFeetY,
+        radiusPx,
+        mouthOffsetX: 0,
+        mouthOffsetY,
+        aspect: bodyWidthPx / Math.max(1, bodyHeightPx),
         liftPx: activeLiftPx,
         isFlying,
         slug: entry.slug || '',
-        heightM: Number.isFinite(entry.heightM) ? entry.heightM : 1.2,
+        heightM: rawH,
+        effectiveHeightM: effH,
         worldPos: { x: bodyScreenX - cssW * 0.5, y: cssH * 0.5 - bodyCenterY, z: 0 }
       };
       entry.slotWorldInfo = info;

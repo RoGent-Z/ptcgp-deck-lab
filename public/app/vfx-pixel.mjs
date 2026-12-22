@@ -2809,8 +2809,17 @@ export function buildPixelAttackEffect(ev = {}, src = { x: 0, y: 0 }, dst = { x:
 
   const tCtx = {
     heightM: Number(targetCtx?.heightM) || 1.2,
+    effectiveHeightM: Number(targetCtx?.effectiveHeightM) || Number(targetCtx?.heightM) || 1.2,
     widthPx: Number(targetCtx?.widthPx || dst.w) || 96,
     heightPx: Number(targetCtx?.heightPx || dst.h) || 132,
+    bodyWidthPx: Number(targetCtx?.bodyWidthPx || dst.bodyWidthPx) || 0,
+    bodyHeightPx: Number(targetCtx?.bodyHeightPx || dst.bodyHeightPx) || 0,
+    fullWidthPx: Number(targetCtx?.fullWidthPx || dst.fullWidthPx) || 0,
+    fullHeightPx: Number(targetCtx?.fullHeightPx || dst.fullHeightPx) || 0,
+    headTopY: Number.isFinite(targetCtx?.headTopY) ? targetCtx.headTopY : dst.headTopY,
+    feetY: Number.isFinite(targetCtx?.feetY) ? targetCtx.feetY : dst.feetY,
+    radiusPx: Number(targetCtx?.radiusPx || dst.radiusPx) || 0,
+    aspect: Number(targetCtx?.aspect || dst.aspect) || 0,
     isFlying: Boolean(targetCtx?.isFlying),
     flyingLiftPx: Number(targetCtx?.flyingLiftPx) || 0,
     targetType: normType(targetCtx?.targetType || 'colorless'),
@@ -2827,16 +2836,21 @@ export function buildPixelAttackEffect(ev = {}, src = { x: 0, y: 0 }, dst = { x:
     appliedStatus: targetCtx?.appliedStatus || ev.appliedStatus || ''
   };
 
-  // Scale dynamically by enemy physical size! Tiny = tight precision; Giant/Mega = sweeping bands!
-  const hM = Math.max(0.15, tCtx.heightM);
-  const enemySizeMul = hM < 0.6 ? 0.80 : hM > 2.2 || tCtx.isMega ? 1.30 : (hM > 1.6 ? 1.12 : 0.98);
-  const dmgMul = clamp(0.86 + Math.min(200, dmg) / 210, 0.86, 1.38);
-  const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.14 : 0) + (tCtx.isEx ? 0.08 : 0), 0.72, 1.62);
+  // Scale dynamically by live rendered model footprint (or physical height fallback)!
+  const liveRad = tCtx.radiusPx || (Math.max(tCtx.bodyWidthPx, tCtx.bodyHeightPx) * 0.5);
+  const hM = Math.max(0.10, tCtx.effectiveHeightM || tCtx.heightM);
+  const enemySizeMul = liveRad > 0
+    ? clamp(liveRad / 46, 0.44, 1.48)
+    : (hM < 0.45 ? 0.56 : (hM < 0.65 ? 0.78 : (hM > 2.2 || tCtx.isMega ? 1.30 : (hM > 1.6 ? 1.12 : 0.98))));
+  const dmgMul = clamp(0.86 + Math.min(200, dmg) / 220, 0.86, 1.34);
+  const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.12 : 0) + (tCtx.isEx ? 0.06 : 0), 0.44, 1.60);
 
-  const liftPx = dst._lifted ? 0 : (tCtx.isFlying ? (tCtx.flyingLiftPx > 0 ? tCtx.flyingLiftPx : clamp(tCtx.heightPx * 0.22, 18, 42)) : 0);
-  const footY = dst.footY ?? (dst.y + tCtx.heightPx * 0.28);
-  const bodyY = (dst.bodyY ?? (dst.y - tCtx.heightPx * 0.06)) - liftPx;
-  const srcBodyY = src.bodyY ?? (src.y - (src.h || 120) * 0.06);
+  const alreadyLifted = Boolean(dst._lifted || tCtx.bodyHeightPx > 0 || Number.isFinite(tCtx.headTopY));
+  const liftPx = alreadyLifted ? 0 : (tCtx.isFlying ? (tCtx.flyingLiftPx > 0 ? tCtx.flyingLiftPx : clamp(tCtx.heightPx * 0.22, 18, 42)) : 0);
+  const footY = Number.isFinite(dst.footY) ? dst.footY : (Number.isFinite(tCtx.feetY) ? tCtx.feetY : (dst.y + tCtx.heightPx * 0.28));
+  const bodyY = (dst.bodyY ?? (dst.y - (alreadyLifted ? 0 : tCtx.heightPx * 0.06))) - liftPx;
+  const srcMouthX = src.x + (Number(src.mouthOffsetX) || 0);
+  const srcBodyY = (src.bodyY ?? (src.y - (src.mouthOffsetY !== undefined ? -src.mouthOffsetY : (src.h || 120) * 0.06)));
 
   const baseMs = Math.max(820, Math.min(1850, (940 + dmg * 4.5) * (spec.durationMul || 1) * (isKo ? 1.15 : 1)));
   const duration = Math.round(baseMs * clamp(animScale || 1, 0.2, 3));
@@ -2849,7 +2863,7 @@ export function buildPixelAttackEffect(ev = {}, src = { x: 0, y: 0 }, dst = { x:
     kind: 'attack',
     element,
     spec,
-    src: { ...src, bodyY: srcBodyY },
+    src: { ...src, x: srcMouthX, bodyY: srcBodyY },
     dst: { ...dst, bodyY, footY },
     benchPoints: Array.isArray(benchPoints) ? benchPoints : [],
     targetCtx: tCtx,
@@ -3139,9 +3153,11 @@ export function renderPixelKoEffect(ctx, fx, elapsedMs) {
 }
 
 export function buildPixelFloatingNumber(x, y, text, tone = 'damage', startMs = 0, delayMs = 0, magnitude = 60, animScale = 1, opts = {}) {
+  // Anchor cleanly at headTopY - 12 when provided so numerals never bury heads or float off tiny Pokémon!
+  const anchorY = Number.isFinite(opts?.headTopY) ? Math.max(18, opts.headTopY - 12) : Math.max(18, y);
   return {
     x,
-    y,
+    y: anchorY,
     text: String(text || ''),
     tone: tone === 'heal' ? 'heal' : 'damage',
     startMs: startMs + (delayMs || 0),
@@ -3175,7 +3191,7 @@ export function renderPixelFloatingNumber(ctx, fn, elapsedMs) {
   ctx.globalAlpha = clamp(alpha, 0, 1);
 
   const cx = snap(fn.x, g);
-  const cy = snap(fn.y + yOff, g);
+  const cy = snap(Math.max(18, fn.y + yOff), g);
 
   // Sleek thin underline accent instead of giant billboard rectangle slab
   const txtW = fn.text.length * 6 * g;
