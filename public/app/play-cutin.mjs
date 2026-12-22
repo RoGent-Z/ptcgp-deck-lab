@@ -281,6 +281,26 @@ export function createPlayCutinController() {
     return layerEl;
   }
 
+  function clearTransitionCutins() {
+    if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
+    if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    if (!layerEl) return;
+    for (const sel of ['.cutin-supporter', '.cutin-entry', '.cutin-move', '.cutin-ability', '.cutin-toast']) {
+      layerEl.querySelectorAll(sel).forEach((el) => el.remove());
+    }
+    if (!wipeEl && !stampEl) layerEl.classList.remove('is-active');
+  }
+
+  function clearForTransition() {
+    clearTransitionCutins();
+  }
+
+  function setBodyTurnWipe(active) {
+    if (typeof document !== 'undefined' && document.body?.classList) {
+      document.body.classList.toggle('has-turn-wipe', Boolean(active));
+    }
+  }
+
   function clear() {
     if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
@@ -288,6 +308,7 @@ export function createPlayCutinController() {
     if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
     if (wipeEl) { wipeEl.remove(); wipeEl = null; }
     if (stampEl) { stampEl.remove(); stampEl = null; }
+    setBodyTurnWipe(false);
     if (layerEl) {
       layerEl.innerHTML = '';
       layerEl.classList.remove('is-active');
@@ -298,6 +319,7 @@ export function createPlayCutinController() {
     if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
     const root = ensureLayer();
     if (!root) return 0;
+    clearTransitionCutins();
     if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
     if (wipeEl) { wipeEl.remove(); wipeEl = null; }
     const sideCls = isPlayer ? 'is-me' : 'is-ai';
@@ -317,10 +339,12 @@ export function createPlayCutinController() {
     root.classList.add('is-active');
     root.appendChild(el);
     wipeEl = el;
+    setBodyTurnWipe(true);
     wipeTimer = setTimeout(() => {
       if (wipeEl === el) {
         el.remove();
         wipeEl = null;
+        setBodyTurnWipe(false);
       }
       if (!cutinTimer && !toastTimer && !stampEl) root.classList.remove('is-active');
       wipeTimer = null;
@@ -332,6 +356,10 @@ export function createPlayCutinController() {
     if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
     const root = ensureLayer();
     if (!root) return 0;
+    clearTransitionCutins();
+    if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
+    if (wipeEl) { wipeEl.remove(); wipeEl = null; }
+    setBodyTurnWipe(false);
     if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
     if (stampEl) { stampEl.remove(); stampEl = null; }
     const norm = outcome === 'lose' ? 'lose' : (outcome === 'draw' ? 'draw' : 'win');
@@ -699,6 +727,7 @@ export function createPlayCutinController() {
       }
     },
     clear,
+    clearForTransition,
     resetSession(session) {
       clear();
       lastSession = session || null;

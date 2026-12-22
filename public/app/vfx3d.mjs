@@ -309,12 +309,13 @@ export function createVfx3d(THREE, opts = {}) {
   const ambientCols = ['#d62828', '#eab308', '#94a3b8'];
   for (let i = 0; i < 12; i++) {
     const col = ambientCols[i % ambientCols.length];
-    const m = new THREE.Mesh(i % 2 === 0 ? geo.octa : geo.box, ambientMt.basic(col, { opacity: 0.28 + (i % 3) * 0.08, depthWrite: false }));
-    const sz = 4 + (i % 3) * 1.6;
+    const m = new THREE.Mesh(i % 2 === 0 ? geo.octa : geo.box, ambientMt.basic(col, { opacity: 0.36 + (i % 3) * 0.08, depthWrite: false }));
+    const sz = 4.2 + (i % 3) * 1.7;
     m.scale.set(sz, sz, sz);
     ambientGroup.add(m);
     ambientMotes.push({
       mesh: m,
+      baseSz: sz,
       side: i % 2 === 0 ? -1 : 1,
       bandX: 0.40 + (i % 4) * 0.025,
       phase: (i / 12) * Math.PI * 2,
@@ -465,7 +466,7 @@ export function createVfx3d(THREE, opts = {}) {
     return fallback;
   }
 
-  function computeModelFit(slot, tCtxFallback = {}) {
+  function computeModelFit(slot, tCtxFallback = {}, vpScale = 1) {
     const bodyW = Number(slot?.bodyWidthPx) || Number(tCtxFallback?.bodyWidthPx) || Number(slot?.w) || Number(tCtxFallback?.widthPx) || 76;
     const bodyH = Number(slot?.bodyHeightPx) || Number(tCtxFallback?.bodyHeightPx) || Number(slot?.h) || Number(tCtxFallback?.heightPx) || 88;
     const fullW = Math.max(bodyW, Number(slot?.fullWidthPx) || Number(tCtxFallback?.fullWidthPx) || bodyW);
@@ -474,7 +475,7 @@ export function createVfx3d(THREE, opts = {}) {
     const aspect = clamp(Number(slot?.aspect) || Number(tCtxFallback?.aspect) || (bodyW / Math.max(1, bodyH)), 0.42, 2.25);
     const alreadyLifted = Boolean(slot?._includesLift || slot?._lifted);
     const isFlying = Boolean(slot?.isFlying ?? tCtxFallback?.isFlying);
-    const rawLift = Number(slot?.liftPx) || Number(tCtxFallback?.flyingLiftPx) || (isFlying ? 28 : 0);
+    const rawLift = Number(slot?.liftPx) || Number(tCtxFallback?.flyingLiftPx) || (isFlying ? 28 * vpScale : 0);
     const liftApplied = alreadyLifted ? 0 : rawLift;
     const centerY = (Number(slot?.y) || 0) - liftApplied;
     const feetY = Number.isFinite(slot?.feetY) ? slot.feetY
@@ -484,10 +485,10 @@ export function createVfx3d(THREE, opts = {}) {
     const mouthOffX = Number.isFinite(slot?.mouthOffsetX) ? slot.mouthOffsetX : (Number(tCtxFallback?.mouthOffsetX) || 0);
     const mouthOffY = Number.isFinite(slot?.mouthOffsetY) ? slot.mouthOffsetY
       : (Number.isFinite(tCtxFallback?.mouthOffsetY) ? tCtxFallback.mouthOffsetY : -bodyH * 0.14);
-    const sc = clamp(rad / 46, 0.42, 1.54);
-    const rx = clamp(bodyW * 0.56, 14, 78);
-    const ry = clamp(bodyH * 0.56, 14, 82);
-    const footRx = clamp(fullW * 0.46, 18, 68);
+    const sc = clamp(rad / 46, 0.42 * vpScale, 1.54 * vpScale);
+    const rx = clamp(bodyW * 0.56, 14 * vpScale, 78 * vpScale);
+    const ry = clamp(bodyH * 0.56, 14 * vpScale, 82 * vpScale);
+    const footRx = clamp(fullW * 0.46, 18 * vpScale, 68 * vpScale);
     return {
       bodyW, bodyH, fullW, fullH, rad, aspect, rx, ry, footRx, sc,
       x: Number(slot?.x) || 0,
@@ -525,8 +526,8 @@ export function createVfx3d(THREE, opts = {}) {
     };
     const arch = String(spec.archetype || 'volley');
     const pal = resolvePalette(spec, element);
-    // Keep lightning crisp navy instead of muddy brown
-    if ((arch === 'bolt' || arch === 'thunder_sky' || arch === 'chain_arc') && pal[3]?.toLowerCase() === '#422006') {
+    // Keep lightning crisp navy instead of muddy brown across all archetypes
+    if ((element === 'lightning' || arch === 'bolt' || arch === 'thunder_sky' || arch === 'chain_arc') && pal[3]?.toLowerCase() === '#422006') {
       pal[3] = '#0f172a';
     }
     const seed = (spec.seed >>> 0) || hashStr(ev?.moveName || arch);
@@ -626,10 +627,16 @@ export function createVfx3d(THREE, opts = {}) {
       const isFlame = arch === 'flame_wave';
       const isHyper = arch === 'hyperbeam';
       if (isFlame) {
-        // Tapered pulsing undulating 3D flame jet (NO stiff orange rectangular rod!)
+        // Tapered pulsing undulating 3D flame jet with dark-rimmed core streak (no detached beige puffs!)
+        const flameRim = new THREE.Mesh(geo.cyl, mt.basic('#0f172a', { opacity: 0.72, depthWrite: false }));
+        const flameCore = new THREE.Mesh(geo.cyl, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
+        grp.add(flameRim, flameCore);
+        props.flameRim = flameRim;
+        props.flameCore = flameCore;
         const puffs = [];
         for (let i = 0; i < 9; i++) {
-          const p = addOutlinedMesh(grp, i % 2 === 0 ? geo.cone : geo.octa, mt.lit(i % 3 === 0 ? '#fde047' : (i % 3 === 1 ? '#f97316' : '#ef4444'), { emissiveIntensity: 0.72, opacity: 0.90 }), 'octa', '#7f1d1d', mt, 0.55);
+          const edgeCol = i % 3 === 0 ? '#0f172a' : '#7f1d1d';
+          const p = addOutlinedMesh(grp, i % 2 === 0 ? geo.cone : geo.octa, mt.lit(i % 3 === 0 ? '#fde047' : (i % 3 === 1 ? '#f97316' : '#dc2626'), { emissiveIntensity: 0.78, opacity: 0.94 }), 'octa', edgeCol, mt, 0.84);
           grp.add(p);
           puffs.push({ p, i });
         }
@@ -1023,6 +1030,52 @@ export function createVfx3d(THREE, opts = {}) {
       props.reactCloud = makeParticleCloud(root, 7, reaction === 'steam_burst' ? 'icosa' : 'box', rPal, rng, mt, { minSize: 4, maxSize: 8, maxSpd: 95, upBias: reaction === 'steam_burst' || reaction === 'char_ash' ? 85 : 30, gravity: reaction === 'steam_burst' ? 40 : -90 });
     }
 
+    // Guaranteed attacker->defender kinetic connector ribbon for ALL non-beam attacks!
+    if (family !== 'beam') {
+      const connGrp = new THREE.Group();
+      const connSegs = [];
+      const segCount = 6;
+      const straightCut = family === 'blade' || family === 'punch' || family === 'jaw' || family === 'pierce' || family === 'bolt_frost';
+      const darkInk = element === 'lightning' ? '#0f172a' : (pal[3] || '#0f172a');
+      for (let i = 0; i < segCount; i++) {
+        const seg = new THREE.Group();
+        const rimBar = new THREE.Mesh(geo.box, mt.basic(darkInk, { opacity: 0.88, depthWrite: false }));
+        const coreBar = new THREE.Mesh(geo.box, mt.basic(i % 2 === 0 ? pal[0] : pal[2], { opacity: 0.96, depthWrite: false }));
+        seg.add(rimBar, coreBar);
+        connGrp.add(seg);
+        connSegs.push({ seg, rimBar, coreBar, i, n: segCount });
+      }
+      const connHead = addOutlinedMesh(connGrp, geo.octa, mt.lit(pal[2], { emissive: pal[0], emissiveIntensity: 0.88 }), 'octa', '#0f172a', mt, 0.95);
+      root.add(connGrp);
+      props.connector = {
+        grp: connGrp,
+        segs: connSegs,
+        head: connHead,
+        straightCut,
+        sideSign: (seed % 2 === 0 ? 1 : -1),
+        reverseFlow: arch === 'drain',
+        bowMul: family === 'meteor' ? 68 : (straightCut ? 0 : 42)
+      };
+    }
+
+    // Brief crisp elemental hit afterglow ring + 4 floor motes on feetY
+    const glowRingGeo = (element === 'lightning' || element === 'metal' || element === 'psychic' || element === 'fairy' || element === 'dragon')
+      ? geo.hexRing : geo.octRing;
+    const afterglowColor = element === 'colorless' ? '#334155' : (TYPE_PALETTES[element]?.[0] || pal[0]);
+    const afterglowRim = new THREE.Mesh(glowRingGeo, mt.basic('#0f172a', { opacity: 0.72, depthWrite: false }));
+    afterglowRim.rotation.x = Math.PI * 0.42;
+    const afterglowRing = new THREE.Mesh(glowRingGeo, mt.basic(afterglowColor, { opacity: 0.90, depthWrite: false }));
+    afterglowRing.rotation.x = Math.PI * 0.42;
+    root.add(afterglowRim, afterglowRing);
+    const moteGeo = element === 'grass' ? geo.leaf : ((element === 'lightning' || element === 'dragon' || element === 'metal') ? geo.octa : (element === 'water' || element === 'fairy' || element === 'psychic' ? geo.sphere : geo.box));
+    const moteEdge = element === 'grass' ? 'leaf' : ((element === 'lightning' || element === 'dragon' || element === 'metal') ? 'octa' : (element === 'water' || element === 'fairy' || element === 'psychic' ? null : 'box'));
+    const afterglowMotes = [];
+    for (let i = 0; i < 4; i++) {
+      const am = addOutlinedMesh(root, moteGeo, mt.basic(i % 2 === 0 ? afterglowColor : pal[2], { opacity: 0.92, depthWrite: false }), moteEdge, '#0f172a', mt, 0.95);
+      afterglowMotes.push({ m: am, a: (i / 4) * Math.PI * 2 + 0.35, hMul: 0.4 + (i % 2) * 0.35 });
+    }
+    props.afterglow = { rim: afterglowRim, ring: afterglowRing, motes: afterglowMotes };
+
     scene.add(root);
 
     const item = {
@@ -1072,19 +1125,22 @@ export function createVfx3d(THREE, opts = {}) {
       impactDelayMs: Math.round(duration * impactFrac),
       root,
       mt,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const elapsed = nowMs - item.startMs;
         if (elapsed < 0) { root.visible = false; return true; }
         if (elapsed > item.duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = clamp(elapsed / item.duration, 0, 1);
         const it = clamp((t - item.impactFrac) / Math.max(0.15, 1 - item.impactFrac), 0, 1);
 
         const sSlot = resolveSlot(slotCoordsMap, item.srcRef, item.srcFallback);
         const dSlot = resolveSlot(slotCoordsMap, item.dstRef, item.dstFallback);
-        const sFit = computeModelFit(sSlot, {});
-        const dFit = computeModelFit(dSlot, tCtx);
-        const effSc = clamp(dFit.sc * dmgMul, 0.42, 1.56);
+        const sFit = computeModelFit(sSlot, {}, vpScale);
+        const dFit = computeModelFit(dSlot, tCtx, vpScale);
+        const effSc = clamp(dFit.sc * dmgMul, 0.42 * vpScale, 1.56 * vpScale);
+        const maxRingCap = Math.max(dFit.fullW, dFit.fullH, 80 * vpScale) * 1.45;
+        const capRing = (r) => Math.min(Math.max(0, r), maxRingCap);
         const srcPt = toWorld(sFit.mouthX, sFit.mouthY, w, h, 42);
         const dstPt = toWorld(dFit.x, dFit.centerY, w, h, 50);
         const footPt = toWorld(dFit.x, dFit.feetY, w, h, 20);
@@ -1106,20 +1162,21 @@ export function createVfx3d(THREE, opts = {}) {
           props.arm.scale.setScalar(sc);
           props.arm.visible = t < 0.68;
           props.shock.position.set(footPt.x, footPt.y, 25);
-          const sr = Math.max(14, footRx * (0.45 + easeOutCubic(it) * 0.85));
-          props.shock.scale.set(sr, sr * (dFit.isWide ? 0.72 : 1), 8);
+          const sr = capRing(Math.max(14 * vpScale, footRx * (0.45 + easeOutCubic(it) * 0.85)));
+          props.shock.scale.set(sr, capRing(sr * (dFit.isWide ? 0.72 : 1)), 8 * vpScale);
           props.shock.visible = it > 0;
           for (const c of props.cracks) {
             c.wedge.visible = it > 0;
             c.wedge.position.set(footPt.x + Math.cos(c.a) * (16 + it * 24) * sc, footPt.y + Math.sin(c.a) * (6 + it * 10) * sc, 22);
             c.wedge.rotation.z = c.a;
+            c.wedge.scale.set(36 * sc, 3 * sc, 4 * vpScale);
           }
           props.cloud.update(dx, footPt.y, 40, it, sc);
         } else if (family === 'beam') {
-          const bt = easeOutCubic(clamp(t / 0.24, 0, 1));
+          const bt = Math.max(0.18, easeOutCubic(clamp(t / 0.24, 0, 1)));
           const vx = dx - sx;
           const vy = dy - sy;
-          const len = Math.max(10, Math.hypot(vx, vy)) * bt;
+          const len = Math.max(26 * vpScale, Math.hypot(vx, vy) * bt);
           const ang = Math.atan2(vy, vx);
           const mx = sx + vx * bt * 0.5;
           const my = sy + vy * bt * 0.5;
@@ -1127,6 +1184,10 @@ export function createVfx3d(THREE, opts = {}) {
           props.grp.rotation.z = ang - Math.PI * 0.5;
           const bw = (arch === 'hyperbeam' ? 12 : 9) * sc * (1 + Math.sin(t * 42) * 0.12);
           if (props.flamePuffs) {
+            if (props.flameRim && props.flameCore) {
+              props.flameRim.scale.set(bw * 1.45, len * 0.96, bw * 1.0);
+              props.flameCore.scale.set(bw * 0.62, len * 0.94, bw * 0.62);
+            }
             for (const fp of props.flamePuffs) {
               const u = fp.i / Math.max(1, props.flamePuffs.length - 1);
               const sway = Math.sin(u * 10 - t * 22) * (6 + u * 16) * sc;
@@ -1145,8 +1206,8 @@ export function createVfx3d(THREE, opts = {}) {
             props.rings[i].position.set(0, lerp(-len * 0.5, len * 0.5, u), 0);
             props.rings[i].rotation.x = Math.PI * 0.5;
             props.rings[i].rotation.z = t * 6 + i;
-            const rs = props.flamePuffs ? lerp(10, 26, u) * sc : (bw * 1.65);
-            props.rings[i].scale.set(rs, rs, rs);
+            const rs = capRing(props.flamePuffs ? lerp(10, 26, u) * sc : (bw * 1.65));
+            props.rings[i].scale.set(rs, rs, Math.min(rs, 28 * vpScale));
           }
           props.flare.position.set(0, -len * 0.5, 6);
           const fs = (12 + Math.sin(t * 36) * 4) * sc;
@@ -1174,11 +1235,11 @@ export function createVfx3d(THREE, opts = {}) {
           props.cloud.update(dx, dy, 50, it, sc);
         } else if (family === 'jaw') {
           const snap = clamp(t / 0.36, 0, 1);
-          const jGap = Math.max(12, ry * 0.92);
-          const open = snap < 0.45 ? lerp(jGap * 0.6, jGap * 1.35, easeOutCubic(snap / 0.45)) : lerp(jGap * 1.35, Math.max(10, ry * 0.36), easeInCubic((snap - 0.45) / 0.55));
+          const jGap = Math.max(12 * vpScale, ry * 0.92);
+          const open = snap < 0.45 ? lerp(jGap * 0.6, jGap * 1.35, easeOutCubic(snap / 0.45)) : lerp(jGap * 1.35, Math.max(10 * vpScale, ry * 0.36), easeInCubic((snap - 0.45) / 0.55));
           const tilt = snap < 0.45 ? 0.22 : lerp(0.22, 0.06, (snap - 0.45) / 0.55);
-          const jScaleX = clamp(rx / 38, 0.55, 1.85);
-          const jScaleY = clamp(ry / 42, 0.52, 1.60);
+          const jScaleX = clamp(rx / 38, 0.55 * vpScale, 1.85 * vpScale);
+          const jScaleY = clamp(ry / 42, 0.52 * vpScale, 1.60 * vpScale);
           props.upper.position.set(dx, dy + open, 60);
           props.lower.position.set(dx, dy - open, 60);
           props.upper.rotation.z = tilt;
@@ -1194,7 +1255,8 @@ export function createVfx3d(THREE, opts = {}) {
               const vis = f <= u * 1.25;
               props.segs[i].visible = vis;
               const sway = Math.sin(f * Math.PI * 3 - t * 14) * 20 * sc * Math.sin(f * Math.PI);
-              props.segs[i].position.set(lerp(sx, dx, f) + sway, lerp(sy, dy, f) + Math.sin(f * Math.PI) * 24, 48);
+              props.segs[i].position.set(lerp(sx, dx, f) + sway, lerp(sy, dy, f) + Math.sin(f * Math.PI) * 24 * vpScale, 48);
+              props.segs[i].scale.setScalar(14 * sc);
             }
           } else if (props.grp) {
             const px = lerp(sx, dx, arch === 'retreat_dash' ? 1 - u : u);
@@ -1208,7 +1270,7 @@ export function createVfx3d(THREE, opts = {}) {
         } else if (family === 'punch') {
           const u = easeOutCubic(clamp(t / 0.34, 0, 1));
           if (arch === 'uppercut') {
-            props.fist.position.set(dx, lerp(footPt.y - 10, dy + 42 * sc, u), 58);
+            props.fist.position.set(dx, lerp(footPt.y - 10 * vpScale, dy + 42 * sc, u), 58);
             props.fist.rotation.z = 0;
           } else {
             props.fist.position.set(lerp(sx, dx, u), lerp(sy, dy, u), 58);
@@ -1216,8 +1278,8 @@ export function createVfx3d(THREE, opts = {}) {
           }
           props.fist.scale.setScalar(sc * (1 + Math.sin(u * Math.PI) * 0.25));
           props.shock.position.set(dx, dy, 52);
-          const sr = (14 + easeOutCubic(it) * 44) * sc;
-          props.shock.scale.set(sr, sr, 6);
+          const sr = capRing((14 + easeOutCubic(it) * 44) * sc);
+          props.shock.scale.set(sr, sr, 6 * vpScale);
           props.shock.visible = it > 0;
           props.cloud.update(dx, dy, 54, it, sc);
         } else if (family === 'meteor') {
@@ -1236,28 +1298,31 @@ export function createVfx3d(THREE, opts = {}) {
           }
           props.craterRing.visible = it > 0;
           props.craterRing.position.set(footPt.x, footPt.y, 24);
-          const cr = (16 + easeOutCubic(it) * 50) * sc;
-          props.craterRing.scale.set(cr, cr, 6);
+          const cr = capRing((16 + easeOutCubic(it) * 50) * sc);
+          props.craterRing.scale.set(cr, capRing(cr * (dFit.isWide ? 0.72 : 1)), 6 * vpScale);
           props.cloud.update(dx, footPt.y, 44, it, sc);
         } else if (family === 'sky_earth') {
           if (props.g1) {
             props.g1.position.set(dx - 24 * sc, dy, 56);
             props.g2.position.set(dx + 26 * sc, dy + 8 * sc, 56);
+            props.g1.scale.setScalar(34 * sc);
+            props.g2.scale.setScalar(28 * sc);
             props.g1.rotation.z = t * Math.PI * 3;
             props.g2.rotation.z = -t * Math.PI * 3.7;
           } else if (props.pillar) {
             const wP = Math.sin(clamp(t * 1.4, 0, 1) * Math.PI) * sc;
             props.pillar.position.set(dx, dy + 80 * sc, 45);
             props.core.position.set(dx, dy + 80 * sc, 47);
-            props.pillar.scale.set(28 * Math.max(0.1, wP), 260, 28 * Math.max(0.1, wP));
-            props.core.scale.set(12 * Math.max(0.1, wP), 260, 12 * Math.max(0.1, wP));
+            props.pillar.scale.set(28 * Math.max(0.1 * vpScale, wP), 260 * vpScale, 28 * Math.max(0.1 * vpScale, wP));
+            props.core.scale.set(12 * Math.max(0.1 * vpScale, wP), 260 * vpScale, 12 * Math.max(0.1 * vpScale, wP));
             props.halo.position.set(footPt.x, footPt.y, 26);
-            const hr = (18 + easeOutCubic(t) * 52) * sc;
-            props.halo.scale.set(hr, hr, 6);
+            const hr = capRing((18 + easeOutCubic(t) * 52) * sc);
+            props.halo.scale.set(hr, capRing(hr * (dFit.isWide ? 0.72 : 1)), 6 * vpScale);
           } else if (props.slabs) {
             for (const s of props.slabs) {
               const dist = easeOutCubic(t) * 52 * sc;
-              s.slab.position.set(footPt.x + Math.cos(s.a) * dist, footPt.y + Math.sin(s.a) * dist * 0.40 + Math.sin(t * Math.PI) * 12, 30);
+              s.slab.position.set(footPt.x + Math.cos(s.a) * dist, footPt.y + Math.sin(s.a) * dist * 0.40 + Math.sin(t * Math.PI) * 12 * vpScale, 30);
+              s.slab.scale.set(28 * sc, 12 * sc, 10 * vpScale);
               s.slab.rotation.set(0.3, s.a, Math.sin(t * Math.PI) * 0.45);
             }
           } else if (props.core) {
@@ -1266,22 +1331,22 @@ export function createVfx3d(THREE, opts = {}) {
             props.core.scale.setScalar(s);
             props.core.rotation.set(t * 6, t * 8, 0);
             props.halo.position.set(footPt.x, footPt.y, 26);
-            const hr = (18 + easeOutCubic(t) * 54) * sc;
-            props.halo.scale.set(hr, hr, 6);
+            const hr = capRing((18 + easeOutCubic(t) * 54) * sc);
+            props.halo.scale.set(hr, capRing(hr * (dFit.isWide ? 0.72 : 1)), 6 * vpScale);
           }
           props.cloud.update(dx, footPt.y, 44, it, sc);
         } else if (family === 'wave') {
           if (props.rings) {
             for (let i = 0; i < props.rings.length; i++) {
               const f = i / Math.max(1, props.rings.length - 1);
-              const rr = (arch === 'tornado' ? lerp(20, 62, f) : lerp(58, 32, f)) * sc;
-              props.rings[i].position.set(dx + Math.sin(t * 10 + i) * 6, lerp(footPt.y, dy + 42 * sc, f), 42);
-              props.rings[i].scale.set(rr, rr, 10);
+              const rr = capRing((arch === 'tornado' ? lerp(20, 62, f) : lerp(58, 32, f)) * sc);
+              props.rings[i].position.set(dx + Math.sin(t * 10 + i) * 6 * vpScale, lerp(footPt.y, dy + 42 * sc, f), 42);
+              props.rings[i].scale.set(rr, rr, 10 * vpScale);
               props.rings[i].rotation.z = t * (i % 2 === 0 ? 8 : -8);
             }
           } else if (props.drops) {
             for (const d of props.drops) {
-              d.m.position.set(dx + Math.cos(d.a) * (18 + t * 56) * sc, dy + Math.sin(d.a) * (14 + t * 44) * sc + Math.sin(t * Math.PI) * 28, 52);
+              d.m.position.set(dx + Math.cos(d.a) * (18 + t * 56) * sc, dy + Math.sin(d.a) * (14 + t * 44) * sc + Math.sin(t * Math.PI) * 28 * vpScale, 52);
               d.m.scale.setScalar(d.s * (1 - t * 0.4) * sc);
             }
           } else if (props.bars) {
@@ -1301,16 +1366,17 @@ export function createVfx3d(THREE, opts = {}) {
               const sh = props.shards[i];
               const pt = clamp((t - i * 0.05) / 0.52, 0, 1);
               sh.s.visible = pt > 0 && pt < 1;
-              sh.s.position.set(lerp(sx + sh.off, dx + sh.off * 0.7, pt), lerp(sy + (arch === 'blizzard' ? 60 : 0), dy, pt), 56);
+              sh.s.position.set(lerp(sx + sh.off * vpScale, dx + sh.off * 0.7 * vpScale, pt), lerp(sy + (arch === 'blizzard' ? 60 * vpScale : 0), dy, pt), 56);
+              sh.s.scale.set(10 * sc, 22 * sc, 10 * sc);
               sh.s.rotation.set(pt * 6, pt * 8, 0.7);
             }
           } else if (props.rings) {
             for (let i = 0; i < props.rings.length; i++) {
               const rt = clamp((t - i * 0.14) / 0.65, 0, 1);
               props.rings[i].visible = rt > 0 && rt < 1;
-              const rs = (18 + easeOutCubic(rt) * 76) * sc;
+              const rs = capRing((18 + easeOutCubic(rt) * 76) * sc);
               props.rings[i].position.set(dx, dy, 52);
-              props.rings[i].scale.set(rs, rs, 10);
+              props.rings[i].scale.set(rs, rs, 10 * vpScale);
               props.rings[i].rotation.z = rt * 4;
             }
           } else if (props.segs) {
@@ -1326,46 +1392,51 @@ export function createVfx3d(THREE, opts = {}) {
               props.segs[i].b.rotation.z = i % 2 === 0 ? -0.32 : 0.32;
             }
             props.halo.position.set(footPt.x, footPt.y, 26);
-            const hr = (14 + easeOutCubic(it) * 46) * sc;
-            props.halo.scale.set(hr, hr, 6);
+            const hr = capRing((14 + easeOutCubic(it) * 46) * sc);
+            props.halo.scale.set(hr, capRing(hr * (dFit.isWide ? 0.72 : 1)), 6 * vpScale);
           }
           props.cloud.update(dx, dy, 54, it, sc);
         } else if (family === 'cosmic') {
           if (props.outer) {
-            const cRad = Math.max(24, Math.max(rx, ry) * 1.15);
+            const cRad = capRing(Math.max(24 * vpScale, Math.max(rx, ry) * 1.15));
             props.outer.position.set(dx, dy, 58);
             props.inner.position.set(dx, dy, 56);
             props.hand1.position.set(dx, dy, 60);
             props.hand2.position.set(dx, dy, 60);
             const s = (0.85 + Math.sin(t * Math.PI) * 0.22) * (cRad / 54);
-            props.outer.scale.set(54 * s, 54 * s, 54);
-            props.inner.scale.set(40 * s, 40 * s, 40);
+            const oR = capRing(54 * s);
+            const iR = capRing(40 * s);
+            props.outer.scale.set(oR, oR, oR);
+            props.inner.scale.set(iR, iR, iR);
             props.inner.rotation.z = -t * Math.PI * 2;
             props.hand1.rotation.z = -t * Math.PI * (arch === 'roar_time' ? 5.5 : 3.5);
             props.hand2.rotation.z = -t * Math.PI * 1.8;
-            props.hand1.scale.set(4.5 * Math.max(0.6, s), 38 * Math.max(0.6, s), 4);
-            props.hand2.scale.set(3.5 * Math.max(0.6, s), 26 * Math.max(0.6, s), 4);
+            props.hand1.scale.set(4.5 * Math.max(0.6 * vpScale, s), Math.min(oR * 0.72, 38 * Math.max(0.6 * vpScale, s)), 4 * vpScale);
+            props.hand2.scale.set(3.5 * Math.max(0.6 * vpScale, s), Math.min(oR * 0.50, 26 * Math.max(0.6 * vpScale, s)), 4 * vpScale);
           } else if (props.rift) {
             const open = Math.sin(clamp(t * 1.3, 0, 1) * Math.PI);
-            const rw = Math.max(30, rx * 1.42) * Math.max(0.2, open);
-            const rh = Math.max(10, ry * 0.42) * Math.max(0.2, open);
+            const rw = capRing(Math.max(30 * vpScale, rx * 1.42) * Math.max(0.2, open));
+            const rh = capRing(Math.max(10 * vpScale, ry * 0.42) * Math.max(0.2, open));
             props.rift.position.set(dx, dy, 60);
             props.rimR.position.set(dx, dy, 59);
-            props.rift.scale.set(rw, rh, 8);
-            props.rimR.scale.set(rw * 0.72, rh * 0.80, 8);
+            props.rift.scale.set(rw, rh, 8 * vpScale);
+            props.rimR.scale.set(capRing(rw * 0.72), capRing(rh * 0.80), 8 * vpScale);
           } else if (props.moon) {
-            props.moon.position.set(dx + rx * 0.65, headPt.y + 42, 60);
+            props.moon.position.set(dx + rx * 0.65, headPt.y + 42 * vpScale, 60);
+            props.moon.scale.set(34 * sc, 34 * sc, 24 * sc);
             props.moon.rotation.z = Math.sin(t * 4) * 0.14;
-            props.col.position.set(dx + rx * 0.16, (headPt.y + dy) * 0.5 + 16, 48);
-            props.col.scale.set(clamp(rx * 0.65, 16, 44), Math.max(96, dFit.bodyH + 92), clamp(rx * 0.65, 16, 44));
+            props.col.position.set(dx + rx * 0.16, (headPt.y + dy) * 0.5 + 16 * vpScale, 48);
+            props.col.scale.set(clamp(rx * 0.65, 16 * vpScale, 44 * vpScale), Math.max(96 * vpScale, dFit.bodyH + 92 * vpScale), clamp(rx * 0.65, 16 * vpScale, 44 * vpScale));
           } else if (props.rings) {
             for (let i = 0; i < props.rings.length; i++) {
               const s = (arch === 'psy_crush' ? (1.15 - t * 0.35) : (0.8 + t * 0.3)) * sc;
+              const rr = capRing((34 + i * 12) * s);
               props.rings[i].position.set(dx, dy, 54);
-              props.rings[i].scale.set((34 + i * 12) * s, (34 + i * 12) * s, 30);
+              props.rings[i].scale.set(rr, rr, Math.min(rr, 30 * vpScale));
               props.rings[i].rotation.set(t * (2.5 + i), t * (3.2 - i * 0.6), i * 1.1);
             }
             props.core.position.set(dx, dy, 56);
+            props.core.scale.setScalar(16 * sc);
             props.core.rotation.set(t * 5, t * 6, 0);
           }
           props.cloud.update(dx, dy, 52, it, sc);
@@ -1374,28 +1445,32 @@ export function createVfx3d(THREE, opts = {}) {
             const ns = easeOutCubic(clamp(t * 1.8, 0, 1)) * sc;
             props.net.position.set(dx, dy, 56);
             props.net2.position.set(dx, dy, 56);
-            props.net.scale.set(46 * ns, 46 * ns, 10);
-            props.net2.scale.set(24 * ns, 24 * ns, 10);
+            const n1 = capRing(46 * ns);
+            const n2 = capRing(24 * ns);
+            props.net.scale.set(n1, n1, 10 * vpScale);
+            props.net2.scale.set(n2, n2, 10 * vpScale);
           } else if (arch === 'sonic_wave' && props.orbs) {
             for (let i = 0; i < props.orbs.length; i++) {
               const u = clamp((t - i * 0.12) / 0.56, 0, 1);
               props.orbs[i].visible = u > 0 && u < 1;
               props.orbs[i].position.set(lerp(sx, dx, u), lerp(sy, dy, u), 54);
-              const rs = (14 + u * 34) * sc;
-              props.orbs[i].scale.set(rs, rs, 8);
+              const rs = capRing((14 + u * 34) * sc);
+              props.orbs[i].scale.set(rs, rs, 8 * vpScale);
             }
           } else if (arch === 'drain' && props.orbs) {
             for (let i = 0; i < props.orbs.length; i++) {
               const u = clamp((t - i * 0.06) / 0.52, 0, 1);
               props.orbs[i].visible = u > 0 && u < 1;
               const q = easeInOutQuad(u);
-              props.orbs[i].position.set(lerp(dx, sx, q) + Math.sin(q * Math.PI) * 32 * (i % 2 === 0 ? 1 : -1), lerp(dy, sy, q), 56);
+              props.orbs[i].position.set(lerp(dx, sx, q) + Math.sin(q * Math.PI) * 32 * vpScale * (i % 2 === 0 ? 1 : -1), lerp(dy, sy, q), 56);
+              props.orbs[i].scale.setScalar(10 * sc);
               props.orbs[i].rotation.z = u * 8;
             }
           } else if (props.orbs) {
             for (let i = 0; i < props.orbs.length; i++) {
               const a = (i / props.orbs.length) * Math.PI * 2 + t * 4;
-              props.orbs[i].position.set(dx + Math.cos(a) * 42 * sc, dy + Math.sin(a) * 18 * sc + t * 28, 54);
+              props.orbs[i].position.set(dx + Math.cos(a) * 42 * sc, dy + Math.sin(a) * 18 * sc + t * 28 * vpScale, 54);
+              props.orbs[i].scale.setScalar(10 * sc);
               props.orbs[i].rotation.y = t * 5 + i;
             }
           }
@@ -1409,6 +1484,7 @@ export function createVfx3d(THREE, opts = {}) {
             const px = lerp(sx, dx, u) + Math.sin(u * Math.PI) * sh.arcSide * sc;
             const py = lerp(sy, dy, u) + Math.sin(u * Math.PI) * 36 * sc;
             sh.m.position.set(px, py, 60);
+            sh.m.scale.setScalar(sh.s * sc);
             if (arch === 'shuriken') sh.m.rotation.z = t * 18;
             else if (arch === 'coin_toss' || arch === 'dice_roll') { sh.m.rotation.x = t * 14; sh.m.rotation.y = t * 11; }
             else sh.m.rotation.y = t * 8;
@@ -1416,39 +1492,131 @@ export function createVfx3d(THREE, opts = {}) {
           props.cloud.update(dx, dy, 52, it, sc);
         }
 
+        // Update crisp attacker->defender kinetic connector ribbon (non-beam)
+        if (props.connector) {
+          const cn = props.connector;
+          const dist = Math.hypot(dx - sx, dy - sy);
+          const showConn = t >= 0.03 && t <= 0.68 && dist >= 22 * vpScale;
+          cn.grp.visible = showConn;
+          if (showConn) {
+            const p0x = cn.reverseFlow ? dx : sx;
+            const p0y = cn.reverseFlow ? dy : sy;
+            const p2x = cn.reverseFlow ? sx : dx;
+            const p2y = cn.reverseFlow ? sy : dy;
+            const dirX = p2x - p0x;
+            const dirY = p2y - p0y;
+            const nLen = Math.max(1, Math.hypot(dirX, dirY));
+            const perpX = -dirY / nLen;
+            const perpY = dirX / nLen;
+            const bow = cn.bowMul * vpScale * cn.sideSign;
+            const cx = (p0x + p2x) * 0.5 + (family === 'meteor' ? 0 : perpX * bow);
+            const cy = (p0y + p2y) * 0.5 + (family === 'meteor' ? Math.abs(bow) : perpY * bow);
+            const evalB = (u) => {
+              const inv = 1 - u;
+              return {
+                x: inv * inv * p0x + 2 * inv * u * cx + u * u * p2x,
+                y: inv * inv * p0y + 2 * inv * u * cy + u * u * p2y
+              };
+            };
+            const headU = easeOutCubic(clamp((t - 0.03) / 0.34, 0, 1));
+            const tailU = easeInCubic(clamp((t - 0.24) / 0.42, 0, 1));
+            const span = Math.max(0.06, headU - tailU);
+            const baseThick = (cn.straightCut ? 6.5 : 8.5) * vpScale;
+            for (const sItem of cn.segs) {
+              const u0 = tailU + (sItem.i / sItem.n) * span;
+              const u1 = tailU + ((sItem.i + 1) / sItem.n) * span;
+              const q0 = evalB(u0);
+              const q1 = evalB(u1);
+              const sl = Math.max(8 * vpScale, Math.hypot(q1.x - q0.x, q1.y - q0.y) * 1.18);
+              const sa = Math.atan2(q1.y - q0.y, q1.x - q0.x);
+              const midU = (sItem.i + 0.5) / sItem.n;
+              const th = baseThick * (0.62 + 0.52 * Math.sin(midU * Math.PI)) * (1 - tailU * 0.38);
+              sItem.seg.visible = headU > tailU + 0.02;
+              sItem.seg.position.set((q0.x + q1.x) * 0.5, (q0.y + q1.y) * 0.5, 44);
+              sItem.seg.rotation.z = sa;
+              sItem.rimBar.scale.set(sl, th * 1.65, 3 * vpScale);
+              sItem.coreBar.scale.set(sl * 0.96, th, 4 * vpScale);
+              sItem.coreBar.position.set(0, 0, 1.5);
+            }
+            const hp = evalB(headU);
+            cn.head.visible = t < 0.58;
+            cn.head.position.set(hp.x, hp.y, 47);
+            const hs = (9 + Math.sin(t * 32) * 2.5) * vpScale * (1 - tailU * 0.4);
+            cn.head.scale.set(hs, hs, hs);
+            cn.head.rotation.set(t * 10, t * 12, t * 8);
+          }
+        }
+
+        // Update brief elemental hit afterglow on feetY
+        if (props.afterglow) {
+          const ag = props.afterglow;
+          const agT = clamp((it - 0.14) / 0.84, 0, 1);
+          const showAg = agT > 0 && agT < 1;
+          ag.rim.visible = showAg;
+          ag.ring.visible = showAg;
+          if (showAg) {
+            const pulse = 0.72 + easeOutCubic(agT) * 0.52;
+            const arX = capRing(Math.max(18 * vpScale, footRx * pulse));
+            const arY = capRing(arX * (dFit.isWide ? 0.72 : 0.86));
+            ag.rim.position.set(footPt.x, footPt.y + 3, 21);
+            ag.ring.position.set(footPt.x, footPt.y + 3, 22);
+            ag.rim.scale.set(capRing(arX * 1.07), capRing(arY * 1.07), 5 * vpScale);
+            ag.ring.scale.set(arX, arY, 5 * vpScale);
+            ag.rim.rotation.z = agT * 1.2;
+            ag.ring.rotation.z = agT * 1.2;
+          }
+          for (const mo of ag.motes) {
+            mo.m.visible = showAg;
+            if (!showAg) continue;
+            const ang = mo.a + agT * 2.4;
+            const rad = capRing(footRx * (0.78 + agT * 0.25));
+            mo.m.position.set(footPt.x + Math.cos(ang) * rad, footPt.y + (8 + agT * 30 * mo.hMul) * vpScale, 36);
+            mo.m.scale.setScalar((6.8 * (1 - agT * 0.5)) * vpScale);
+            mo.m.rotation.set(agT * 5, ang, agT * 4);
+          }
+        }
+
         // Update enemy-adaptive 3D attachments
         if (props.shieldDome) {
           props.shieldDome.visible = it > 0;
           const dirSign = sy > dy ? -1 : 1;
-          props.shieldDome.position.set(dx, dy + dirSign * Math.min(18, ry * 0.35), 64);
+          props.shieldDome.position.set(dx, dy + dirSign * Math.min(18 * vpScale, ry * 0.35), 64);
           const domeMul = 1.12 + it * 0.24;
-          props.shieldDome.scale.set(Math.max(18, rx * domeMul), Math.max(18, ry * domeMul), Math.max(18, Math.max(rx, ry) * 0.92));
+          props.shieldDome.scale.set(
+            capRing(Math.max(18 * vpScale, rx * domeMul)),
+            capRing(Math.max(18 * vpScale, ry * domeMul)),
+            capRing(Math.max(18 * vpScale, Math.max(rx, ry) * 0.92))
+          );
           props.shieldDome.rotation.y = t * 2.2;
         }
         if (props.weakRing) {
           props.weakRing.visible = it > 0;
           props.weakRing.position.set(dx, dy, 62);
-          props.weakRing.scale.set(rx * (0.65 + easeOutCubic(it) * 0.85), ry * (0.65 + easeOutCubic(it) * 0.85), 7);
+          props.weakRing.scale.set(
+            capRing(rx * (0.65 + easeOutCubic(it) * 0.85)),
+            capRing(ry * (0.65 + easeOutCubic(it) * 0.85)),
+            7 * vpScale
+          );
           props.weakShards.update(dx, dy, 64, it, sc);
         }
         if (props.reticle) {
           props.reticle.visible = t < 0.84;
           props.reticle.position.set(dx, dy, 68);
-          const rBase = Math.max(16, Math.max(rx, ry) * 0.9);
-          const rr = lerp(rBase * 1.48, rBase * 0.86, easeOutCubic(clamp(t / 0.36, 0, 1)));
-          props.reticle.scale.set(rr, rr, 8);
+          const rBase = Math.max(16 * vpScale, Math.max(rx, ry) * 0.9);
+          const rr = capRing(lerp(rBase * 1.48, rBase * 0.86, easeOutCubic(clamp(t / 0.36, 0, 1))));
+          props.reticle.scale.set(rr, rr, 8 * vpScale);
           props.reticle.rotation.z = t * 4;
         }
         if (props.bossRing) {
           props.bossRing.visible = it > 0;
           props.bossRing.position.set(footPt.x, footPt.y, 26);
-          const brX = Math.max(22, footRx * (0.72 + easeOutCubic(it) * 0.72));
-          props.bossRing.scale.set(brX, brX * (dFit.isWide ? 0.75 : 1), 7);
+          const brX = capRing(Math.max(22 * vpScale, footRx * (0.72 + easeOutCubic(it) * 0.72)));
+          props.bossRing.scale.set(brX, capRing(brX * (dFit.isWide ? 0.75 : 1)), 7 * vpScale);
         }
         if (props.antiAirJet) {
           const jt = clamp((t - item.impactFrac * 0.4) / 0.56, 0, 1);
           props.antiAirJet.visible = jt > 0 && jt < 1;
-          const jetH = Math.max(12, Math.abs(dy - footPt.y) * 1.15);
+          const jetH = Math.max(12 * vpScale, Math.abs(dy - footPt.y) * 1.15);
           props.antiAirJet.position.set(dx, (footPt.y + dy) * 0.5, 42);
           props.antiAirJet.scale.set(22 * sc * (1 - jt * 0.35), jetH, 22 * sc);
         }
@@ -1505,28 +1673,30 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
-        const dFit = computeModelFit(dSlot, {});
+        const dFit = computeModelFit(dSlot, {}, vpScale);
+        const maxCap = Math.max(dFit.fullW, dFit.fullH, 80 * vpScale) * 1.45;
         const sPt = toWorld(src.x, src.y, w, h, 50);
         const dPt = toWorld(dFit.x, dFit.centerY, w, h, 56);
         const travel = clamp(t / 0.58, 0, 1);
         const q = easeInOutQuad(travel);
         orb.visible = t <= 0.62;
-        orb.position.set(lerp(sPt.x, dPt.x, q), lerp(sPt.y, dPt.y, q) + Math.sin(q * Math.PI) * 76, 60);
-        orb.scale.setScalar(clamp(16 * dFit.sc, 11, 24));
+        orb.position.set(lerp(sPt.x, dPt.x, q), lerp(sPt.y, dPt.y, q) + Math.sin(q * Math.PI) * 76 * vpScale, 60);
+        orb.scale.setScalar(clamp(16 * dFit.sc, 11 * vpScale, 24 * vpScale));
         orb.rotation.set(t * 9, t * 11, 0);
         const bt = clamp((t - 0.58) / 0.42, 0, 1);
         ring.visible = bt > 0;
         ring.position.set(dPt.x, dPt.y, 44);
-        const rs = Math.max(14, dFit.rx * (0.45 + easeOutCubic(bt) * 0.85));
-        ring.scale.set(rs, rs * (dFit.isWide ? 0.72 : 1), 8);
-        cloud.update(dPt.x, dPt.y, 52, bt, clamp(dFit.sc, 0.55, 1.3));
+        const rs = Math.min(maxCap, Math.max(14 * vpScale, dFit.rx * (0.45 + easeOutCubic(bt) * 0.85)));
+        ring.scale.set(rs, Math.min(maxCap, rs * (dFit.isWide ? 0.72 : 1)), 8 * vpScale);
+        cloud.update(dPt.x, dPt.y, 52, bt, clamp(dFit.sc, 0.55 * vpScale, 1.3 * vpScale));
         setFade(mt, bt > 0.55 ? (1 - bt) / 0.45 : 1);
         return true;
       }
@@ -1559,23 +1729,25 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
-        const dFit = computeModelFit(dSlot, {});
+        const dFit = computeModelFit(dSlot, {}, vpScale);
+        const maxCap = Math.max(dFit.fullW, dFit.fullH, 80 * vpScale) * 1.45;
         const pt = toWorld(dFit.x, dFit.centerY, w, h, 50);
         const footPt = toWorld(dFit.x, dFit.feetY, w, h, 30);
         ring.position.set(footPt.x, footPt.y, 30);
-        const rs = Math.max(18, dFit.footRx * (0.5 + easeOutCubic(t) * 0.85));
-        ring.scale.set(rs, rs, 8);
+        const rs = Math.min(maxCap, Math.max(18 * vpScale, dFit.footRx * (0.5 + easeOutCubic(t) * 0.85)));
+        ring.scale.set(rs, rs, 8 * vpScale);
         for (const hr of hearts) {
           const a = hr.a + t * 3.8;
-          hr.m.position.set(pt.x + Math.cos(a) * clamp(dFit.rx * 0.92, 18, 48), footPt.y + t * Math.max(48, dFit.bodyH + 20), 56 + Math.sin(a) * 18);
-          hr.m.scale.setScalar(clamp(10 * dFit.sc, 6.5, 14));
+          hr.m.position.set(pt.x + Math.cos(a) * clamp(dFit.rx * 0.92, 18 * vpScale, 48 * vpScale), footPt.y + t * Math.max(48 * vpScale, dFit.bodyH + 20 * vpScale), 56 + Math.sin(a) * 18 * vpScale);
+          hr.m.scale.setScalar(clamp(10 * dFit.sc, 6.5 * vpScale, 14 * vpScale));
           hr.m.rotation.y = a;
         }
         setFade(mt, t > 0.65 ? (1 - t) / 0.35 : 1);
@@ -1614,27 +1786,30 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const dSlot = resolveSlot(slotCoordsMap, dst?.side !== undefined ? dst : null, dst);
-        const dFit = computeModelFit(dSlot, {});
+        const dFit = computeModelFit(dSlot, {}, vpScale);
+        const maxCap = Math.max(dFit.fullW, dFit.fullH, 80 * vpScale) * 1.45;
         const footPt = toWorld(dFit.x, dFit.feetY, w, h, 48);
         const headPt = toWorld(dFit.x, dFit.headTopY, w, h, 60);
-        const spanH = Math.max(58, (headPt.y - footPt.y) + 26);
+        const spanH = Math.max(58 * vpScale, (headPt.y - footPt.y) + 26 * vpScale);
         for (const c of cubes) {
           const ang = c.strand * Math.PI + t * 8 + c.u * Math.PI * 3;
-          c.m.position.set(footPt.x + Math.cos(ang) * clamp(lerp(dFit.rx * 1.15, dFit.rx * 0.45, c.u), 16, 58), footPt.y + ((c.u + t) % 1) * spanH, 54 + Math.sin(ang) * 20);
+          c.m.position.set(footPt.x + Math.cos(ang) * clamp(lerp(dFit.rx * 1.15, dFit.rx * 0.45, c.u), 16 * vpScale, 58 * vpScale), footPt.y + ((c.u + t) % 1) * spanH, 54 + Math.sin(ang) * 20 * vpScale);
+          c.m.scale.setScalar(6 * vpScale);
           c.m.rotation.y = ang;
         }
         halo.position.set(footPt.x, footPt.y + t * spanH * 0.65, 48);
-        const hs = Math.max(18, dFit.rx * (0.72 + Math.sin(t * Math.PI) * 0.55));
-        halo.scale.set(hs, hs, 8);
-        crown.position.set(headPt.x, headPt.y + 18 + Math.sin(t * Math.PI) * 10, 60);
-        crown.scale.setScalar(clamp(20 * dFit.sc, 14, 28));
+        const hs = Math.min(maxCap, Math.max(18 * vpScale, dFit.rx * (0.72 + Math.sin(t * Math.PI) * 0.55)));
+        halo.scale.set(hs, hs, 8 * vpScale);
+        crown.position.set(headPt.x, headPt.y + (18 + Math.sin(t * Math.PI) * 10) * vpScale, 60);
+        crown.scale.setScalar(Math.min(maxCap, clamp(20 * dFit.sc, 14 * vpScale, 28 * vpScale)));
         crown.rotation.z = t * 5;
         setFade(mt, t < 0.14 ? t / 0.14 : (t > 0.72 ? (1 - t) / 0.28 : 1));
         return true;
@@ -1679,39 +1854,41 @@ export function createVfx3d(THREE, opts = {}) {
       extraGeos: ballDisposables,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const sSlot = resolveSlot(slotCoordsMap, src?.side !== undefined ? src : null, src);
-        const sFit = computeModelFit(sSlot, targetCtx);
+        const sFit = computeModelFit(sSlot, targetCtx, vpScale);
+        const maxCap = Math.max(sFit.fullW, sFit.fullH, 80 * vpScale) * 1.45;
         const sPt = toWorld(sFit.x, sFit.centerY, w, h, 52);
         const footPt = toWorld(sFit.x, sFit.feetY, w, h, 30);
         const dPt = toWorld(discardDst.x, discardDst.y, w, h, 56);
         const bt = clamp(t / 0.54, 0, 1);
         ring.position.set(footPt.x, footPt.y + 4, 30);
-        const rs = Math.max(16, sFit.footRx * (0.45 + easeOutCubic(bt) * 0.85));
-        ring.scale.set(rs, rs * (sFit.isWide ? 0.72 : 1), 6);
+        const rs = Math.min(maxCap, Math.max(16 * vpScale, sFit.footRx * (0.45 + easeOutCubic(bt) * 0.85)));
+        ring.scale.set(rs, Math.min(maxCap, rs * (sFit.isWide ? 0.72 : 1)), 6 * vpScale);
         ring.visible = bt < 1;
         // Hover & swell scaled proportionally to the KO'd Pokémon's live footprint!
-        const peakBall = clamp(sFit.sc * 1.38, 0.72, 1.56);
+        const peakBall = clamp(sFit.sc * 1.38, 0.72 * vpScale, 1.56 * vpScale);
         if (t < 0.52) {
           const hScale = lerp(peakBall * 0.58, peakBall, easeOutCubic(clamp(t / 0.24, 0, 1)));
-          ball.position.set(sPt.x, sPt.y + 6 + Math.sin(t * 14) * 5, 92);
+          ball.position.set(sPt.x, sPt.y + (6 + Math.sin(t * 14) * 5) * vpScale, 92);
           ball.scale.setScalar(hScale);
           ball.rotation.set(0.18, Math.sin(t * 10) * 0.45, Math.sin(t * 8) * 0.2);
           ball.visible = t >= 0.04;
         } else {
           const ct = easeInOutQuad(clamp((t - 0.52) / 0.44, 0, 1));
           ball.visible = true;
-          ball.position.set(lerp(sPt.x, dPt.x, ct), lerp(sPt.y + 6, dPt.y, ct) + Math.sin(ct * Math.PI) * 58, 92);
-          ball.scale.setScalar(lerp(peakBall, 0.78, ct));
+          ball.position.set(lerp(sPt.x, dPt.x, ct), lerp(sPt.y + 6 * vpScale, dPt.y, ct) + Math.sin(ct * Math.PI) * 58 * vpScale, 92);
+          ball.scale.setScalar(lerp(peakBall, 0.78 * vpScale, ct));
           ball.rotation.z = ct * Math.PI * 5;
           ball.rotation.x = ct * Math.PI * 2;
         }
-        cloud.update(sPt.x, sPt.y, 56, bt, clamp(sFit.sc, 0.52, 1.42));
+        cloud.update(sPt.x, sPt.y, 56, bt, clamp(sFit.sc, 0.52 * vpScale, 1.42 * vpScale));
         setFade(mt, t > 0.84 ? (1 - t) / 0.16 : 1);
         return true;
       }
@@ -1733,87 +1910,71 @@ export function createVfx3d(THREE, opts = {}) {
     const mt = makeMatsTracker();
     const items = [];
 
+    // Jewel-saturated passive auras with crisp #0f172a dark ink rims for white Swiss Stadium!
+    const addRimRing = (rGeo, mainColor, mainOpacity, rotX = Math.PI * 0.42, rotY = 0) => {
+      const rim = new THREE.Mesh(rGeo, mt.basic('#0f172a', { opacity: 0.72, depthWrite: false }));
+      rim.rotation.x = rotX;
+      rim.rotation.y = rotY;
+      root.add(rim);
+      const rg = new THREE.Mesh(rGeo, mt.basic(mainColor, { opacity: mainOpacity, depthWrite: false }));
+      rg.rotation.x = rotX;
+      rg.rotation.y = rotY;
+      root.add(rg);
+      items.push({ kind: 'ringRim', mesh: rim });
+      items.push({ kind: 'ring', mesh: rg });
+    };
+
     if (style === 'shield_ring' || style === 'gold_aura') {
-      const rg = new THREE.Mesh(style === 'shield_ring' ? geo.hexRing : geo.torusThin, mt.basic(pal[0], { opacity: 0.62 }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(style === 'shield_ring' ? geo.hexRing : geo.torusThin, pal[0], 0.90);
     } else if (style === 'thorn_sparks') {
-      const rg = new THREE.Mesh(geo.hexRing, mt.basic(pal[3], { opacity: 0.52, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.hexRing, pal[0], 0.88);
       for (let i = 0; i < 4; i++) {
-        const c = addOutlinedMesh(root, geo.cone, mt.lit(pal[0], { emissiveIntensity: 0.42, opacity: 0.90 }), null, pal[3], mt);
-        c.scale.set(6, 16, 6);
-        items.push({ kind: 'orbit', mesh: c, i, n: 4, r: 36, spd: 1.6 });
+        const c = addOutlinedMesh(root, geo.cone, mt.lit('#dc2626', { emissive: pal[0], emissiveIntensity: 0.62, opacity: 0.95 }), 'octa', '#0f172a', mt, 0.95);
+        items.push({ kind: 'orbit', mesh: c, i, n: 4, baseSX: 6.5, baseSY: 16.5, baseSZ: 6.5, r: 36, spd: 1.6 });
       }
     } else if (style === 'leaf_motes' || style === 'fairy_glint' || style === 'dragon_scales') {
       const gk = style === 'leaf_motes' ? 'leaf' : (style === 'dragon_scales' ? 'octa' : 'star5');
       const ek = style === 'leaf_motes' ? 'leaf' : (style === 'dragon_scales' ? 'octa' : null);
-      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.52, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.torusThin, style === 'leaf_motes' ? '#16a34a' : pal[0], 0.88);
       for (let i = 0; i < 3; i++) {
-        const m = addOutlinedMesh(root, geo[gk], mt.lit(i % 2 === 0 ? pal[0] : pal[2], { emissiveIntensity: 0.48, opacity: 0.88 }), ek, pal[3], mt, 0.92);
-        m.scale.setScalar(9.5);
-        items.push({ kind: 'orbit', mesh: m, i, n: 3, r: 38, spd: style === 'leaf_motes' ? 1.4 : 2.1 });
+        const col = i % 2 === 0 ? (style === 'leaf_motes' ? '#16a34a' : pal[0]) : pal[2];
+        const m = addOutlinedMesh(root, geo[gk], mt.lit(col, { emissiveIntensity: 0.62, opacity: 0.95 }), ek, '#0f172a', mt, 0.96);
+        items.push({ kind: 'orbit', mesh: m, i, n: 3, baseSX: 10.5, baseSY: 10.5, baseSZ: 10.5, r: 38, spd: style === 'leaf_motes' ? 1.4 : 2.1 });
       }
     } else if (style === 'toxic_mist' || style === 'flame_embers' || style === 'water_drops') {
       const gk = style === 'water_drops' ? 'sphere' : 'box';
       const ek = style === 'water_drops' ? null : 'box';
-      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.56, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.torusThin, style === 'flame_embers' ? '#ea580c' : pal[0], 0.90);
       for (let i = 0; i < 4; i++) {
-        const m = addOutlinedMesh(root, geo[gk], mt.basic(i % 2 === 0 ? pal[0] : pal[1], { opacity: 0.84 }), ek, pal[3], mt, 0.9);
-        m.scale.setScalar(7.5);
-        items.push({ kind: 'rise', mesh: m, i, n: 4 });
+        const col = i % 2 === 0 ? (style === 'flame_embers' ? '#ea580c' : pal[0]) : (style === 'flame_embers' ? '#fde047' : pal[1]);
+        const m = addOutlinedMesh(root, geo[gk], mt.basic(col, { opacity: 0.94 }), ek, '#0f172a', mt, 0.96);
+        items.push({ kind: 'rise', mesh: m, i, n: 4, baseS: 8.2 });
       }
     } else if (style === 'magnet_arcs') {
-      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[1], { opacity: 0.60, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.40;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.torusThin, '#0284c7', 0.92, Math.PI * 0.40);
       for (let i = 0; i < 3; i++) {
-        const bar = addOutlinedMesh(root, geo.box, mt.basic(i % 2 === 0 ? pal[0] : '#38bdf8', { opacity: 0.92 }), 'box', '#0f172a', mt, 0.95);
-        bar.scale.set(5.5, 17, 5.5);
-        items.push({ kind: 'orbit', mesh: bar, i, n: 3, r: 36, spd: 3.6 });
+        const bar = addOutlinedMesh(root, geo.box, mt.basic(i % 2 === 0 ? '#eab308' : '#0284c7', { opacity: 0.98 }), 'box', '#0f172a', mt, 1.0);
+        items.push({ kind: 'orbit', mesh: bar, i, n: 3, baseSX: 6.2, baseSY: 18, baseSZ: 6.2, r: 36, spd: 3.6 });
       }
     } else if (style === 'frost_halo') {
-      const rg = new THREE.Mesh(geo.hexRing, mt.basic(pal[1], { opacity: 0.60, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.hexRing, '#0284c7', 0.90);
       for (let i = 0; i < 4; i++) {
-        const cr = addOutlinedMesh(root, geo.octa, mt.lit(pal[2], { emissiveIntensity: 0.55, opacity: 0.90 }), 'octa', '#1e3a8a', mt, 0.95);
-        cr.scale.set(6, 12, 6);
-        items.push({ kind: 'orbit', mesh: cr, i, n: 4, r: 38, spd: 1.5 });
+        const cr = addOutlinedMesh(root, geo.octa, mt.lit('#7dd3fc', { emissive: '#38bdf8', emissiveIntensity: 0.65, opacity: 0.95 }), 'octa', '#0f172a', mt, 0.98);
+        items.push({ kind: 'orbit', mesh: cr, i, n: 4, baseSX: 6.8, baseSY: 13.5, baseSZ: 6.8, r: 38, spd: 1.5 });
       }
     } else if (style === 'wind_swirl') {
-      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.50, depthWrite: false }));
-      rg.rotation.x = Math.PI * 0.42;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.torusThin, '#475569', 0.86);
       for (let i = 0; i < 3; i++) {
-        const wArc = addOutlinedMesh(root, geo.crescent, mt.basic(pal[1], { opacity: 0.80, doubleSide: true, depthWrite: false }), 'crescent', '#334155', mt, 0.88);
-        wArc.scale.set(14, 14, 8);
-        items.push({ kind: 'orbit', mesh: wArc, i, n: 3, r: 40, spd: 2.6 });
+        const wArc = addOutlinedMesh(root, geo.crescent, mt.basic('#94a3b8', { opacity: 0.92, doubleSide: true, depthWrite: false }), 'crescent', '#0f172a', mt, 0.96);
+        items.push({ kind: 'orbit', mesh: wArc, i, n: 3, baseSX: 14.5, baseSY: 14.5, baseSZ: 8.5, r: 40, spd: 2.6 });
       }
     } else {
       // shadow_runes / psy_orbit
-      const rg = new THREE.Mesh(geo.torusThin, mt.basic(pal[0], { opacity: 0.58, depthWrite: false }));
-      rg.rotation.x = style === 'psy_orbit' ? 0.95 : Math.PI * 0.40;
-      rg.rotation.y = style === 'psy_orbit' ? 0.45 : 0;
-      root.add(rg);
-      items.push({ kind: 'ring', mesh: rg });
+      addRimRing(geo.torusThin, style === 'shadow_runes' ? '#6d28d9' : '#c026d3', 0.92, style === 'psy_orbit' ? 0.95 : Math.PI * 0.40, style === 'psy_orbit' ? 0.45 : 0);
       for (let i = 0; i < (style === 'shadow_runes' ? 3 : 2); i++) {
         const gk = style === 'shadow_runes' ? 'box' : 'sphere';
-        const m = addOutlinedMesh(root, geo[gk], mt.lit(pal[2], { emissiveIntensity: 0.55, opacity: 0.90 }), style === 'shadow_runes' ? 'box' : null, '#0f172a', mt, 0.95);
-        m.scale.setScalar(7.5);
-        items.push({ kind: 'orbit', mesh: m, i, n: style === 'shadow_runes' ? 3 : 2, r: 34, spd: style === 'psy_orbit' ? 2.4 : -1.5 });
+        const m = addOutlinedMesh(root, geo[gk], mt.lit(style === 'shadow_runes' ? '#7c3aed' : pal[2], { emissiveIntensity: 0.68, opacity: 0.96 }), style === 'shadow_runes' ? 'box' : null, '#0f172a', mt, 1.0);
+        items.push({ kind: 'orbit', mesh: m, i, n: style === 'shadow_runes' ? 3 : 2, baseSX: 8.4, baseSY: 8.4, baseSZ: 8.4, r: 34, spd: style === 'psy_orbit' ? 2.4 : -1.5 });
       }
     }
 
@@ -1823,7 +1984,8 @@ export function createVfx3d(THREE, opts = {}) {
       spec,
       root,
       mt,
-      update(tSec, w, h, slotCoordsMap) {
+      update(tSec, w, h, slotCoordsMap, vpScaleIn) {
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const ref = spec.role || Number.isFinite(spec.slot) ? { side: spec.side, slot: spec.slot, role: spec.role } : null;
         const slot = resolveSlot(slotCoordsMap, ref, {
           x: spec.x ?? 0, y: spec.y ?? 0,
@@ -1835,27 +1997,34 @@ export function createVfx3d(THREE, opts = {}) {
         });
         if (!slot || (!slot.x && !slot.y)) { root.visible = false; return; }
         root.visible = true;
-        const fit = computeModelFit(slot, spec);
+        const fit = computeModelFit(slot, spec, vpScale);
+        const maxPassiveCap = Math.max(fit.fullW, fit.fullH, 80 * vpScale) * 1.45;
         const pt = toWorld(fit.x, fit.centerY, w, h, 32);
         const footPt = toWorld(fit.x, fit.feetY, w, h, 28);
-        const radScale = clamp(fit.rad / 44, 0.56, 1.32);
-        const ringRx = clamp(fit.rx * 0.96, 18, 58);
-        const ringRy = clamp(fit.isWide ? fit.rx * 0.72 : fit.rx * 0.92, 16, 52);
+        const radScale = clamp(fit.rad / 44, 0.56 * vpScale, 1.48 * vpScale);
+        const ringRx = Math.min(maxPassiveCap, clamp(fit.rx * 0.96, 18 * vpScale, 62 * vpScale));
+        const ringRy = Math.min(maxPassiveCap, clamp(fit.isWide ? fit.rx * 0.72 : fit.rx * 0.92, 16 * vpScale, 56 * vpScale));
         for (const it of items) {
-          if (it.kind === 'ring') {
-            it.mesh.position.set(footPt.x, footPt.y + 6, 28);
+          if (it.kind === 'ringRim') {
+            it.mesh.position.set(footPt.x, footPt.y + 6 * vpScale, 27);
             const pulse = 1 + Math.sin(tSec * 2.2) * 0.08;
-            it.mesh.scale.set(ringRx * pulse, ringRy * pulse, 8);
+            it.mesh.scale.set(Math.min(maxPassiveCap, ringRx * pulse * 1.07), Math.min(maxPassiveCap, ringRy * pulse * 1.07), 8 * vpScale);
+            it.mesh.rotation.z = tSec * 0.8;
+          } else if (it.kind === 'ring') {
+            it.mesh.position.set(footPt.x, footPt.y + 6 * vpScale, 28);
+            const pulse = 1 + Math.sin(tSec * 2.2) * 0.08;
+            it.mesh.scale.set(ringRx * pulse, ringRy * pulse, 8 * vpScale);
             it.mesh.rotation.z = tSec * 0.8;
           } else if (it.kind === 'orbit') {
             const a = tSec * it.spd + (it.i / it.n) * Math.PI * 2;
-            it.mesh.position.set(pt.x + Math.cos(a) * clamp(fit.rx * 1.02, 20, 56), pt.y + Math.sin(a * 0.7) * clamp(fit.ry * 0.52, 8, 28), 42 + Math.sin(a) * 16);
+            it.mesh.position.set(pt.x + Math.cos(a) * clamp(fit.rx * 1.02, 20 * vpScale, 60 * vpScale), pt.y + Math.sin(a * 0.7) * clamp(fit.ry * 0.52, 8 * vpScale, 32 * vpScale), 42 + Math.sin(a) * 16 * vpScale);
+            it.mesh.scale.set(it.baseSX * radScale, it.baseSY * radScale, it.baseSZ * radScale);
             it.mesh.rotation.set(tSec * 2, a, a * 0.5);
           } else if (it.kind === 'rise') {
             const u = (tSec * 0.65 + it.i / it.n) % 1;
             const ang = it.i * 1.6 + tSec;
-            it.mesh.position.set(pt.x + Math.cos(ang) * clamp(fit.rx * 0.78, 14, 44), footPt.y + u * Math.max(36, fit.bodyH + 8), 38);
-            it.mesh.scale.setScalar((7.0 * (1 - u * 0.45)) * radScale);
+            it.mesh.position.set(pt.x + Math.cos(ang) * clamp(fit.rx * 0.78, 14 * vpScale, 46 * vpScale), footPt.y + u * Math.max(36 * vpScale, fit.bodyH + 8 * vpScale), 38);
+            it.mesh.scale.setScalar((it.baseS * (1 - u * 0.45)) * radScale);
           }
         }
       }
@@ -1927,33 +2096,35 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h) {
+      update(nowMs, w, h, _sc, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const e = easeOutCubic(t);
         const maxR = Math.hypot(w, h) * 0.54;
-        const r = lerp(32, maxR, e);
+        const r = lerp(32 * vpScale, maxR, e);
         outerOct.position.set(0, 0, 12);
         innerOct.position.set(0, 0, 14);
         darkOct.position.set(0, 0, 10);
-        outerOct.scale.set(r, r * 0.78, 6);
-        innerOct.scale.set(r * 0.82, r * 0.64, 6);
-        darkOct.scale.set(r * 1.03, r * 0.81, 6);
+        outerOct.scale.set(r, r * 0.78, 6 * vpScale);
+        innerOct.scale.set(r * 0.82, r * 0.64, 6 * vpScale);
+        darkOct.scale.set(r * 1.03, r * 0.81, 6 * vpScale);
         outerOct.rotation.z = t * 0.35;
         innerOct.rotation.z = -t * 0.55;
         darkOct.rotation.z = t * 0.35;
         for (const ry of rays) {
-          const d = lerp(42, maxR * 0.96, e);
+          const d = lerp(42 * vpScale, maxR * 0.96, e);
           ry.ray.position.set(Math.cos(ry.a) * d, Math.sin(ry.a) * d * 0.78, 16);
           ry.ray.rotation.z = ry.a;
-          ry.ray.scale.set(36 + (1 - t) * 44, 4.5, 4);
+          ry.ray.scale.set((36 + (1 - t) * 44) * vpScale, 4.8 * vpScale, 4 * vpScale);
         }
         for (const s of shards) {
           const d = r * 0.96;
           s.sh.position.set(Math.cos(s.a) * d, Math.sin(s.a) * d * 0.78, 22);
+          s.sh.scale.setScalar(6.5 * vpScale);
           s.sh.rotation.set(t * 7, t * 9, s.a);
         }
         setFade(mt, t > 0.55 ? (1 - t) / 0.45 : 1);
@@ -1986,21 +2157,23 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const sSlot = resolveSlot(slotCoordsMap, slot?.side !== undefined ? slot : null, slot);
-        const fit = computeModelFit(sSlot, slot);
+        const fit = computeModelFit(sSlot, slot, vpScale);
+        const maxCap = Math.max(fit.fullW, fit.fullH, 80 * vpScale) * 1.45;
         const footPt = toWorld(fit.x, fit.feetY, w, h, 26);
-        const rs = Math.max(22, fit.footRx * (0.62 + easeOutCubic(t) * 0.95));
+        const rs = Math.min(maxCap, Math.max(22 * vpScale, fit.footRx * (0.62 + easeOutCubic(t) * 0.95)));
         ringOuter.position.set(footPt.x, footPt.y, 24);
         ringInner.position.set(footPt.x, footPt.y, 26);
-        ringOuter.scale.set(rs * 1.12, rs * 0.92, 6);
-        ringInner.scale.set(rs * 0.92, rs * 0.74, 6);
-        cloud.update(footPt.x, footPt.y, 34, t, clamp(fit.sc, 0.58, 1.28));
+        ringOuter.scale.set(Math.min(maxCap, rs * 1.12), Math.min(maxCap, rs * 0.92), 6 * vpScale);
+        ringInner.scale.set(Math.min(maxCap, rs * 0.92), Math.min(maxCap, rs * 0.74), 6 * vpScale);
+        cloud.update(footPt.x, footPt.y, 34, t, clamp(fit.sc, 0.58 * vpScale, 1.32 * vpScale));
         setFade(mt, t > 0.55 ? (1 - t) / 0.45 : 1);
         return true;
       }
@@ -2039,18 +2212,19 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h, slotCoordsMap) {
+      update(nowMs, w, h, slotCoordsMap, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
         const sSlot = resolveSlot(slotCoordsMap, fromSlot?.side !== undefined ? fromSlot : null, fromSlot);
-        const sFit = computeModelFit(sSlot, fromSlot);
+        const sFit = computeModelFit(sSlot, fromSlot, vpScale);
         const p0 = toWorld(sFit.x, sFit.centerY, w, h, 88);
         const p2 = toWorld(targetScreenPos?.x ?? (side === 0 ? 180 : w - 180), targetScreenPos?.y ?? (side === 0 ? h - 120 : 120), w, h, 92);
-        const cx = (p0.x + p2.x) * 0.5 + (side === 0 ? -68 : 68);
-        const cy = Math.max(p0.y, p2.y) + 84;
+        const cx = (p0.x + p2.x) * 0.5 + (side === 0 ? -68 : 68) * vpScale;
+        const cy = Math.max(p0.y, p2.y) + 84 * vpScale;
         const evalQ = (u) => {
           const inv = 1 - u;
           return {
@@ -2062,19 +2236,21 @@ export function createVfx3d(THREE, opts = {}) {
         const head = evalQ(tr);
         orb.visible = t <= 0.78;
         orb.position.set(head.x, head.y, 92);
+        orb.scale.setScalar(vpScale);
         orb.rotation.set(t * 10, t * 14, t * 6);
         for (let i = 0; i < trail.length; i++) {
           const tu = clamp(tr - (i + 1) * 0.055, 0, 1);
           const tp = evalQ(tu);
           trail[i].visible = t <= 0.80 && tu > 0;
           trail[i].position.set(tp.x, tp.y, 90);
+          trail[i].scale.setScalar((9 - i * 0.8) * vpScale);
           trail[i].rotation.set(t * 6 + i, t * 8, 0);
         }
         const bt = clamp((t - 0.68) / 0.32, 0, 1);
         burst.visible = bt > 0;
         burst.position.set(p2.x, p2.y, 94);
-        const br = 12 + easeOutCubic(bt) * 44;
-        burst.scale.set(br, br, 6);
+        const br = (12 + easeOutCubic(bt) * 44) * vpScale;
+        burst.scale.set(br, br, 6 * vpScale);
         setFade(mt, bt > 0.35 ? (1 - bt) / 0.65 : 1);
         return true;
       }
@@ -2118,6 +2294,21 @@ export function createVfx3d(THREE, opts = {}) {
         diag: (rng() - 0.5) * 260
       });
     }
+    // Celebratory double-wave halo + side gold sparks behind the 56 dark-rimmed victory ribbons
+    let victoryHaloRim = null;
+    let victoryHaloGold = null;
+    let victoryHaloRed = null;
+    const sideSparks = [];
+    if (isWin) {
+      victoryHaloRim = new THREE.Mesh(geo.octRing, mt.basic('#0f172a', { opacity: 0.68, depthWrite: false }));
+      victoryHaloGold = new THREE.Mesh(geo.octRing, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
+      victoryHaloRed = new THREE.Mesh(geo.octRing, mt.basic('#d62828', { opacity: 0.90, depthWrite: false }));
+      root.add(victoryHaloRim, victoryHaloGold, victoryHaloRed);
+      for (let i = 0; i < 10; i++) {
+        const sp = addOutlinedMesh(root, geo.octa, mt.basic(i % 2 === 0 ? '#fde047' : '#d62828', { opacity: 0.96, depthWrite: false }), 'octa', '#0f172a', mt, 0.96);
+        sideSparks.push({ m: sp, side: i % 2 === 0 ? -1 : 1, band: 0.34 + (i % 5) * 0.032, phase: rng() });
+      }
+    }
     scene.add(root);
     const item = {
       id: fxSeq++,
@@ -2126,20 +2317,49 @@ export function createVfx3d(THREE, opts = {}) {
       mt,
       startMs: start,
       duration,
-      update(nowMs, w, h) {
+      update(nowMs, w, h, _sc, vpScaleIn) {
         const el = nowMs - item.startMs;
         if (el < 0) { root.visible = false; return true; }
         if (el > duration) return false;
         root.visible = true;
+        const vpScale = Number.isFinite(vpScaleIn) ? vpScaleIn : clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
         const t = el / duration;
+        if (isWin && victoryHaloGold) {
+          const ht = clamp(t / 0.56, 0, 1);
+          const showHalo = ht < 1;
+          victoryHaloRim.visible = showHalo;
+          victoryHaloGold.visible = showHalo;
+          victoryHaloRed.visible = showHalo;
+          if (showHalo) {
+            const he = easeOutCubic(ht);
+            const rMain = lerp(42 * vpScale, Math.min(w, h) * 0.44, he);
+            victoryHaloRim.position.set(0, 0, 76);
+            victoryHaloGold.position.set(0, 0, 77);
+            victoryHaloRed.position.set(0, 0, 78);
+            victoryHaloRim.scale.set(rMain * 1.04, rMain * 0.85, 6 * vpScale);
+            victoryHaloGold.scale.set(rMain, rMain * 0.81, 6 * vpScale);
+            const r2 = rMain * 0.78;
+            victoryHaloRed.scale.set(r2, r2 * 0.81, 6 * vpScale);
+            victoryHaloGold.rotation.z = ht * 0.4;
+            victoryHaloRed.rotation.z = -ht * 0.55;
+            victoryHaloRim.rotation.z = ht * 0.4;
+          }
+          for (const sp of sideSparks) {
+            const su = (t * 1.4 + sp.phase) % 1;
+            sp.m.position.set(sp.side * w * sp.band, lerp(-h * 0.42, h * 0.42, su), 82);
+            sp.m.scale.setScalar(11 * vpScale * Math.sin(su * Math.PI));
+            sp.m.rotation.set(t * 7, t * 9, 0);
+          }
+        }
         for (const p of pieces) {
+          p.m.scale.set((isWin ? 25 : 13) * vpScale, (isWin ? 9 : 28) * vpScale, 4 * vpScale);
           if (isWin) {
-            const x = p.xFrac * w + Math.sin(t * p.freq * Math.PI + p.phase) * p.sway;
+            const x = p.xFrac * w + Math.sin(t * p.freq * Math.PI + p.phase) * p.sway * vpScale;
             const y = (p.yStart - t * p.spdY * 1.35) * h;
             p.m.position.set(x, y, 88);
           } else {
             // Stark diagonal shard sweep keeping center modal completely clear
-            const x = p.xFrac * w + t * p.diag;
+            const x = p.xFrac * w + t * p.diag * vpScale;
             const y = (p.yStart - t * 0.92 * p.spdY) * h;
             p.m.position.set(x, y, 84);
           }
@@ -2172,23 +2392,25 @@ export function createVfx3d(THREE, opts = {}) {
     camera.bottom = -height * 0.5;
     camera.updateProjectionMatrix();
 
+    const vpScale = clamp(Math.min(width / 1280, height / 720), 0.78, 1.9);
     const tSec = nowMs * 0.001;
     ambientGroup.visible = ambientEnabled;
     if (ambientEnabled) {
       for (const am of ambientMotes) {
-        const ax = am.side * width * am.bandX + Math.sin(tSec * am.spd + am.phase) * 14;
-        const ay = am.baseY * height + Math.cos(tSec * am.spd * 0.8 + am.phase) * 20;
+        const ax = am.side * width * am.bandX + Math.sin(tSec * am.spd + am.phase) * 14 * vpScale;
+        const ay = am.baseY * height + Math.cos(tSec * am.spd * 0.8 + am.phase) * 20 * vpScale;
         am.mesh.position.set(ax, ay, 8);
+        am.mesh.scale.setScalar(am.baseSz * vpScale);
         am.mesh.rotation.set(tSec * 0.7 + am.phase, tSec * 0.9, 0);
       }
     }
     for (const node of passiveNodes.values()) {
-      node.update(tSec, width, height, slotCoordsMap);
+      node.update(tSec, width, height, slotCoordsMap, vpScale);
     }
 
     for (let i = activeFx.length - 1; i >= 0; i--) {
       const fx = activeFx[i];
-      const alive = fx.update(nowMs, width, height, slotCoordsMap);
+      const alive = fx.update(nowMs, width, height, slotCoordsMap, vpScale);
       if (!alive) {
         scene.remove(fx.root);
         if (fx.extraGeos) for (const eg of fx.extraGeos) eg?.dispose?.();

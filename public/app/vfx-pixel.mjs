@@ -2840,10 +2840,10 @@ export function buildPixelAttackEffect(ev = {}, src = { x: 0, y: 0 }, dst = { x:
   const liveRad = tCtx.radiusPx || (Math.max(tCtx.bodyWidthPx, tCtx.bodyHeightPx) * 0.5);
   const hM = Math.max(0.10, tCtx.effectiveHeightM || tCtx.heightM);
   const enemySizeMul = liveRad > 0
-    ? clamp(liveRad / 46, 0.44, 1.48)
+    ? clamp(liveRad / 46, 0.44, 2.25)
     : (hM < 0.45 ? 0.56 : (hM < 0.65 ? 0.78 : (hM > 2.2 || tCtx.isMega ? 1.30 : (hM > 1.6 ? 1.12 : 0.98))));
   const dmgMul = clamp(0.86 + Math.min(200, dmg) / 220, 0.86, 1.34);
-  const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.12 : 0) + (tCtx.isEx ? 0.06 : 0), 0.44, 1.60);
+  const sc = clamp(enemySizeMul * dmgMul + (isKo ? 0.12 : 0) + (tCtx.isEx ? 0.06 : 0), 0.44, 2.40);
 
   const alreadyLifted = Boolean(dst._lifted || tCtx.bodyHeightPx > 0 || Number.isFinite(tCtx.headTopY));
   const liftPx = alreadyLifted ? 0 : (tCtx.isFlying ? (tCtx.flyingLiftPx > 0 ? tCtx.flyingLiftPx : clamp(tCtx.heightPx * 0.22, 18, 42)) : 0);
@@ -2911,34 +2911,42 @@ export function renderPixelAttackEffect(ctx, fx, elapsedMs) {
   const w = ctx.canvas ? ctx.canvas.width / sxT : 1280;
   const h = ctx.canvas ? ctx.canvas.height / syT : 720;
 
+  const vpScale = clamp(Math.min(w / 1280, h / 720), 0.78, 1.9);
+
   // Crisp 55ms Swiss high-contrast impact edge-flash on heavy blows (>=120 or KO)
   // (corner bracket strobe + thin diagonal cut ticks — NO blinding full-screen whiteout!)
   if ((fx.damage >= 120 || fx.isKo) && elapsedMs >= fx.impactDelayMs && elapsedMs <= fx.impactDelayMs + 55) {
     const ef = Math.sin(((elapsedMs - fx.impactDelayMs) / 55) * Math.PI);
-    const pad = 12;
-    const arm = Math.round(44 + ef * 28);
+    const pad = Math.round(12 * vpScale);
+    const arm = Math.round((44 + ef * 28) * vpScale);
     const tickC = fx.isKo ? '#dc2626' : '#fde047';
-    pxLine(ctx, pad, pad, pad + arm, pad, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, pad, pad, pad, pad + arm, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, '#0f172a', 3, 0.92);
-    pxLine(ctx, pad, pad, pad + arm, pad, g, tickC, 2, 1);
-    pxLine(ctx, pad, pad, pad, pad + arm, g, tickC, 2, 1);
-    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, tickC, 2, 1);
-    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, tickC, 2, 1);
-    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, tickC, 2, 1);
-    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, tickC, 2, 1);
-    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, tickC, 2, 1);
-    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, tickC, 2, 1);
+    const rimW = Math.max(2, Math.round(3 * vpScale));
+    const coreW = Math.max(1, Math.round(2 * vpScale));
+    pxLine(ctx, pad, pad, pad + arm, pad, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, pad, pad, pad, pad + arm, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, '#0f172a', rimW, 0.92);
+    pxLine(ctx, pad, pad, pad + arm, pad, g, tickC, coreW, 1);
+    pxLine(ctx, pad, pad, pad, pad + arm, g, tickC, coreW, 1);
+    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, tickC, coreW, 1);
+    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, tickC, coreW, 1);
+    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, tickC, coreW, 1);
+    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, tickC, coreW, 1);
+    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, tickC, coreW, 1);
+    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, tickC, coreW, 1);
     // Thin diagonal corner cut ticks framing the impact
-    pxLine(ctx, 20, 56, 68, 20, g, '#ffffff', 1, ef);
-    pxLine(ctx, w - 20, 56, w - 68, 20, g, '#ffffff', 1, ef);
-    pxLine(ctx, 20, h - 56, 68, h - 20, g, tickC, 1, ef);
-    pxLine(ctx, w - 20, h - 56, w - 68, h - 20, g, tickC, 1, ef);
+    const d0 = Math.round(20 * vpScale);
+    const d1 = Math.round(56 * vpScale);
+    const d2 = Math.round(68 * vpScale);
+    const cutW = Math.max(1, Math.round(vpScale));
+    pxLine(ctx, d0, d1, d2, d0, g, '#ffffff', cutW, ef);
+    pxLine(ctx, w - d0, d1, w - d2, d0, g, '#ffffff', cutW, ef);
+    pxLine(ctx, d0, h - d1, d2, h - d0, g, tickC, cutW, ef);
+    pxLine(ctx, w - d0, h - d1, w - d2, h - d0, g, tickC, cutW, ef);
   }
 
   // When Three.js 3D VFX prop + particle engine is active, keep Canvas2D razor-lean:
@@ -2946,18 +2954,21 @@ export function renderPixelAttackEffect(ctx, fx, elapsedMs) {
   // (no doubled particle/beam confetti cluttering the sculpted 3D models!).
   if (fx.hasVfx3d) {
     const it = clamp((t - fx.impactFrac) / Math.max(0.16, 1 - fx.impactFrac), 0, 1);
+    const hasLiveRad = (fx.targetCtx?.radiusPx || 0) > 0;
+    const leanSc = clamp(hasLiveRad ? fx.sc : fx.sc * vpScale, 0.52, 2.35);
     if (it > 0 && it < 0.36) {
       const sf = Math.sin((it / 0.36) * Math.PI);
-      pxStar(ctx, fx.dst.x, fx.dst.bodyY, 32 * fx.sc * sf, 6 * fx.sc * sf, g, '#ffffff', 0, sf * 0.92);
+      pxStar(ctx, fx.dst.x, fx.dst.bodyY, 32 * leanSc * sf, 6 * leanSc * sf, g, '#ffffff', 0, sf * 0.92);
       if (fx.targetCtx?.isWeakness) {
-        const len = 46 * fx.sc * sf;
-        pxLine(ctx, fx.dst.x - len, fx.dst.bodyY - len * 0.7, fx.dst.x + len, fx.dst.bodyY + len * 0.7, g, '#fde047', 1, sf);
-        pxLine(ctx, fx.dst.x + len, fx.dst.bodyY - len * 0.7, fx.dst.x - len, fx.dst.bodyY + len * 0.7, g, '#dc2626', 1, sf);
+        const len = 46 * leanSc * sf;
+        const wkW = Math.max(1, Math.round(vpScale));
+        pxLine(ctx, fx.dst.x - len, fx.dst.bodyY - len * 0.7, fx.dst.x + len, fx.dst.bodyY + len * 0.7, g, '#fde047', wkW, sf);
+        pxLine(ctx, fx.dst.x + len, fx.dst.bodyY - len * 0.7, fx.dst.x - len, fx.dst.bodyY + len * 0.7, g, '#dc2626', wkW, sf);
       }
     }
     const st = fx.targetCtx?.appliedStatus || fx.appliedStatus;
     if (st && it > 0.06 && it < 0.96) {
-      drawPixelStatusGlyph(ctx, st, fx.dst.x + 36 * fx.sc, fx.dst.bodyY - 24 * fx.sc - it * 14, it * 3.0, Math.min(1.15, fx.sc));
+      drawPixelStatusGlyph(ctx, st, fx.dst.x + 36 * leanSc, fx.dst.bodyY - 24 * leanSc - it * 14 * vpScale, it * 3.0, clamp(leanSc, 0.65, 1.75));
     }
     ctx.restore();
     return;

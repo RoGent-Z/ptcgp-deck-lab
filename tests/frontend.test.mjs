@@ -1230,7 +1230,7 @@ test('typed energy UI & full replay modal render exact energy tokens, 0-cost bad
     assert.doesNotMatch(playArena2DHtml, /data-glb-slug=/);
     assert.match(playArena2DHtml, /id="ptcgp-drag-beam-svg" class="ptcgp-drag-beam"/);
     assert.equal((playArena2DHtml.match(/id="ptcgp-drag-beam-svg"/g) || []).length, 1, '2D arena must keep exactly one drag beam SVG');
-    assert.match(playArena2DHtml, /data-action="play-toggle-3d">3D 戰場<\/button>/);
+    assert.match(playArena2DHtml, /data-action="play-toggle-3d">2D 經典<\/button>/);
     uiState.battle.play3DMode = true;
 
     assert.match(buildPlayDiscardModal(0, liveSession), /棄牌區/);

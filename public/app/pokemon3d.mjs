@@ -1381,6 +1381,23 @@ export function measureStableRigBounds(THREE, root, animState, {
   };
 }
 
+const RIG_BONE_OVERRIDES = Object.freeze({
+  // Cobblemon's composite miraidon.json mixes Drive-Mode wheel bike (body) with
+  // Ultimate-Mode standing dragon (body2) and contains a broken scale:"p" track.
+  // Show clean Ultimate-Mode dragon form instead of a headless wheel stump.
+  miraidon: Object.freeze({ body: { visible: false, scale: 0 }, body2: { visible: true, scale: 1 } })
+});
+
+function applyBoneOverrides(boneRecords, overrides) {
+  if (!overrides || !boneRecords) return;
+  for (const [bName, cfg] of Object.entries(overrides)) {
+    const rec = boneRecords.get(bName);
+    if (!rec || !rec.group) continue;
+    if (typeof cfg.visible === 'boolean') rec.group.visible = cfg.visible;
+    if (typeof cfg.scale === 'number') rec.group.scale.setScalar(cfg.scale);
+  }
+}
+
 export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarget, heightFactor, isShowcase = false, slug = '') {
   const geoDef = compiledData.geo;
   const tw = Number(geoDef.tw) || 64;
@@ -1406,9 +1423,13 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
 
   let emiMat = null;
   if (emiTex) {
+    const emiW = Number(emiTex.image?.naturalWidth || emiTex.image?.width || 0);
+    const largeEmi = emiW >= 512;
     emiMat = new THREE.MeshBasicMaterial({
       map: emiTex,
+      color: largeEmi ? 0xe2e8f0 : 0xffffff,
       transparent: true,
+      opacity: largeEmi ? 0.86 : 1.0,
       alphaTest: 0.05,
       depthWrite: false,
       side: THREE.DoubleSide,
@@ -1551,9 +1572,14 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
   const animatedBones = Array.from(animatedSet);
 
   // Apply idle pose at t = 0.25 BEFORE computing Box3 normalization
+  const rigSlugKey = normalizeFlyingSlug(slug);
+  const boneOverrides = Object.prototype.hasOwnProperty.call(RIG_BONE_OVERRIDES, rigSlugKey)
+    ? RIG_BONE_OVERRIDES[rigSlugKey]
+    : null;
   for (const clip of anims.idle) {
     applyClipAdditive(clip, boneRecords, 0.25, 1);
   }
+  applyBoneOverrides(boneRecords, boneOverrides);
   for (const rec of topLevelBones) {
     rec.idleBaselineY = rec.group.position.y;
   }
@@ -1630,6 +1656,7 @@ export function buildCobblemonRig(THREE, compiledData, baseTex, emiTex, baseTarg
     topLevelBones,
     isFlying: flyingTier !== null,
     flyingTier,
+    boneOverrides,
     scale,
     baseMat,
     idleTime: 0.25 + Math.random() * 0.6,
@@ -1875,6 +1902,9 @@ export function updateCobblemonAnim(animState, dt, tMs, reduced, statuses) {
       if (deltaY > maxLiftLocal) b.group.position.y = b.idleBaselineY + maxLiftLocal;
       else if (deltaY < minDropLocal) b.group.position.y = b.idleBaselineY + minDropLocal;
     }
+  }
+  if (animState.boneOverrides) {
+    applyBoneOverrides(boneRecords, animState.boneOverrides);
   }
 }
 
@@ -2426,7 +2456,7 @@ function addStudioLights(THREE, scene, theme = 'swiss', { overheadShadow = false
   return rig;
 }
 
-function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCast = false } = {}) {
+function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCast = false, ringColor = null } = {}) {
   const geo = new THREE.CircleGeometry(radius, 32);
   const tex = createSoftShadowTexture(THREE);
   const mat = new THREE.MeshBasicMaterial({
@@ -2454,7 +2484,42 @@ function createGroundShadowMesh(THREE, radius = 0.42, theme = 'swiss', { tightCa
   castMesh.receiveShadow = true;
   castMesh.position.set(0, -0.002, 0);
 
-  return { mesh, geo, mat, tex, castMesh, castGeo, castMat, baseCastOpacity: pal.shadowOpacity };
+  let ringMesh = null;
+  let ringGeo = null;
+  let ringMat = null;
+  let discMesh = null;
+  let discGeo = null;
+  let discMat = null;
+  if (ringColor != null) {
+    discGeo = new THREE.CircleGeometry(0.92, 32);
+    discMat = new THREE.MeshBasicMaterial({
+      color: 0x0f172a,
+      transparent: true,
+      opacity: 0.14,
+      depthWrite: false
+    });
+    discMesh = new THREE.Mesh(discGeo, discMat);
+    discMesh.rotation.x = -Math.PI * 0.5;
+    discMesh.position.set(0, -0.0025, 0);
+
+    ringGeo = new THREE.RingGeometry(0.84, 1.0, 36);
+    ringMat = new THREE.MeshBasicMaterial({
+      color: ringColor,
+      transparent: true,
+      opacity: 0.68,
+      side: THREE.DoubleSide,
+      depthWrite: false
+    });
+    ringMesh = new THREE.Mesh(ringGeo, ringMat);
+    ringMesh.rotation.x = -Math.PI * 0.5;
+    ringMesh.position.set(0, -0.002, 0);
+  }
+
+  return {
+    mesh, geo, mat, tex, castMesh, castGeo, castMat,
+    ringMesh, ringGeo, ringMat, discMesh, discGeo, discMat,
+    baseCastOpacity: pal.shadowOpacity
+  };
 }
 
 function configureRenderer(THREE, canvasEl) {
@@ -2894,9 +2959,12 @@ export class Battlefield3DModels {
         const sideStablePose = sideRotY === Math.PI
           ? stablePose
           : measureStableRigBounds(THREE, root, animState, { rotX: 0.23, rotY: sideRotY, excludeWingBones: true });
-        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme, { tightCast: true });
+        const ringColor = current.side === 'ai' ? 0x181b20 : 0xd62828;
+        const shadowHelper = createGroundShadowMesh(THREE, shadowRadius, this.theme, { tightCast: true, ringColor });
         const statusVfx = createStatusVfxController(THREE, modelHeight);
         if (shadowHelper.castMesh) scene.add(shadowHelper.castMesh);
+        if (shadowHelper.discMesh) scene.add(shadowHelper.discMesh);
+        if (shadowHelper.ringMesh) scene.add(shadowHelper.ringMesh);
         scene.add(shadowHelper.mesh);
         scene.add(root);
         scene.add(statusVfx.group);
@@ -2958,6 +3026,10 @@ export class Battlefield3DModels {
         if (entry.shadowHelper.tex) entry.shadowHelper.tex.dispose();
         if (entry.shadowHelper.castGeo) entry.shadowHelper.castGeo.dispose();
         if (entry.shadowHelper.castMat) entry.shadowHelper.castMat.dispose();
+        if (entry.shadowHelper.ringGeo) entry.shadowHelper.ringGeo.dispose();
+        if (entry.shadowHelper.ringMat) entry.shadowHelper.ringMat.dispose();
+        if (entry.shadowHelper.discGeo) entry.shadowHelper.discGeo.dispose();
+        if (entry.shadowHelper.discMat) entry.shadowHelper.discMat.dispose();
       } catch {}
       entry.shadowHelper = null;
     }
@@ -3299,7 +3371,7 @@ export class Battlefield3DModels {
       const sp = entry.stablePose;
       const w = sp.restW;
       const h = sp.restH;
-      const zoom = computeBattleWorldZoom({
+      let zoom = computeBattleWorldZoom({
         heightM: entry.heightM,
         slug: entry.slug,
         rigRefSpan: entry.rigRefSpan || 1.48,
@@ -3313,8 +3385,6 @@ export class Battlefield3DModels {
         cssH
       });
       if (!Number.isFinite(zoom) || zoom <= 0) continue;
-      const modelPxW = w * zoom;
-      const modelPxH = h * zoom;
 
       const cardLeft = rect.left - canvasRect.left;
       const cardTop = rect.top - canvasRect.top;
@@ -3334,6 +3404,19 @@ export class Battlefield3DModels {
       });
       const tier = entry.flyingTier || elev.tier;
       const isFlying = Boolean(entry.isFlying || tier);
+
+      // Soft top-edge ceiling guard for tall grounded AI Bench species (e.g. miraidon,
+      // exeggutor-alola) so heads/crests never encroach on AI's hand row or deck title bar.
+      if (isAi && !isActive && !isFlying) {
+        const topGuardMarginPx = isCompactViewport ? 14 : 30;
+        const maxCoreSpan = Math.max(h, sp.anchorMaxY - sp.anchorMinY, 0.36);
+        if (targetFeetY - maxCoreSpan * zoom < topGuardMarginPx) {
+          const safeMaxZoom = (targetFeetY - topGuardMarginPx) / maxCoreSpan;
+          zoom = Math.max(zoom * 0.70, safeMaxZoom);
+        }
+      }
+      const modelPxW = w * zoom;
+      const modelPxH = h * zoom;
       const desiredLiftPx = isFlying
         ? (elev.isFlying ? elev.liftPx : getBattleSlotElevation('pidgey', { refCardH, isCompactViewport, isAi, isActive }).liftPx)
         : 0;
@@ -3429,6 +3512,25 @@ export class Battlefield3DModels {
       shadow.scale.set((baseFootprint * shadowSpread) / radius, (baseFootprint * 0.72 * shadowSpread) / radius, 1);
       if (shadow.material) {
         shadow.material.opacity = clamp(0.52 - altitudeRatio * 0.17, 0.24, 0.52);
+      }
+      if (entry.shadowHelper.ringMesh || entry.shadowHelper.discMesh) {
+        const pedestalR = Math.max(0.28, baseFootprint * 1.18);
+        if (entry.shadowHelper.discMesh) {
+          entry.shadowHelper.discMesh.position.set(sp.anchorCx, sp.anchorMinY - 0.0025, 0);
+          entry.shadowHelper.discMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+          entry.shadowHelper.discMesh.scale.set(pedestalR, pedestalR * 0.72, 1);
+          if (entry.shadowHelper.discMat) {
+            entry.shadowHelper.discMat.opacity = clamp(0.14 - altitudeRatio * 0.06, 0.06, 0.14);
+          }
+        }
+        if (entry.shadowHelper.ringMesh) {
+          entry.shadowHelper.ringMesh.position.set(sp.anchorCx, sp.anchorMinY - 0.002, 0);
+          entry.shadowHelper.ringMesh.rotation.set(-Math.PI * 0.5 + 0.23, 0, 0);
+          entry.shadowHelper.ringMesh.scale.set(pedestalR, pedestalR * 0.72, 1);
+          if (entry.shadowHelper.ringMat) {
+            entry.shadowHelper.ringMat.opacity = clamp(0.68 - altitudeRatio * 0.28, 0.30, 0.68);
+          }
+        }
       }
       if (entry.shadowHelper.castMesh) {
         const castMesh = entry.shadowHelper.castMesh;

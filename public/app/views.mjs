@@ -1571,6 +1571,39 @@ export function buildPlayDiscardModal(side, session) {
   return `<ul class="rep-list qr-preview-list">${rows}</ul>`;
 }
 
+const INLINE_ENERGY_TOKEN_MAP = {
+  草: 'grass',
+  火: 'fire',
+  水: 'water',
+  雷: 'lightning',
+  電: 'lightning',
+  超: 'psychic',
+  鬥: 'fighting',
+  惡: 'darkness',
+  鋼: 'metal',
+  龍: 'dragon',
+  無: 'colorless',
+  無色: 'colorless'
+};
+const INLINE_ENERGY_TOKEN_RE = /\[(草|火|水|雷|電|超|鬥|惡|鋼|龍|無色|無)\s*\]/g;
+
+function renderTextWithEnergyTokens(text, size = 'xs') {
+  const raw = String(text ?? '');
+  if (!raw) return '';
+  let out = '';
+  let lastIdx = 0;
+  INLINE_ENERGY_TOKEN_RE.lastIndex = 0;
+  let m;
+  while ((m = INLINE_ENERGY_TOKEN_RE.exec(raw)) !== null) {
+    if (m.index > lastIdx) out += esc(raw.slice(lastIdx, m.index));
+    const key = INLINE_ENERGY_TOKEN_MAP[m[1]];
+    out += key ? renderEnergyToken(key, size) : esc(m[0]);
+    lastIdx = m.index + m[0].length;
+  }
+  if (lastIdx < raw.length) out += esc(raw.slice(lastIdx));
+  return out;
+}
+
 export function renderPlayInspectorBody() {
   const s = uiState.battle.playSession;
   let card = uiState.battle.playInspectCardId
@@ -1592,6 +1625,9 @@ export function renderPlayInspectorBody() {
       }
       if (card) break;
     }
+  }
+  if (!card && s && s.cur === 1 && uiState.battle.playLastAiCardId) {
+    card = state.cardsById.get(uiState.battle.playLastAiCardId) || null;
   }
   if (!card && s) {
     if (s.board[0][0]?.occ) {
@@ -1632,7 +1668,7 @@ export function renderPlayInspectorBody() {
         <span class="tag-opp">特性</span>
         <strong>${esc(a.name)}</strong>
       </div>
-      ${a.effect ? `<div class="play-insp-text">${esc(a.effect)}</div>` : ''}
+      ${a.effect ? `<div class="play-insp-text">${renderTextWithEnergyTokens(a.effect, 'xs')}</div>` : ''}
     </div>
   `).join('');
 
@@ -1643,12 +1679,12 @@ export function renderPlayInspectorBody() {
         <strong>${esc(a.name)}</strong>
         ${a.damage ? `<b class="play-insp-dmg">${esc(a.damage)}</b>` : ''}
       </div>
-      ${a.effect ? `<div class="play-insp-text">${esc(a.effect)}</div>` : ''}
+      ${a.effect ? `<div class="play-insp-text">${renderTextWithEnergyTokens(a.effect, 'xs')}</div>` : ''}
     </div>
   `).join('');
 
   const trnHtml = card.type === 'trainer' && card.effect
-    ? `<div class="play-insp-move is-trainer"><div class="play-insp-text">${esc(card.effect)}</div></div>`
+    ? `<div class="play-insp-move is-trainer"><div class="play-insp-text">${renderTextWithEnergyTokens(card.effect, 'xs')}</div></div>`
     : '';
 
   return `
@@ -1675,7 +1711,7 @@ export function renderPlayInspectorBody() {
   `;
 }
 
-function resolvePlaySideHudSprites(session, side) {
+function buildPlaySidePseudoDeck(session, side) {
   const pool = Array.isArray(session?.originDecks?.[side]) && session.originDecks[side].length
     ? session.originDecks[side]
     : [
@@ -1690,14 +1726,32 @@ function resolvePlaySideHudSprites(session, side) {
     if (!cid) continue;
     countById.set(cid, (countById.get(cid) || 0) + 1);
   }
-  const pseudoDeck = {
+  return {
     cards: [...countById.entries()].map(([id, count]) => ({ id, count }))
   };
-  const featured = resolveFeaturedPokemon(pseudoDeck, state.cardsById, state.spriteMap);
+}
+
+function resolvePlaySideHudSprites(session, side) {
+  const featured = resolveFeaturedPokemon(buildPlaySidePseudoDeck(session, side), state.cardsById, state.spriteMap);
   if (featured.length) return renderPokemonSprites(featured.slice(0, 2), 'sm');
   const activeCard = session?.board?.[side]?.[0]?.occ ? session.board[side][0].card?.card : null;
   const fallbackSlug = activeCard ? getPokemonSpriteSlug(activeCard, state.spriteMap) : '';
   return fallbackSlug ? renderPokemonSprites([{ slug: fallbackSlug, name: activeCard.name }], 'sm') : '';
+}
+
+function resolvePlaySideDeckLabel(session, side, fallback) {
+  const rawName = String(side === 1 ? (session?.aiDeckName || '') : (session?.playerDeckName || '')).trim();
+  const isUnnamed = !rawName
+    || /^未命名(?:牌組)?(?:\s*[（(]草稿[）)])?$/.test(rawName)
+    || (side === 0 && rawName === '我方牌組');
+  if (!isUnnamed) return rawName;
+  const featured = resolveFeaturedPokemon(buildPlaySidePseudoDeck(session, side), state.cardsById, state.spriteMap);
+  if (featured.length) {
+    const names = featured.slice(0, 2).map((p) => p?.name).filter(Boolean);
+    if (names.length) return names.join('·');
+  }
+  const activeName = session?.board?.[side]?.[0]?.occ ? (session.board[side][0].card?.name || '') : '';
+  return activeName || rawName || fallback;
 }
 
 function renderPlayCoinRow(flips, maxShow = 10) {
@@ -1790,7 +1844,7 @@ export function renderPlayArenaSection() {
     matOverlayHtml = `
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-pick">
-          <strong>${esc(s.pendingHandPick.label || '請從手牌選擇卡牌')}</strong>
+          <strong>${renderTextWithEnergyTokens(s.pendingHandPick.label || '請從手牌選擇卡牌', 'xs')}</strong>
           ${s.pendingHandPick.optional ? '<div class="actions"><button class="btn btn-outline" type="button" data-action="play-finish-hand-pick">完成選擇</button></div>' : ''}
         </div>
       </div>
@@ -1832,7 +1886,7 @@ export function renderPlayArenaSection() {
       <div class="ptcgp-mat-overlay is-result is-choice" role="dialog" aria-label="${esc(s.pendingChoice.sourceName || '選擇效果')}">
         <div class="play-prompt-strip ptcgp-choice-card">
           <div class="ptcgp-choice-head">
-            <strong>${esc(s.pendingChoice.label || '請選擇效果')}</strong>
+            <strong>${renderTextWithEnergyTokens(s.pendingChoice.label || '請選擇效果', 'xs')}</strong>
           </div>
           ${choiceCoinsHtml}
           <div class="ptcgp-choice-grid">${choiceOptsHtml}</div>
@@ -1843,27 +1897,29 @@ export function renderPlayArenaSection() {
     matOverlayHtml = `
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-pick">
-          <strong>${esc(s.pendingSlotPick.label || '請於場上選擇目標')}</strong>
+          <strong>${renderTextWithEnergyTokens(s.pendingSlotPick.label || '請於場上選擇目標', 'xs')}</strong>
           ${s.pendingSlotPick.optional ? '<div class="actions"><button class="btn btn-outline" type="button" data-action="play-finish-slot-pick">跳過</button></div>' : ''}
         </div>
       </div>
     `;
   } else if (s.phase === 'finished') {
-    const winnerText = s.winner === 0 ? '你獲勝了！' : (s.winner === 1 ? 'AI 獲勝' : '雙方平手');
-    matOverlayHtml = `
-      <div class="ptcgp-mat-overlay is-result" role="dialog" aria-label="${esc(winnerText)}">
-        <div class="play-prompt-strip ptcgp-result-card ${s.winner === 0 ? 'is-win' : 'is-warn'}">
-          <div class="ptcgp-result-head">
-            <strong>${winnerText}（${p0Pts} : ${p1Pts} · 共 ${s.turn} 回合）</strong>
-          </div>
-          <div class="actions">
-            <button class="btn btn-primary" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '再戰一局'}</button>
-            <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
-            <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
+    if (uiState.battle.playResultReady !== false) {
+      const winnerText = s.winner === 0 ? '你獲勝了！' : (s.winner === 1 ? 'AI 獲勝' : '雙方平手');
+      matOverlayHtml = `
+        <div class="ptcgp-mat-overlay is-result" role="dialog" aria-label="${esc(winnerText)}">
+          <div class="play-prompt-strip ptcgp-result-card ${s.winner === 0 ? 'is-win' : 'is-warn'}">
+            <div class="ptcgp-result-head">
+              <strong>${winnerText}（${p0Pts} : ${p1Pts} · 共 ${s.turn} 回合）</strong>
+            </div>
+            <div class="actions">
+              <button class="btn btn-primary" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '再戰一局'}</button>
+              <button class="btn btn-outline" type="button" data-action="play-rematch-swap">互換先後攻再戰</button>
+              <button class="btn btn-outline" type="button" data-action="play-exit">更換牌組</button>
+            </div>
           </div>
         </div>
-      </div>
-    `;
+      `;
+    }
   } else if (pending) {
     const rareCandyBtns = pending.targetType === 'rare_candy'
       ? (pending.targets || []).map((pair, idx) => `
@@ -1873,7 +1929,7 @@ export function renderPlayArenaSection() {
     matOverlayHtml = `
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-pick">
-          <strong>${esc(pending.label || '請於場上選擇目標')}</strong>
+          <strong>${renderTextWithEnergyTokens(pending.label || '請於場上選擇目標', 'xs')}</strong>
           <div class="actions">
             ${rareCandyBtns}
             <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
@@ -2082,7 +2138,7 @@ export function renderPlayArenaSection() {
   const logsHtml = logsSlice.map((entry) => `
     <li class="play-log-item is-${esc(entry.actor === 0 ? 'me' : entry.actor === 1 ? 'ai' : 'sys')}">
       <span class="play-log-turn">T${entry.turn}</span>
-      <span class="play-log-text">${esc(entry.text)}</span>
+      <span class="play-log-text">${renderTextWithEnergyTokens(entry.text, 'xs')}</span>
     </li>
   `).join('');
 
@@ -2151,6 +2207,14 @@ export function renderPlayArenaSection() {
   const arenaTheme = venue.id;
   const venueVars = is3D
     ? `${venue.scene ? 'data-venue="' + venue.scene + '" ' : ''}style="--venue-ink:${venue.ink};--venue-accent:${venue.accent};--venue-preview:url('${esc(venuePreview(venue.id))}')"` : '';
+  const aiInlinePickHtml = s.phase === 'need_slot_pick' && s.pendingSlotPick?.side === 1
+    ? `<div class="ptcgp-inline-pick-chip" role="status"><span class="px-caret" aria-hidden="true">▶</span><span>${renderTextWithEnergyTokens(s.pendingSlotPick.label || '請選擇目標', 'xs')}</span>${s.pendingSlotPick.optional ? '<button class="ptcgp-inline-pick-skip" type="button" data-action="play-finish-slot-pick">跳過</button>' : ''}</div>`
+    : '';
+  const playerInlinePickHtml = s.phase === 'need_slot_pick' && s.pendingSlotPick?.side === 0
+    ? `<div class="ptcgp-inline-pick-chip" role="status"><span class="px-caret" aria-hidden="true">▶</span><span>${renderTextWithEnergyTokens(s.pendingSlotPick.label || '請選擇目標', 'xs')}</span>${s.pendingSlotPick.optional ? '<button class="ptcgp-inline-pick-skip" type="button" data-action="play-finish-slot-pick">跳過</button>' : ''}</div>`
+    : '';
+  const aiDeckLabel = resolvePlaySideDeckLabel(s, 1, 'AI');
+  const playerDeckLabel = resolvePlaySideDeckLabel(s, 0, '玩家');
 
   return `
     <div class="play-arena ptcgp-stage ${is3D ? 'is-arena-3d' : ''}" id="play-arena-shell" data-anim-mode="${isAnim ? 'anim' : 'fast'}" data-arena-theme="${esc(arenaTheme)}" ${venueVars}>
@@ -2183,7 +2247,7 @@ export function renderPlayArenaSection() {
           <div class="ptcgp-hud-tab is-ai" aria-label="AI 分數 ${p1Pts}/3">
             <div class="ptcgp-prizes is-ai">${prizePips(p1Pts, 'is-ai')}</div>
             ${aiHudSprites ? `<span class="ptcgp-hud-sprites poke-sprites">${aiHudSprites}</span>` : ''}
-            <strong class="ptcgp-hud-name">${esc(s.aiDeckName || 'AI')}</strong>
+            <strong class="ptcgp-hud-name">${esc(aiDeckLabel)}</strong>
           </div>
 
           <!-- 左側翼：AI 棄牌堆（上）與牌庫（下） -->
@@ -2200,6 +2264,7 @@ export function renderPlayArenaSection() {
 
           <!-- AI 備戰席與戰鬥場 -->
           <div class="ptcgp-zone-ai">
+            ${aiInlinePickHtml}
             <div class="play-bench-row ptcgp-bench is-ai">
               ${[1, 2, 3].map((idx) => renderArenaSlot(s, 1, idx, pending, dragCtx)).join('')}
             </div>
@@ -2232,13 +2297,14 @@ export function renderPlayArenaSection() {
                 `
                 : isPlayerTurn
                   ? `<button class="ptcgp-turn-btn play-end-btn" type="button" data-action="play-run-action" data-key="end_turn"><span class="px-caret" aria-hidden="true">▶</span>結束回合</button>`
-                  : `<span class="ptcgp-turn-btn is-wait">${s.phase === 'ai_turn' ? 'AI 回合' : phaseTag}</span>`
+                  : (s.phase === 'ai_turn' ? '' : `<span class="ptcgp-turn-btn is-wait">${esc(phaseTag)}</span>`)
               }
             </div>
           </div>
 
           <!-- 玩家戰鬥場與備戰席 -->
           <div class="ptcgp-zone-player">
+            ${playerInlinePickHtml}
             <div class="play-active-row ptcgp-active-row is-player">
               ${renderArenaSlot(s, 0, 0, pending, dragCtx)}
             </div>
@@ -2279,7 +2345,7 @@ export function renderPlayArenaSection() {
                 <div class="ptcgp-menu-pop" role="menu">
                   <button class="ptcgp-menu-item" type="button" role="menuitem" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowDrawer ? 'is-on' : ''}" type="button" data-action="play-toggle-drawer" role="menuitem">戰報 (${s.logs.length})</button>
-                  <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '切換 2D 經典' : '切換 3D 戰場'}</button>
+                  <button class="ptcgp-menu-item ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d" role="menuitem">${is3D ? '3D 戰場：開' : '2D 經典'}</button>
                   <button class="ptcgp-menu-item ${isAnim ? 'is-on' : ''}" type="button" data-action="play-toggle-anim" role="menuitem">${isAnim ? '動畫模式：開' : '快速模式'}</button>
                   <button class="ptcgp-menu-item ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint" role="menuitem">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
                   ${uiState.battle.playShowHint && recommended ? `
@@ -2292,7 +2358,7 @@ export function renderPlayArenaSection() {
             </div>
             <div class="ptcgp-hud-tab is-me" aria-label="我方分數 ${p0Pts}/3">
               ${playerHudSprites ? `<span class="ptcgp-hud-sprites poke-sprites">${playerHudSprites}</span>` : ''}
-              <strong class="ptcgp-hud-name">${esc(s.playerDeckName || '玩家')}</strong>
+              <strong class="ptcgp-hud-name">${esc(playerDeckLabel)}</strong>
               <div class="ptcgp-prizes is-me">${prizePips(p0Pts, 'is-me')}</div>
             </div>
           </div>
@@ -2337,14 +2403,14 @@ export function renderPlayArenaSection() {
             </div>
             <div class="play-rail-actions" role="group" aria-label="對戰操作">
               <button class="mini-pill" type="button" data-action="toggle-fullscreen"><span>全螢幕</span><span>退出全螢幕</span></button>
-              <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '2D 經典' : '3D 戰場'}</button>
+              <button class="mini-pill ${is3D ? 'is-on' : ''}" type="button" data-action="play-toggle-3d">${is3D ? '3D 戰場' : '2D 經典'}</button>
               <button class="mini-pill ${isAnim ? 'is-on' : ''}" type="button" data-action="play-toggle-anim">${isAnim ? '動畫模式' : '快速模式'}</button>
               <button class="mini-pill ${uiState.battle.playShowHint ? 'is-on' : ''}" type="button" data-action="play-toggle-hint">${uiState.battle.playShowHint ? 'AI 提示：開' : 'AI 提示'}</button>
               <button class="mini-pill" type="button" data-action="play-rematch">${s.randomTopTen ? '隨機再戰' : '重開'}</button>
               <button class="mini-pill is-danger" type="button" data-action="play-exit">離開</button>
             </div>
           </div>
-          <div class="play-notice-slot" id="play-notice-slot" aria-live="polite">
+          <div class="play-notice-slot is-idle" id="play-notice-slot" aria-live="polite">
             <div class="play-notice-head"><span class="px-caret" aria-hidden="true">▶</span><span>告示</span></div>
             <div class="play-notice-body" id="play-notice-body">
               <div class="play-notice-idle ${s.cur === 0 ? 'is-me' : 'is-ai'}"><span class="play-notice-dot" aria-hidden="true"></span><span>${s.cur === 0 ? '待命' : '對手回合'}</span></div>

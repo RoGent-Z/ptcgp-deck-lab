@@ -539,6 +539,22 @@ let lastAnimEnded = false;
 let lastKoPtBySide = [null, null];
 let activeSlamSlots = [];
 let activePrizePops = [];
+let turnWipeTimer = null;
+let resultModalTimer = null;
+let lastPaceMeta = null;
+let aiPassiveStreak = 0;
+let playPointerOverCard = false;
+
+function clearTransitionTimers() {
+  if (turnWipeTimer) {
+    clearTimeout(turnWipeTimer);
+    turnWipeTimer = null;
+  }
+  if (resultModalTimer) {
+    clearTimeout(resultModalTimer);
+    resultModalTimer = null;
+  }
+}
 
 const VENUE_WAVE_PALETTES = {
   swiss: ['#d62828', '#fde047'],
@@ -761,6 +777,7 @@ function sync3DUiLayers(shell) {
   if (dockInNotice && dockedItems.length) {
     noticeBody.textContent = '';
     for (const el of dockedItems) noticeBody.appendChild(el);
+    shell.querySelector('#play-notice-slot')?.classList.remove('is-idle');
   }
   for (const sheet of shell.querySelectorAll('.ptcgp-active-sheet')) {
     overlayLayer.appendChild(sheet);
@@ -1055,6 +1072,7 @@ function syncDesktopNoticeSlot(shell) {
   if (!items.length) return;
   noticeBody.textContent = '';
   for (const el of items) noticeBody.appendChild(el);
+  shell.querySelector('#play-notice-slot')?.classList.remove('is-idle');
 }
 
 function syncPlayArena3D() {
@@ -1130,6 +1148,7 @@ function syncPlayArena3D() {
   const isMatchFinished = Boolean(session && (session.phase === 'finished' || session.winner != null));
 
   if (session !== lastAnimSession) {
+    clearTransitionTimers();
     lastAnimSession = session;
     lastAnimTurnKey = curTurnKey;
     lastAnimStadiumKey = curStadiumKey;
@@ -1138,10 +1157,30 @@ function syncPlayArena3D() {
     lastKoPtBySide = [null, null];
     activeSlamSlots = [];
     activePrizePops = [];
+    lastPaceMeta = null;
   } else if (session) {
     if ((session.phase === 'player_turn' || session.phase === 'ai_turn') && curTurnKey !== lastAnimTurnKey) {
       lastAnimTurnKey = curTurnKey;
-      playCutin.showTurnWipe?.(session.turn || 1, session.cur === 0, { animMode: aModeNow, reducedMotion: isReducedNow });
+      const wipeTurn = session.turn || 1;
+      const wipeIsPlayer = session.cur === 0;
+      const meta = lastPaceMeta && lastPaceMeta.turnKey === curTurnKey ? lastPaceMeta : null;
+      let wipeDelayMs = 0;
+      if (!isFastNow && meta?.pace) {
+        const elapsed = Math.max(0, nowPerf - meta.at);
+        const holdMs = meta.actorSide === 0
+          ? (meta.pace.handoff || 0)
+          : (['attack', 'supporter', 'ability', 'entry'].includes(meta.pace.kind) ? Math.max(0, (meta.pace.visualMs || 0) - 80) : 0);
+        if (holdMs > 0) wipeDelayMs = Math.min(3200, Math.max(0, Math.round(holdMs - elapsed)));
+      }
+      if (turnWipeTimer) { clearTimeout(turnWipeTimer); turnWipeTimer = null; }
+      const fireWipe = () => {
+        turnWipeTimer = null;
+        if (uiState.battle.playSession !== session || session.phase === 'finished') return;
+        if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('turn');
+        playCutin.showTurnWipe?.(wipeTurn, wipeIsPlayer, { animMode: aModeNow, reducedMotion: isReducedNow });
+      };
+      if (wipeDelayMs > 40) turnWipeTimer = setTimeout(fireWipe, wipeDelayMs);
+      else fireWipe();
     }
     if (curStadiumKey !== lastAnimStadiumKey) {
       lastAnimStadiumKey = curStadiumKey;
@@ -1288,9 +1327,25 @@ function syncPlayArena3D() {
     lastAnimPoints = [...curPoints];
     if (isMatchFinished && !lastAnimEnded) {
       lastAnimEnded = true;
+      if (turnWipeTimer) { clearTimeout(turnWipeTimer); turnWipeTimer = null; }
+      if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('finish');
+      else playCutin.clear?.();
       const outcome = session.winner === 0 ? 'win' : (session.winner === 1 ? 'lose' : 'draw');
       playCutin.showMatchEndStamp?.(outcome, { animMode: aModeNow, reducedMotion: isReducedNow });
-      if (!isFastNow) battlefieldVfx3d?.triggerVictoryConfetti?.(outcome, globalAnimScale);
+      if (!isFastNow) {
+        battlefieldVfx3d?.triggerVictoryConfetti?.(outcome, globalAnimScale);
+        if (uiState.battle.playResultReady !== true && !resultModalTimer) {
+          resultModalTimer = setTimeout(() => {
+            resultModalTimer = null;
+            if (uiState.battle.playSession === session) {
+              uiState.battle.playResultReady = true;
+              refreshPlayView();
+            }
+          }, 900);
+        }
+      } else {
+        uiState.battle.playResultReady = true;
+      }
     }
   }
 
@@ -1475,13 +1530,49 @@ function schedulePlayCoinAutoDismiss(session) {
 }
 
 function processPostPlayFx(session, actorSide) {
-  return playCutin.processFxEvents(session, {
+  const prevFxId = lastBattlefield3dFxId;
+  const pace = playCutin.processFxEvents(session, {
     actorSide,
     animMode: uiState.battle.playAnimMode,
     cardById: state.cardsById,
     spriteMap: state.spriteMap,
     abilityVfxMap: state.abilityVfxMap || {}
   });
+  const nowPerf = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  if (session) {
+    lastPaceMeta = {
+      pace,
+      actorSide,
+      at: nowPerf,
+      turnKey: `${session.turn || 0}:${session.cur ?? 0}`
+    };
+    if (actorSide === 1 && Array.isArray(session.fxQueue)) {
+      let latestAiCardId = null;
+      for (let i = session.fxQueue.length - 1; i >= 0; i--) {
+        const ev = session.fxQueue[i];
+        if (!ev || ev.id <= prevFxId) break;
+        const cid = ev.attackerCardId || ev.cardId || ev.sourceCardId || '';
+        if (cid && (ev.side === 1 || ev.attackerSide === 1)) {
+          latestAiCardId = cid;
+          break;
+        }
+      }
+      if (latestAiCardId) {
+        uiState.battle.playLastAiCardId = latestAiCardId;
+        if (!playPointerOverCard) uiState.battle.playInspectCardId = null;
+      }
+    }
+    if (['need_slot_pick', 'need_choice', 'need_hand_pick', 'need_energy_pick', 'need_gust_pick', 'need_promote'].includes(session.phase)) {
+      if (typeof playCutin.clearForTransition === 'function') playCutin.clearForTransition('pick');
+    }
+    const isFastNow = (uiState.battle.playAnimMode || 'anim') === 'fast' || prefersReducedMotion();
+    if ((session.phase === 'finished' || session.winner != null) && !lastAnimEnded && !isFastNow) {
+      uiState.battle.playResultReady = false;
+    } else if (session.phase === 'finished' && isFastNow) {
+      uiState.battle.playResultReady = true;
+    }
+  }
+  return pace;
 }
 let playDrag = null;
 let suppressPlayClickUntil = 0;
@@ -1618,6 +1709,8 @@ function renderEnergyDragBeam(drag, clientX, clientY) {
 
 function stopPlayAiLoop() {
   cancelPlayDrag();
+  clearTransitionTimers();
+  aiPassiveStreak = 0;
   if (playAiTimer) {
     clearTimeout(playAiTimer);
     playAiTimer = null;
@@ -1656,17 +1749,19 @@ function runPlayAiLoop(initialDelay = null) {
     return;
   }
   uiState.battle.playAiBusy = true;
+  aiPassiveStreak = 0;
   refreshPlayView();
   const isAnim = uiState.battle.playAnimMode !== 'fast';
   const leadMs = typeof initialDelay === 'number' && initialDelay > 0
     ? initialDelay
-    : (isAnim ? Math.round(520 * PLAY_ANIM_SCALE) : 380);
+    : (isAnim ? Math.round(360 * PLAY_ANIM_SCALE) : 260);
 
   const tick = () => {
     playAiTimer = null;
     const cur = uiState.battle.playSession;
     if (!cur || cur.phase !== 'ai_turn' || cur.cur !== 1 || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') {
       uiState.battle.playAiBusy = false;
+      aiPassiveStreak = 0;
       refreshPlayView();
       return;
     }
@@ -1674,9 +1769,20 @@ function runPlayAiLoop(initialDelay = null) {
     const pace = processPostPlayFx(cur, 1);
     if (cur.phase === 'ai_turn' && cur.cur === 1) {
       refreshPlayView();
-      playAiTimer = setTimeout(tick, pace.aiStep || (isAnim ? Math.round(760 * PLAY_ANIM_SCALE) : 420));
+      const baseStep = pace.aiStep || (isAnim ? Math.round(540 * PLAY_ANIM_SCALE) : 280);
+      const isPassive = pace.kind === 'energy' || pace.kind === 'idle' || pace.kind === 'action';
+      let nextDelay = baseStep;
+      if (isPassive) {
+        aiPassiveStreak++;
+        const mul = aiPassiveStreak >= 2 ? 0.58 : 0.68;
+        nextDelay = Math.max(isAnim ? 240 : 280, Math.round(baseStep * mul));
+      } else {
+        aiPassiveStreak = 0;
+      }
+      playAiTimer = setTimeout(tick, nextDelay);
     } else {
       uiState.battle.playAiBusy = false;
+      aiPassiveStreak = 0;
       refreshPlayView();
     }
   };
@@ -1732,9 +1838,12 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playActiveMenu = false;
   uiState.battle.playSelectedSlot = null;
   uiState.battle.playInspectCardId = null;
+  uiState.battle.playLastAiCardId = null;
+  uiState.battle.playResultReady = true;
   uiState.battle.playMenuOpen = false;
   uiState.battle.playShowFullLog = false;
   uiState.battle.playCoinDismissedId = null;
+  playPointerOverCard = false;
   clearPlayCoinTimer();
   uiState.battle.playSession = createPlaySession({
     playerDeck,
@@ -3798,6 +3907,7 @@ document.addEventListener('pointerover', (e) => {
   if (!uiState.battle.playSession || currentRoute() !== 'battle' || uiState.battle.tab !== 'play') return;
   const targetEl = e.target?.closest?.('#play-arena-shell [data-card-id], #play-arena-shell [data-id]');
   if (!targetEl) return;
+  playPointerOverCard = true;
   const cardId = targetEl.dataset.cardId || targetEl.dataset.id || '';
   if (!cardId || uiState.battle.playInspectCardId === cardId) return;
   uiState.battle.playInspectCardId = cardId;
@@ -3806,6 +3916,12 @@ document.addEventListener('pointerover', (e) => {
     inspEl.innerHTML = renderPlayInspectorBody();
     bindCardImageFallback(inspEl);
   }
+});
+
+document.addEventListener('pointerout', (e) => {
+  if (!playPointerOverCard) return;
+  const nextCard = e.relatedTarget?.closest?.('#play-arena-shell [data-card-id], #play-arena-shell [data-id]');
+  if (!nextCard) playPointerOverCard = false;
 });
 
 document.addEventListener('click', (e) => {
