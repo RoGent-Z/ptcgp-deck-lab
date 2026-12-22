@@ -88,6 +88,75 @@ export function getCardImageUrls(card, hiRes = false) {
   return [...new Set(urls)];
 }
 
+let cardAtlasDoc = null;
+let cardAtlasPromise = null;
+
+export function setCardAtlas(doc) {
+  if (doc && typeof doc === 'object' && doc.sets && typeof doc.sets === 'object') {
+    cardAtlasDoc = doc;
+  } else {
+    cardAtlasDoc = null;
+  }
+  return cardAtlasDoc;
+}
+
+export function loadCardAtlas(url = 'data/card-atlas.json') {
+  if (cardAtlasDoc) return Promise.resolve(cardAtlasDoc);
+  if (cardAtlasPromise) return cardAtlasPromise;
+  if (typeof fetch !== 'function') return Promise.resolve(null);
+  cardAtlasPromise = fetch(url, { cache: 'default' })
+    .then((res) => (res.ok ? res.json() : null))
+    .then((doc) => setCardAtlas(doc))
+    .catch(() => {
+      cardAtlasPromise = null;
+      return null;
+    });
+  return cardAtlasPromise;
+}
+
+export function getCardAtlasEntry(card) {
+  if (!cardAtlasDoc || !cardAtlasDoc.sets || !card) return null;
+  const idStr = String(card.id || '');
+  const idx = idStr.lastIndexOf('-');
+  if (idx <= 0) return null;
+  const setCode = String(card.set || idStr.slice(0, idx));
+  const numStr = idStr.slice(idx + 1).padStart(3, '0');
+  const setInfo = cardAtlasDoc.sets[setCode];
+  if (!setInfo || !setInfo.file || !setInfo.cells) return null;
+  const rawIdx = setInfo.cells[numStr];
+  if (rawIdx == null || !Number.isFinite(Number(rawIdx))) return null;
+  const cellIdx = Number(rawIdx);
+  const cols = Math.max(1, Number(setInfo.cols) || 1);
+  const rows = Math.max(1, Number(setInfo.rows) || 1);
+  const cellW = Math.max(1, Number(setInfo.cellW || cardAtlasDoc.cellW) || 120);
+  const cellH = Math.max(1, Number(setInfo.cellH || cardAtlasDoc.cellH) || 168);
+  const w = Math.max(cellW, Number(setInfo.w) || cols * cellW);
+  const h = Math.max(cellH, Number(setInfo.h) || rows * cellH);
+  const col = cellIdx % cols;
+  const row = Math.floor(cellIdx / cols);
+  if (row < 0 || row >= rows) return null;
+  const spanW = w - cellW;
+  const spanH = h - cellH;
+  const sizeX = +((w / cellW) * 100).toFixed(4);
+  const sizeY = +((h / cellH) * 100).toFixed(4);
+  const posX = spanW > 0 ? +(((col * cellW) / spanW) * 100).toFixed(4) : 0;
+  const posY = spanH > 0 ? +(((row * cellH) / spanH) * 100).toFixed(4) : 0;
+  return {
+    setCode,
+    numStr,
+    index: cellIdx,
+    file: String(setInfo.file),
+    cols,
+    rows,
+    cellW,
+    cellH,
+    sizeX,
+    sizeY,
+    posX,
+    posY
+  };
+}
+
 export function renderCardImgTag(card, className = 'cf-img', hiResOrOpts = false) {
   const opts = typeof hiResOrOpts === 'object' && hiResOrOpts !== null
     ? hiResOrOpts
@@ -100,11 +169,21 @@ export function renderCardImgTag(card, className = 'cf-img', hiResOrOpts = false
   }
   const hiRes = Boolean(mergedOpts.hiRes);
   const eager = Boolean(mergedOpts.eager);
+  const useAtlas = Boolean(mergedOpts.useAtlas) && !hiRes;
   const altText = mergedOpts.alt ?? card?.name ?? card?.id ?? '';
+
+  if (useAtlas) {
+    const atlas = getCardAtlasEntry(card);
+    if (atlas) {
+      const style = `background-image:url('${esc(atlas.file)}');background-size:${atlas.sizeX}% ${atlas.sizeY}%;background-position:${atlas.posX}% ${atlas.posY}%`;
+      return `<span class="${esc(resolvedClass)} cf-atlas-img is-loaded is-img-loaded" data-atlas-set="${esc(atlas.setCode)}" data-card-id="${esc(card?.id || '')}" style="${style}" role="img" aria-label="${esc(altText)}"></span>`;
+    }
+  }
+
   const urls = getCardImageUrls(card, hiRes);
   if (!urls.length) return '';
   const [primary, ...rest] = urls;
-  const loadingAttr = eager ? '' : ' loading="lazy"';
+  const loadingAttr = eager ? ' fetchpriority="high"' : ' loading="lazy"';
   return `<img class="${esc(resolvedClass)}" src="${esc(primary)}" data-fallbacks="${esc(rest.join('|'))}" alt="${esc(altText)}"${loadingAttr} decoding="async" referrerpolicy="no-referrer">`;
 }
 
@@ -335,7 +414,7 @@ export function renderCardFace(card, opts = {}) {
     ? renderEnergyToken('trainer', 'sm')
     : types.slice(0, 2).map((t) => renderEnergyToken(t.key, 'sm')).join('');
 
-  const imgTag = renderCardImgTag(card, 'cf-img', hiRes);
+  const imgTag = renderCardImgTag(card, 'cf-img', { hiRes, useAtlas: Boolean(opts.useAtlas) && !hiRes, eager: Boolean(opts.eager) });
   const ownTagHtml = trackOwned
     ? (ownedCount === 0
         ? '<span class="cf-own-tag is-missing">未持有</span>'
@@ -400,7 +479,7 @@ export function renderDeckMiniSlot(card, count, idFallback, opts = {}) {
     </div>`;
   }
   const t = cardPrimaryTypes(card)[0];
-  const thumb = renderCardImgTag(card, 'slot-thumb', false);
+  const thumb = renderCardImgTag(card, 'slot-thumb', { hiRes: false, useAtlas: Boolean(opts.useAtlas) });
   const missingCount = Math.max(0, Number(opts.missingCount || 0));
   const showMissing = opts.showMissing !== false && missingCount > 0;
   const ownedForSlot = Number(opts.ownedForSlot || 0);
@@ -700,7 +779,7 @@ export function bindCardImageFallback(root) {
   root.addEventListener('load', (e) => {
     const img = e.target;
     if (!img || img.tagName !== 'IMG') return;
-    img.classList.add('is-loaded');
+    img.classList.add('is-loaded', 'is-img-loaded');
     img.parentElement?.classList.add('has-loaded');
   }, true);
 

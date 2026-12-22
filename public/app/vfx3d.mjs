@@ -139,6 +139,7 @@ function buildGeometryBank(THREE) {
   bank.torus = new THREE.TorusGeometry(1, 0.11, 6, 18);
   bank.torusThin = new THREE.TorusGeometry(1, 0.042, 5, 22);
   bank.hexRing = new THREE.TorusGeometry(1, 0.068, 4, 6);
+  bank.octRing = new THREE.TorusGeometry(1, 0.045, 4, 8);
 
   // Beveled crescent blade (slashes, claws, leaf blade, crescent moon)
   const crescent = new THREE.Shape();
@@ -301,6 +302,28 @@ export function createVfx3d(THREE, opts = {}) {
   const passiveGroup = new THREE.Group();
   scene.add(passiveGroup);
   const passiveNodes = new Map(); // key -> { key, spec, root, matList, update(tSec, sx, sy, w, h, lift) }
+  // Subtle ambient Swiss Stadium court-rim motes (<= 14, strictly along perimeter edges!)
+  const ambientGroup = new THREE.Group();
+  const ambientMt = makeMatsTracker();
+  const ambientMotes = [];
+  const ambientCols = ['#d62828', '#eab308', '#94a3b8'];
+  for (let i = 0; i < 12; i++) {
+    const col = ambientCols[i % ambientCols.length];
+    const m = new THREE.Mesh(i % 2 === 0 ? geo.octa : geo.box, ambientMt.basic(col, { opacity: 0.28 + (i % 3) * 0.08, depthWrite: false }));
+    const sz = 4 + (i % 3) * 1.6;
+    m.scale.set(sz, sz, sz);
+    ambientGroup.add(m);
+    ambientMotes.push({
+      mesh: m,
+      side: i % 2 === 0 ? -1 : 1,
+      bandX: 0.40 + (i % 4) * 0.025,
+      phase: (i / 12) * Math.PI * 2,
+      spd: 0.28 + (i % 4) * 0.07,
+      baseY: ((i / 11) - 0.5) * 0.78
+    });
+  }
+  scene.add(ambientGroup);
+  let ambientEnabled = true;
   let fxSeq = 1;
   let disposed = false;
 
@@ -1869,12 +1892,279 @@ export function createVfx3d(THREE, opts = {}) {
   }
 
   // -------------------------------------------------------------------------
+  // Global Cinematic 3D Primitives (Stadium Wave, Card Slam, Prize, Confetti)
+  // -------------------------------------------------------------------------
+
+  function triggerStadiumWave(themeColor = '#d62828', accentColor = '#fde047', animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(780 * clamp(animScale || 1, 0.25, 3));
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const outerOct = new THREE.Mesh(geo.octRing, mt.basic(themeColor, { opacity: 0.90, depthWrite: false }));
+    const innerOct = new THREE.Mesh(geo.octRing, mt.basic(accentColor, { opacity: 0.85, depthWrite: false }));
+    const darkOct = new THREE.Mesh(geo.octRing, mt.basic('#0f172a', { opacity: 0.55, depthWrite: false }));
+    root.add(darkOct, outerOct, innerOct);
+    const rays = [];
+    for (let i = 0; i < 8; i++) {
+      const ray = new THREE.Mesh(geo.box, mt.basic(i % 2 === 0 ? accentColor : themeColor, { opacity: 0.88, depthWrite: false }));
+      ray.scale.set(42, 4.5, 4);
+      root.add(ray);
+      rays.push({ ray, a: (i / 8) * Math.PI * 2 + Math.PI / 8 });
+    }
+    const shards = [];
+    for (let i = 0; i < 12; i++) {
+      const sh = new THREE.Mesh(geo.octa, mt.lit(i % 2 === 0 ? accentColor : themeColor, { emissiveIntensity: 0.65, opacity: 0.92 }));
+      sh.scale.setScalar(6);
+      root.add(sh);
+      shards.push({ sh, a: (i / 12) * Math.PI * 2 });
+    }
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'stadium_wave',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const e = easeOutCubic(t);
+        const maxR = Math.hypot(w, h) * 0.54;
+        const r = lerp(32, maxR, e);
+        outerOct.position.set(0, 0, 12);
+        innerOct.position.set(0, 0, 14);
+        darkOct.position.set(0, 0, 10);
+        outerOct.scale.set(r, r * 0.78, 6);
+        innerOct.scale.set(r * 0.82, r * 0.64, 6);
+        darkOct.scale.set(r * 1.03, r * 0.81, 6);
+        outerOct.rotation.z = t * 0.35;
+        innerOct.rotation.z = -t * 0.55;
+        darkOct.rotation.z = t * 0.35;
+        for (const ry of rays) {
+          const d = lerp(42, maxR * 0.96, e);
+          ry.ray.position.set(Math.cos(ry.a) * d, Math.sin(ry.a) * d * 0.78, 16);
+          ry.ray.rotation.z = ry.a;
+          ry.ray.scale.set(36 + (1 - t) * 44, 4.5, 4);
+        }
+        for (const s of shards) {
+          const d = r * 0.96;
+          s.sh.position.set(Math.cos(s.a) * d, Math.sin(s.a) * d * 0.78, 22);
+          s.sh.rotation.set(t * 7, t * 9, s.a);
+        }
+        setFade(mt, t > 0.55 ? (1 - t) / 0.45 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerCardSlamPuff(slot = {}, energyType = 'colorless', animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(460 * clamp(animScale || 1, 0.25, 3));
+    const pal = TYPE_PALETTES[normType(energyType)] || TYPE_PALETTES.colorless;
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const ringOuter = new THREE.Mesh(geo.torusThin, mt.basic(pal[3], { opacity: 0.75, depthWrite: false }));
+    const ringInner = new THREE.Mesh(geo.torusThin, mt.basic(pal[2], { opacity: 0.92, depthWrite: false }));
+    ringOuter.rotation.x = Math.PI * 0.42;
+    ringInner.rotation.x = Math.PI * 0.42;
+    root.add(ringOuter, ringInner);
+    const rng = mulberry32(hashStr(`slam|${energyType}|${slot?.x || 0}|${slot?.y || 0}`));
+    const cloud = makeParticleCloud(root, 12, 'box', pal, rng, mt, { minSize: 4, maxSize: 7.5, minSpd: 45, maxSpd: 110, yMul: 0.48, upBias: 42, gravity: -210 });
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'card_slam',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, slotCoordsMap) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const sSlot = resolveSlot(slotCoordsMap, slot?.side !== undefined ? slot : null, slot);
+        const fit = computeModelFit(sSlot, slot);
+        const footPt = toWorld(fit.x, fit.feetY, w, h, 26);
+        const rs = Math.max(22, fit.footRx * (0.62 + easeOutCubic(t) * 0.95));
+        ringOuter.position.set(footPt.x, footPt.y, 24);
+        ringInner.position.set(footPt.x, footPt.y, 26);
+        ringOuter.scale.set(rs * 1.12, rs * 0.92, 6);
+        ringInner.scale.set(rs * 0.92, rs * 0.74, 6);
+        cloud.update(footPt.x, footPt.y, 34, t, clamp(fit.sc, 0.58, 1.28));
+        setFade(mt, t > 0.55 ? (1 - t) / 0.45 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerPrizeStream(fromSlot = {}, targetScreenPos = { x: 180, y: 120 }, side = 0, animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const duration = Math.round(680 * clamp(animScale || 1, 0.25, 3));
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const orb = new THREE.Group();
+    const core = addOutlinedMesh(orb, geo.octa, mt.lit('#fde047', { emissive: '#fbbf24', emissiveIntensity: 0.92 }), 'octa', '#7f1d1d', mt);
+    core.scale.setScalar(16);
+    const gyro = new THREE.Mesh(geo.torusThin, mt.basic('#d62828', { opacity: 0.96 }));
+    gyro.scale.setScalar(24);
+    orb.add(gyro);
+    root.add(orb);
+    const trail = [];
+    for (let i = 0; i < 8; i++) {
+      const m = new THREE.Mesh(geo.box, mt.basic(i % 2 === 0 ? '#fde047' : '#d62828', { opacity: 0.90 }));
+      m.scale.setScalar(9 - i * 0.8);
+      root.add(m);
+      trail.push(m);
+    }
+    const burst = new THREE.Mesh(geo.torusThin, mt.basic('#fde047', { opacity: 0.94, depthWrite: false }));
+    root.add(burst);
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'prize_stream',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h, slotCoordsMap) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        const sSlot = resolveSlot(slotCoordsMap, fromSlot?.side !== undefined ? fromSlot : null, fromSlot);
+        const sFit = computeModelFit(sSlot, fromSlot);
+        const p0 = toWorld(sFit.x, sFit.centerY, w, h, 88);
+        const p2 = toWorld(targetScreenPos?.x ?? (side === 0 ? 180 : w - 180), targetScreenPos?.y ?? (side === 0 ? h - 120 : 120), w, h, 92);
+        const cx = (p0.x + p2.x) * 0.5 + (side === 0 ? -68 : 68);
+        const cy = Math.max(p0.y, p2.y) + 84;
+        const evalQ = (u) => {
+          const inv = 1 - u;
+          return {
+            x: inv * inv * p0.x + 2 * inv * u * cx + u * u * p2.x,
+            y: inv * inv * p0.y + 2 * inv * u * cy + u * u * p2.y
+          };
+        };
+        const tr = easeInOutQuad(clamp(t / 0.72, 0, 1));
+        const head = evalQ(tr);
+        orb.visible = t <= 0.78;
+        orb.position.set(head.x, head.y, 92);
+        orb.rotation.set(t * 10, t * 14, t * 6);
+        for (let i = 0; i < trail.length; i++) {
+          const tu = clamp(tr - (i + 1) * 0.055, 0, 1);
+          const tp = evalQ(tu);
+          trail[i].visible = t <= 0.80 && tu > 0;
+          trail[i].position.set(tp.x, tp.y, 90);
+          trail[i].rotation.set(t * 6 + i, t * 8, 0);
+        }
+        const bt = clamp((t - 0.68) / 0.32, 0, 1);
+        burst.visible = bt > 0;
+        burst.position.set(p2.x, p2.y, 94);
+        const br = 12 + easeOutCubic(bt) * 44;
+        burst.scale.set(br, br, 6);
+        setFade(mt, bt > 0.35 ? (1 - bt) / 0.65 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function triggerVictoryConfetti(outcome = 'win', animScale = 1, startMs = null) {
+    if (disposed) return { id: 0, duration: 0 };
+    const start = startMs ?? nowDefault();
+    const isWin = outcome === 'win';
+    const duration = Math.round((isWin ? 2200 : 1600) * clamp(animScale || 1, 0.25, 3));
+    const root = new THREE.Group();
+    const mt = makeMatsTracker();
+    const rng = mulberry32(hashStr(`victory|${outcome}`));
+    const pieces = [];
+    const cols = isWin ? ['#d62828', '#fde047', '#ffffff', '#ef4444', '#fbbf24'] : ['#94a3b8', '#475569', '#dc2626', '#0f172a'];
+    const count = isWin ? 56 : 24;
+    for (let i = 0; i < count; i++) {
+      const m = addOutlinedMesh(
+        root,
+        isWin ? geo.box : geo.octa,
+        mt.lit(cols[i % cols.length], { emissiveIntensity: isWin ? 0.50 : 0.25, opacity: 0.96 }),
+        isWin ? 'box' : 'octa',
+        '#0f172a',
+        mt,
+        0.92
+      );
+      m.scale.set(isWin ? 25 : 13, isWin ? 9 : 28, isWin ? 4 : 4);
+      pieces.push({
+        m,
+        xFrac: (rng() - 0.5) * 0.94,
+        yStart: 0.56 + rng() * 0.22,
+        spdY: 0.55 + rng() * 0.62,
+        sway: 24 + rng() * 38,
+        freq: 2.2 + rng() * 3.0,
+        spinX: (rng() - 0.5) * 12,
+        spinY: (rng() - 0.5) * 12,
+        phase: rng() * Math.PI * 2,
+        diag: (rng() - 0.5) * 260
+      });
+    }
+    scene.add(root);
+    const item = {
+      id: fxSeq++,
+      kind: 'victory_confetti',
+      root,
+      mt,
+      startMs: start,
+      duration,
+      update(nowMs, w, h) {
+        const el = nowMs - item.startMs;
+        if (el < 0) { root.visible = false; return true; }
+        if (el > duration) return false;
+        root.visible = true;
+        const t = el / duration;
+        for (const p of pieces) {
+          if (isWin) {
+            const x = p.xFrac * w + Math.sin(t * p.freq * Math.PI + p.phase) * p.sway;
+            const y = (p.yStart - t * p.spdY * 1.35) * h;
+            p.m.position.set(x, y, 88);
+          } else {
+            // Stark diagonal shard sweep keeping center modal completely clear
+            const x = p.xFrac * w + t * p.diag;
+            const y = (p.yStart - t * 0.92 * p.spdY) * h;
+            p.m.position.set(x, y, 84);
+          }
+          p.m.rotation.set(t * p.spinX + p.phase, t * p.spinY, isWin ? t * 4 : 0.65);
+        }
+        setFade(mt, t > 0.72 ? (1 - t) / 0.28 : 1);
+        return true;
+      }
+    };
+    activeFx.push(item);
+    return { id: item.id, duration };
+  }
+
+  function setAmbientEnabled(enabled) {
+    ambientEnabled = Boolean(enabled);
+    ambientGroup.visible = ambientEnabled;
+  }
+
+  // -------------------------------------------------------------------------
   // Render inside Battlefield3DModels' shared WebGL context
   // -------------------------------------------------------------------------
 
   function render(renderer, width, height, nowMs = nowDefault(), slotCoordsMap = null) {
     if (disposed || !renderer || width < 2 || height < 2) return;
-    if (activeFx.length === 0 && passiveNodes.size === 0) return;
+    if (activeFx.length === 0 && passiveNodes.size === 0 && !ambientEnabled) return;
 
     camera.left = -width * 0.5;
     camera.right = width * 0.5;
@@ -1883,6 +2173,15 @@ export function createVfx3d(THREE, opts = {}) {
     camera.updateProjectionMatrix();
 
     const tSec = nowMs * 0.001;
+    ambientGroup.visible = ambientEnabled;
+    if (ambientEnabled) {
+      for (const am of ambientMotes) {
+        const ax = am.side * width * am.bandX + Math.sin(tSec * am.spd + am.phase) * 14;
+        const ay = am.baseY * height + Math.cos(tSec * am.spd * 0.8 + am.phase) * 20;
+        am.mesh.position.set(ax, ay, 8);
+        am.mesh.rotation.set(tSec * 0.7 + am.phase, tSec * 0.9, 0);
+      }
+    }
     for (const node of passiveNodes.values()) {
       node.update(tSec, width, height, slotCoordsMap);
     }
@@ -1898,7 +2197,7 @@ export function createVfx3d(THREE, opts = {}) {
       }
     }
 
-    if (activeFx.length === 0 && passiveNodes.size === 0) return;
+    if (activeFx.length === 0 && passiveNodes.size === 0 && !ambientEnabled) return;
 
     const prevAutoClear = renderer.autoClear;
     try {
@@ -1931,6 +2230,7 @@ export function createVfx3d(THREE, opts = {}) {
       node.mt.disposeAll();
     }
     passiveNodes.clear();
+    ambientMt.disposeAll();
     geo.dispose();
   }
 
@@ -1941,6 +2241,11 @@ export function createVfx3d(THREE, opts = {}) {
     triggerHeal,
     triggerEvolve,
     triggerKo,
+    triggerStadiumWave,
+    triggerCardSlamPuff,
+    triggerPrizeStream,
+    triggerVictoryConfetti,
+    setAmbientEnabled,
     syncPassiveAuras,
     render,
     hasActiveEffects,

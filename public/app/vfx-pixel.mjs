@@ -2904,6 +2904,43 @@ export function renderPixelAttackEffect(ctx, fx, elapsedMs) {
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
+  // DPR-safe logical viewport dimensions so edge flashes & mood bands stay crisp at 1x/2x/3x DPR!
+  const mat = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
+  const sxT = mat && mat.a > 0 ? mat.a : 1;
+  const syT = mat && mat.d > 0 ? mat.d : 1;
+  const w = ctx.canvas ? ctx.canvas.width / sxT : 1280;
+  const h = ctx.canvas ? ctx.canvas.height / syT : 720;
+
+  // Crisp 55ms Swiss high-contrast impact edge-flash on heavy blows (>=120 or KO)
+  // (corner bracket strobe + thin diagonal cut ticks — NO blinding full-screen whiteout!)
+  if ((fx.damage >= 120 || fx.isKo) && elapsedMs >= fx.impactDelayMs && elapsedMs <= fx.impactDelayMs + 55) {
+    const ef = Math.sin(((elapsedMs - fx.impactDelayMs) / 55) * Math.PI);
+    const pad = 12;
+    const arm = Math.round(44 + ef * 28);
+    const tickC = fx.isKo ? '#dc2626' : '#fde047';
+    pxLine(ctx, pad, pad, pad + arm, pad, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, pad, pad, pad, pad + arm, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, '#0f172a', 3, 0.92);
+    pxLine(ctx, pad, pad, pad + arm, pad, g, tickC, 2, 1);
+    pxLine(ctx, pad, pad, pad, pad + arm, g, tickC, 2, 1);
+    pxLine(ctx, w - pad, pad, w - pad - arm, pad, g, tickC, 2, 1);
+    pxLine(ctx, w - pad, pad, w - pad, pad + arm, g, tickC, 2, 1);
+    pxLine(ctx, pad, h - pad, pad + arm, h - pad, g, tickC, 2, 1);
+    pxLine(ctx, pad, h - pad, pad, h - pad - arm, g, tickC, 2, 1);
+    pxLine(ctx, w - pad, h - pad, w - pad - arm, h - pad, g, tickC, 2, 1);
+    pxLine(ctx, w - pad, h - pad, w - pad, h - pad - arm, g, tickC, 2, 1);
+    // Thin diagonal corner cut ticks framing the impact
+    pxLine(ctx, 20, 56, 68, 20, g, '#ffffff', 1, ef);
+    pxLine(ctx, w - 20, 56, w - 68, 20, g, '#ffffff', 1, ef);
+    pxLine(ctx, 20, h - 56, 68, h - 20, g, tickC, 1, ef);
+    pxLine(ctx, w - 20, h - 56, w - 68, h - 20, g, tickC, 1, ef);
+  }
+
   // When Three.js 3D VFX prop + particle engine is active, keep Canvas2D razor-lean:
   // subtle crisp impact hit-flash, weakness glint, bench crosshair tick, and status glyph
   // (no doubled particle/beam confetti cluttering the sculpted 3D models!).
@@ -2926,12 +2963,6 @@ export function renderPixelAttackEffect(ctx, fx, elapsedMs) {
     return;
   }
 
-  // DPR-safe logical viewport dimensions so mood bands stay crisp at 1x/2x/3x DPR!
-  const mat = typeof ctx.getTransform === 'function' ? ctx.getTransform() : null;
-  const sxT = mat && mat.a > 0 ? mat.a : 1;
-  const syT = mat && mat.d > 0 ? mat.d : 1;
-  const w = ctx.canvas ? ctx.canvas.width / sxT : 1280;
-  const h = ctx.canvas ? ctx.canvas.height / syT : 720;
   drawMoodBackdrop(ctx, fx.spec?.mood, fx.dst.x, fx.dst.bodyY, w, h, t, g, pal);
 
   drawEnemyAdaptivePre(ctx, fx, t, g);

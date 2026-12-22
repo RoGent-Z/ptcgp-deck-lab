@@ -278,7 +278,7 @@ function renderHomeShowcaseSection() {
   const tokens = (deck.energy || []).map((e) => renderEnergyToken(e, 'sm')).join('');
   const sprites = renderPokemonSprites(resolveFeaturedPokemon(deck, state.cardsById, state.spriteMap), 'md');
   const thumbs = expanded.slice(0, 20).map((x) => x.card
-    ? `<button class="home-mini-card" type="button" data-action="inspect-card" data-id="${esc(x.card.id)}" title="${esc(x.card.name)}">${renderCardImgTag(x.card, 'home-mini-img', false)}</button>`
+    ? `<button class="home-mini-card" type="button" data-action="inspect-card" data-id="${esc(x.card.id)}" title="${esc(x.card.name)}">${renderCardImgTag(x.card, 'home-mini-img', { useAtlas: true })}</button>`
     : `<span class="home-mini-card is-miss">${esc(x.id)}</span>`
   ).join('');
 
@@ -863,6 +863,7 @@ export function renderCatalogGridHtml() {
     <div class="card-grid">
       ${slice.map((c) => renderCardFace(c, {
         showDeckAction: true,
+        useAtlas: true,
         inDeckCount: inDeckMap.get(c.id) || 0,
         ownedCount: state.collection?.[c.id] || 0,
         showMissing: state.showMissingBadges
@@ -1120,6 +1121,7 @@ export function renderDecks() {
         })
       : `<div class="slot-grid">
           ${expanded.map((e, i) => renderDeckMiniSlot(e.card, e.count, e.id, {
+            useAtlas: true,
             showMissing: state.showMissingBadges,
             missingCount: ownership.byEntryIndex[i]?.missing || 0,
             ownedForSlot: ownership.byEntryIndex[i]?.ownedForSlot || 0
@@ -2952,7 +2954,7 @@ export function buildMetaDetailModal(entry) {
   const ownership = evaluateDeckOwnership({ cards: repCards }, state.collection, state.cardsById);
   const rows = repCards.map((c, idx) => {
     const card = state.cardsById.get(c.id);
-    const thumb = card ? renderCardImgTag(card, 'rep-thumb', false) : '';
+    const thumb = card ? renderCardImgTag(card, 'rep-thumb', { useAtlas: true }) : '';
     const own = ownership.byEntryIndex[idx];
     const missHtml = state.showMissingBadges && own && own.missing > 0
       ? `<span class="miss-pill ${own.ownedForSlot === 0 ? 'is-none' : 'is-short'}">${own.ownedForSlot === 0 ? '未持有' : `缺 ${own.missing}`}</span>`
@@ -3163,7 +3165,7 @@ export function buildQrImportModal() {
     const ownership = evaluateDeckOwnership(res, state.collection, state.cardsById);
     const rows = (res.cards || []).map((c, idx) => {
       const card = state.cardsById.get(c.id);
-      const thumb = card ? renderCardImgTag(card, 'rep-thumb', false) : '';
+      const thumb = card ? renderCardImgTag(card, 'rep-thumb', { useAtlas: true }) : '';
       const miss = ownership.byEntryIndex[idx]?.missing || 0;
       const missHtml = state.showMissingBadges && miss > 0
         ? `<span class="rep-miss-tag">缺 ${miss}</span>`

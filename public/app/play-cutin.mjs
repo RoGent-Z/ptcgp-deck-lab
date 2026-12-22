@@ -25,6 +25,8 @@ const FAST_PACE = { aiLead: 380, aiStep: 420, handoff: 0 };
 
 export const SUPPORTER_CUTIN_MS = Math.round(1720 * PLAY_ANIM_SCALE); // ~2867ms
 export const ABILITY_CUTIN_MS = Math.round(780 * PLAY_ANIM_SCALE); // ~1300ms
+export const TURN_WIPE_MS = 680;
+export const MATCH_END_STAMP_MS = 1480;
 export const ENTRY_SPEED_FACTOR = 1.5;
 export const MOVE_SPEED_FACTOR = 1.2;
 export const ENERGY_SPEED_FACTOR = 1.2;
@@ -256,6 +258,10 @@ export function createPlayCutinController() {
   let layerEl = null;
   let cutinTimer = null;
   let toastTimer = null;
+  let wipeTimer = null;
+  let stampTimer = null;
+  let wipeEl = null;
+  let stampEl = null;
   let seq = 0;
 
   function ensureLayer() {
@@ -278,10 +284,83 @@ export function createPlayCutinController() {
   function clear() {
     if (cutinTimer) { clearTimeout(cutinTimer); cutinTimer = null; }
     if (toastTimer) { clearTimeout(toastTimer); toastTimer = null; }
+    if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
+    if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
+    if (wipeEl) { wipeEl.remove(); wipeEl = null; }
+    if (stampEl) { stampEl.remove(); stampEl = null; }
     if (layerEl) {
       layerEl.innerHTML = '';
       layerEl.classList.remove('is-active');
     }
+  }
+
+  function showTurnWipe(turn = 1, isPlayer = true, { animMode = 'anim', reducedMotion = prefersReducedMotion() } = {}) {
+    if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
+    const root = ensureLayer();
+    if (!root) return 0;
+    if (wipeTimer) { clearTimeout(wipeTimer); wipeTimer = null; }
+    if (wipeEl) { wipeEl.remove(); wipeEl = null; }
+    const sideCls = isPlayer ? 'is-me' : 'is-ai';
+    const label = isPlayer ? '你的回合' : '對手回合';
+    const turnNum = Math.max(1, Math.round(Number(turn) || 1));
+    const el = document.createElement('div');
+    el.className = `cutin-turn-wipe ${sideCls}`;
+    el.style.setProperty('--wipe-ms', `${TURN_WIPE_MS}ms`);
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `
+      <div class="cutin-turn-bar">
+        <span class="cutin-turn-ticks"></span>
+        <span class="cutin-turn-label"><span class="px-caret">▶</span>${esc(label)}</span>
+        <span class="cutin-turn-num">第 ${turnNum} 回合</span>
+      </div>
+    `;
+    root.classList.add('is-active');
+    root.appendChild(el);
+    wipeEl = el;
+    wipeTimer = setTimeout(() => {
+      if (wipeEl === el) {
+        el.remove();
+        wipeEl = null;
+      }
+      if (!cutinTimer && !toastTimer && !stampEl) root.classList.remove('is-active');
+      wipeTimer = null;
+    }, TURN_WIPE_MS + 40);
+    return TURN_WIPE_MS;
+  }
+
+  function showMatchEndStamp(outcome = 'win', { animMode = 'anim', reducedMotion = prefersReducedMotion() } = {}) {
+    if (normalizePlayAnimMode(animMode) === 'fast' || reducedMotion) return 0;
+    const root = ensureLayer();
+    if (!root) return 0;
+    if (stampTimer) { clearTimeout(stampTimer); stampTimer = null; }
+    if (stampEl) { stampEl.remove(); stampEl = null; }
+    const norm = outcome === 'lose' ? 'lose' : (outcome === 'draw' ? 'draw' : 'win');
+    const label = norm === 'win' ? '勝利' : (norm === 'lose' ? '敗北' : '平手');
+    const el = document.createElement('div');
+    el.className = `cutin-match-stamp is-${norm}`;
+    el.style.setProperty('--stamp-ms', `${MATCH_END_STAMP_MS}ms`);
+    el.setAttribute('aria-hidden', 'true');
+    el.innerHTML = `
+      <div class="cutin-stamp-plate">
+        <span class="cutin-stamp-tick is-tl"></span>
+        <span class="cutin-stamp-tick is-tr"></span>
+        <span class="cutin-stamp-tick is-bl"></span>
+        <span class="cutin-stamp-tick is-br"></span>
+        <strong class="cutin-stamp-text">${esc(label)}</strong>
+      </div>
+    `;
+    root.classList.add('is-active');
+    root.appendChild(el);
+    stampEl = el;
+    stampTimer = setTimeout(() => {
+      if (stampEl === el) {
+        el.remove();
+        stampEl = null;
+      }
+      if (!cutinTimer && !toastTimer && !wipeEl) root.classList.remove('is-active');
+      stampTimer = null;
+    }, MATCH_END_STAMP_MS + 40);
+    return MATCH_END_STAMP_MS;
   }
 
   // A. Supporter Cut-in: Horizontal tilted full-width trainer band + white diamond silhouette
@@ -601,6 +680,8 @@ export function createPlayCutinController() {
       abilityVfxMap = (raw.abilities && typeof raw.abilities === 'object') ? raw.abilities : raw;
     },
     showAbilityCutin,
+    showTurnWipe,
+    showMatchEndStamp,
     repositionToast() {
       if (!layerEl) return;
       const toast = layerEl.querySelector('.cutin-toast.is-in-notice');

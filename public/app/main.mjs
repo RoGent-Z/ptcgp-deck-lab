@@ -19,10 +19,18 @@ import {
   esc,
   getCobblemonModelSpec,
   getPokemonSpriteSlug,
+  loadCardAtlas,
   renderEnergyToken,
   resolveFeaturedPokemon,
   sortDeckEntriesPtcgpDefault
 } from './cardface.mjs';
+import {
+  observeCatalogLookahead,
+  observeDecodedImages,
+  preloadMatchAssets,
+  preloadTopMetaAssets,
+  registerServiceWorker
+} from './asset-preload.mjs';
 import {
   saveCloudOverride,
   signInAccount,
@@ -108,7 +116,8 @@ import {
   createPlayCutinController,
   getCoinBannerDurationMs,
   getMoveDurationMs,
-  normalizePlayAnimMode
+  normalizePlayAnimMode,
+  prefersReducedMotion
 } from './play-cutin.mjs';
 import { Battlefield3DModels, Showcase3DModel } from './pokemon3d.mjs';
 import {
@@ -215,7 +224,7 @@ function refreshCatalogAfterRangeFilter(options = {}) {
   uiState.catalog.page = 1;
   syncAllPickerPopovers(options);
   const resEl = document.getElementById('catalog-results');
-  if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+  if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
 }
 
 function applySwissSelectValue(selectId, value) {
@@ -270,8 +279,20 @@ function applySwissSelectValue(selectId, value) {
     uiState.battle.duelDeckBId = value;
   } else if (selectId === 'play-player-deck') {
     uiState.battle.playPlayerDeckId = value;
+    try {
+      const plan = resolvePlayPlan();
+      if (plan?.playerDeck || plan?.aiDeck) {
+        preloadMatchAssets({ playerDeck: plan.playerDeck, aiDeck: plan.aiDeck, cardsById: state.cardsById, spriteMap: state.spriteMap, cobblemonMap: state.cobblemonMap, supporterMap: state.supporterMap });
+      }
+    } catch {}
   } else if (selectId === 'play-ai-deck') {
     uiState.battle.playAiDeckKey = value;
+    try {
+      const plan = resolvePlayPlan();
+      if (plan?.playerDeck || plan?.aiDeck) {
+        preloadMatchAssets({ playerDeck: plan.playerDeck, aiDeck: plan.aiDeck, cardsById: state.cardsById, spriteMap: state.spriteMap, cobblemonMap: state.cobblemonMap, supporterMap: state.supporterMap });
+      }
+    } catch {}
   }
   uiState.openSelect = null;
   renderRoute();
@@ -509,6 +530,70 @@ let battlefieldVfx3dLoading = false;
 let battlefieldVfx3dGen = 0;
 let lastBattlefield3dSession = null;
 let lastBattlefield3dFxId = 0;
+let catalogLookaheadStop = null;
+let lastAnimSession = null;
+let lastAnimTurnKey = '';
+let lastAnimStadiumKey = '';
+let lastAnimPoints = [0, 0];
+let lastAnimEnded = false;
+let lastKoPtBySide = [null, null];
+let activeSlamSlots = [];
+let activePrizePops = [];
+
+const VENUE_WAVE_PALETTES = {
+  swiss: ['#d62828', '#fde047'],
+  park: ['#16a34a', '#fde047'],
+  rock: ['#ff2e63', '#00e5ff'],
+  lab: ['#38bdf8', '#fbbf24'],
+  temple: ['#d97706', '#fef08a'],
+  shore: ['#0284c7', '#bae6fd'],
+  plains: ['#65a30d', '#fef08a'],
+  station: ['#4f46e5', '#38bdf8']
+};
+
+function syncCatalogLookahead() {
+  if (catalogLookaheadStop) {
+    try { catalogLookaheadStop(); } catch {}
+    catalogLookaheadStop = null;
+  }
+  if (currentRoute() !== 'catalog') return;
+  const gridEl = mainEl.querySelector('.card-grid');
+  if (!gridEl) return;
+  try {
+    catalogLookaheadStop = observeCatalogLookahead(gridEl, filterCatalogCards());
+  } catch {
+    catalogLookaheadStop = null;
+  }
+}
+
+function resolveHudPrizeCenter(shell, side) {
+  const s = Number(side) === 1 ? 1 : 0;
+  const el = shell?.querySelector?.(`.ptcgp-prizes.${s === 0 ? 'is-me' : 'is-ai'}`);
+  if (el) {
+    const r = el.getBoundingClientRect();
+    if (r.width > 4 && r.height > 4) {
+      return { x: r.left + r.width * 0.5, y: r.top + r.height * 0.5 };
+    }
+  }
+  const vw = window.innerWidth || 1280;
+  const vh = window.innerHeight || 720;
+  return s === 0 ? { x: vw * 0.22, y: vh * 0.80 } : { x: vw * 0.78, y: vh * 0.14 };
+}
+
+function applyTransientPlayClasses(shell, nowMs) {
+  if (!shell || typeof shell.querySelector !== 'function') return;
+  activeSlamSlots = activeSlamSlots.filter((item) => nowMs < item.untilMs);
+  for (const item of activeSlamSlots) {
+    const el = shell.querySelector(`.ptcgp-socket[data-side="${item.side}"][data-slot="${item.slot}"]`);
+    if (el && !el.classList.contains('is-card-slam')) el.classList.add('is-card-slam');
+  }
+  activePrizePops = activePrizePops.filter((item) => nowMs < item.untilMs);
+  for (const item of activePrizePops) {
+    const cls = item.side === 0 ? 'is-me' : 'is-ai';
+    const pip = shell.querySelector(`.ptcgp-prizes.${cls} .ptcgp-pip:nth-child(${item.idx + 1})`);
+    if (pip && !pip.classList.contains('is-prize-pop')) pip.classList.add('is-prize-pop');
+  }
+}
 let showcase3dModel = null;
 let hud3dObservedShell = null;
 let hud3dResizeObs = null;
@@ -732,6 +817,7 @@ function ensureBattlefieldVfx3d(models) {
       const vfx3d = createVfx3d(THREE);
       battlefieldVfx3d = vfx3d;
       battlefieldVfx3dLoading = false;
+      vfx3d.setAmbientEnabled?.(!prefersReducedMotion() && uiState.battle.playAnimMode !== 'fast');
       models.attachVfx3d?.(vfx3d);
       models.syncPassiveAuras?.(computePassiveAuras(uiState.battle.playSession));
       const shell = document.getElementById('play-arena-shell');
@@ -840,8 +926,10 @@ async function loadSupporterSilhouettes() {
   try {
     const res = await fetch('data/supporter-silhouettes.json');
     const map = res.ok ? await res.json() : {};
+    state.supporterMap = map;
     playCutin.setSupporterMap(map);
   } catch {
+    state.supporterMap = {};
     playCutin.setSupporterMap({});
   }
 }
@@ -1025,11 +1113,45 @@ function syncPlayArena3D() {
     battlefield3dModels.setTheme?.(activeTheme);
   }
   ensureBattlefieldVfx3d(battlefield3dModels);
+  const aModeNow = uiState.battle.playAnimMode || 'anim';
+  const isReducedNow = prefersReducedMotion();
+  const isFastNow = aModeNow === 'fast' || isReducedNow;
+  battlefieldVfx3d?.setAmbientEnabled?.(!isFastNow);
   battlefield3dModels.syncSlots(shell);
   battlefield3dModels.syncPassiveAuras?.(computePassiveAuras(uiState.battle.playSession));
   sync3DUiLayers(shell);
 
   const session = uiState.battle.playSession;
+  const nowPerf = typeof performance !== 'undefined' && performance.now ? performance.now() : Date.now();
+  const globalAnimScale = isFastNow ? 1 : PLAY_ANIM_SCALE;
+  const curStadiumKey = String(session?.stadiumCardId || session?.stadium || '');
+  const curPoints = [Math.max(0, Number(session?.points?.[0]) || 0), Math.max(0, Number(session?.points?.[1]) || 0)];
+  const curTurnKey = `${session?.turn || 0}:${session?.cur ?? 0}`;
+  const isMatchFinished = Boolean(session && (session.phase === 'finished' || session.winner != null));
+
+  if (session !== lastAnimSession) {
+    lastAnimSession = session;
+    lastAnimTurnKey = curTurnKey;
+    lastAnimStadiumKey = curStadiumKey;
+    lastAnimPoints = [...curPoints];
+    lastAnimEnded = isMatchFinished;
+    lastKoPtBySide = [null, null];
+    activeSlamSlots = [];
+    activePrizePops = [];
+  } else if (session) {
+    if ((session.phase === 'player_turn' || session.phase === 'ai_turn') && curTurnKey !== lastAnimTurnKey) {
+      lastAnimTurnKey = curTurnKey;
+      playCutin.showTurnWipe?.(session.turn || 1, session.cur === 0, { animMode: aModeNow, reducedMotion: isReducedNow });
+    }
+    if (curStadiumKey !== lastAnimStadiumKey) {
+      lastAnimStadiumKey = curStadiumKey;
+      if (curStadiumKey && !isFastNow) {
+        const [wMain, wAcc] = VENUE_WAVE_PALETTES[activeTheme] || VENUE_WAVE_PALETTES.swiss;
+        battlefieldVfx3d?.triggerStadiumWave?.(wMain, wAcc, globalAnimScale);
+      }
+    }
+  }
+
   if (session !== lastBattlefield3dSession) {
     lastBattlefield3dSession = session;
     const q = session?.fxQueue || [];
@@ -1068,6 +1190,23 @@ function syncPlayArena3D() {
         if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
           battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0, aMode), ev.targetUid || '', hitDur, aScale);
         }
+        const dmg = Math.max(0, Number(ev.damage) || 0);
+        const rawDef = liveTarget?.card?.cardId ? state.cardsById.get(liveTarget.card.cardId) : liveTarget?.card?.card;
+        const isWeak = Boolean(ev.isWeakness) || (ev.targetSlot === 0 && rawDef?.weakness && String(rawDef.weakness).toLowerCase() === String(ev.energyType || '').toLowerCase());
+        if (dmg >= 90 || isWeak || ev.isKo) {
+          battlefield3dModels?.triggerCameraImpact?.({
+            intensity: ev.isKo ? 1.32 : (dmg >= 120 ? 1.12 : 0.78),
+            dirX: 0,
+            dirY: Number(ev.targetSide) === 1 ? -1 : 1,
+            isKo: Boolean(ev.isKo),
+            isWeakness: isWeak,
+            durationMs: ev.isKo ? 310 : 250,
+            fast: isFastNow
+          });
+          if (dmg >= 120 || ev.isKo) {
+            battlefield3dModels?.triggerHitStop?.(ev.isKo ? 78 : 58, { fast: isFastNow });
+          }
+        }
       } else if (ev.kind === 'ability' && ev.targetSide != null && ev.targetSlot != null && Number(ev.damage) > 0) {
         const atkSide = Number(ev.side ?? 0) === 1 ? 'ai' : 'player';
         const defSide = Number(ev.targetSide) === 1 ? 'ai' : 'player';
@@ -1082,11 +1221,45 @@ function syncPlayArena3D() {
         if (!ev.targetUid || (liveTarget?.occ && liveTarget.card?.uid === ev.targetUid)) {
           battlefield3dModels?.triggerHit?.(defSide, defRole, attackImpactDelay(ev.energyType, ev.damage || 0, aMode), ev.targetUid || '', Math.round(420 * aScale), aScale);
         }
+        const abDmg = Math.max(0, Number(ev.damage) || 0);
+        if (abDmg >= 90 || ev.isKo) {
+          battlefield3dModels?.triggerCameraImpact?.({
+            intensity: ev.isKo ? 1.2 : 0.85,
+            dirX: 0,
+            dirY: Number(ev.targetSide) === 1 ? -1 : 1,
+            isKo: Boolean(ev.isKo),
+            durationMs: 260,
+            fast: isFastNow
+          });
+          if (abDmg >= 120 || ev.isKo) {
+            battlefield3dModels?.triggerHitStop?.(ev.isKo ? 72 : 54, { fast: isFastNow });
+          }
+        }
+      } else if (ev.kind === 'play_basic' || ev.kind === 'evolve') {
+        const sSide = Number(ev.side ?? ev.targetSide ?? 0) === 1 ? 1 : 0;
+        const sSlot = Number(ev.slot ?? ev.targetSlot ?? 0) || 0;
+        activeSlamSlots.push({ side: sSide, slot: sSlot, untilMs: nowPerf + 520 });
+        if (!isFastNow) {
+          const role = sSlot > 0 ? `bench-${sSlot - 1}` : 'active';
+          const wi = battlefield3dModels?.getSlotWorldInfo?.(sSide === 1 ? 'ai' : 'player', role);
+          const rawCard = ev.cardId ? state.cardsById.get(ev.cardId) : null;
+          const et = String(rawCard?.types?.[0] || ev.energyType || 'colorless').toLowerCase();
+          if (wi?.valid) {
+            battlefieldVfx3d?.triggerCardSlamPuff?.({ ...wi, x: wi.screenX, y: wi.screenY, side: sSide, slot: sSlot, role }, et, globalAnimScale);
+          }
+        }
+      } else if (ev.kind === 'trainer' && ev.subType === 'stadium' && !isFastNow) {
+        const [wMain, wAcc] = VENUE_WAVE_PALETTES[activeTheme] || VENUE_WAVE_PALETTES.swiss;
+        battlefieldVfx3d?.triggerStadiumWave?.(wMain, wAcc, globalAnimScale);
       } else if (ev.kind === 'ko') {
         const rawSide = Number(ev.targetSide ?? ev.side ?? 0);
         const rawSlot = Number(ev.targetSlot ?? ev.slot ?? 0) || 0;
         const koSide = rawSide === 0 ? 'player' : 'ai';
         const koRole = rawSlot > 0 ? `bench-${rawSlot - 1}` : 'active';
+        const wi = battlefield3dModels?.getSlotWorldInfo?.(koSide, koRole);
+        if (wi?.valid) {
+          lastKoPtBySide[rawSide] = { x: wi.screenX, y: wi.screenY, bodyHeightPx: wi.bodyHeightPx, side: rawSide, slot: rawSlot };
+        }
         const liveTarget = session.board?.[rawSide]?.[rawSlot];
         const aScale = (uiState.battle.playAnimMode || 'anim') === 'fast' ? 1 : PLAY_ANIM_SCALE;
         if (!liveTarget?.occ || (ev.uid && liveTarget.card?.uid === ev.uid && liveTarget.hp <= 0)) {
@@ -1095,6 +1268,33 @@ function syncPlayArena3D() {
       }
     }
   }
+
+  if (session && session === lastAnimSession) {
+    for (const s of [0, 1]) {
+      if (curPoints[s] > lastAnimPoints[s]) {
+        for (let idx = lastAnimPoints[s]; idx < Math.min(3, curPoints[s]); idx++) {
+          activePrizePops.push({ side: s, idx, untilMs: nowPerf + 720 });
+          if (!isFastNow) {
+            const victim = 1 - s;
+            const foeInfo = battlefield3dModels?.getSlotWorldInfo?.(victim === 1 ? 'ai' : 'player', 'active');
+            const fromPt = lastKoPtBySide[victim] || (foeInfo?.valid
+              ? { x: foeInfo.screenX, y: foeInfo.screenY, bodyHeightPx: foeInfo.bodyHeightPx, side: victim, slot: 0 }
+              : { x: (window.innerWidth || 1280) * 0.5, y: (window.innerHeight || 720) * (victim === 1 ? 0.34 : 0.62), bodyHeightPx: 96, side: victim, slot: 0 });
+            battlefieldVfx3d?.triggerPrizeStream?.(fromPt, resolveHudPrizeCenter(shell, s), s, globalAnimScale);
+          }
+        }
+      }
+    }
+    lastAnimPoints = [...curPoints];
+    if (isMatchFinished && !lastAnimEnded) {
+      lastAnimEnded = true;
+      const outcome = session.winner === 0 ? 'win' : (session.winner === 1 ? 'lose' : 'draw');
+      playCutin.showMatchEndStamp?.(outcome, { animMode: aModeNow, reducedMotion: isReducedNow });
+      if (!isFastNow) battlefieldVfx3d?.triggerVictoryConfetti?.(outcome, globalAnimScale);
+    }
+  }
+
+  applyTransientPlayClasses(shell, nowPerf);
 }
 
 function updateFullscreenButton(enabled) {
@@ -1184,6 +1384,7 @@ function renderRoute(moveFocus = false) {
   if (prevModelsCanvas) reattachLiveModelsCanvas(prevModelsCanvas, document.getElementById('play-arena-shell'));
   bindFoilEffects(mainEl);
   bindCardImageFallback(mainEl);
+  syncCatalogLookahead();
   syncPlayArena3D();
   if (moveFocus) mainEl.focus({ preventScroll: true });
 }
@@ -1227,7 +1428,7 @@ function mutateDraftCard(id, delta) {
   refreshDraftPanels();
   if (currentRoute() === 'catalog') {
     const resEl = document.getElementById('catalog-results');
-    if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+    if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
   }
 }
 
@@ -1552,6 +1753,14 @@ function launchPlayMatchFromStrategy(playerDeck, aiDeck, strategy, overrideFirst
   uiState.battle.playSession.playerBonuses = strategy?.playerBonuses;
   uiState.battle.playSession.aiBonuses = strategy?.aiBonuses;
   playCutin.resetSession(uiState.battle.playSession);
+  preloadMatchAssets({
+    playerDeck,
+    aiDeck,
+    cardsById: state.cardsById,
+    spriteMap: state.spriteMap,
+    cobblemonMap: state.cobblemonMap,
+    supporterMap: state.supporterMap
+  });
   uiState.battle.tab = 'play';
   syncPtCgpFullscreenClass();
   renderRoute();
@@ -1718,7 +1927,7 @@ async function handleAction(el) {
     refreshDraftPanels();
     if (currentRoute() === 'catalog') {
       const resEl = document.getElementById('catalog-results');
-      if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+      if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     }
     showNotice('已清空草稿');
     return;
@@ -1777,7 +1986,7 @@ async function handleAction(el) {
   if (action === 'catalog-page') {
     uiState.catalog.page = Number(el.dataset.page || 1);
     const resEl = document.getElementById('catalog-results');
-    if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+    if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     window.scrollTo({ top: 0, behavior: 'smooth' });
     return;
   }
@@ -1828,7 +2037,7 @@ async function handleAction(el) {
     f.page = 1;
     syncAllPickerPopovers();
     const resEl = document.getElementById('catalog-results');
-    if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+    if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     return;
   }
 
@@ -1838,7 +2047,7 @@ async function handleAction(el) {
     uiState.catalog.page = 1;
     syncAllPickerPopovers();
     const resEl = document.getElementById('catalog-results');
-    if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+    if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     return;
   }
 
@@ -1965,7 +2174,7 @@ async function handleAction(el) {
     });
     await setOwnedBatch(updates);
     const resEl = document.getElementById('catalog-results');
-    if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+    if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     refreshDraftPanels();
     if (dialogEl.open) dialogBodyEl.innerHTML = buildCollectionToolsModal();
     showNotice(`已更新 ${updates.length} 張卡牌持有數量`);
@@ -2044,7 +2253,7 @@ async function handleAction(el) {
     if (valEl) valEl.textContent = String(next);
     if (currentRoute() === 'catalog') {
       const resEl = document.getElementById('catalog-results');
-      if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+      if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     }
     refreshDraftPanels();
     return;
@@ -3679,7 +3888,7 @@ document.addEventListener('input', (e) => {
     clearTimeout(qTimer);
     qTimer = setTimeout(() => {
       const resEl = document.getElementById('catalog-results');
-      if (resEl) resEl.innerHTML = renderCatalogGridHtml();
+      if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
     }, 110);
   } else if (target.id === 'meta-q') {
     uiState.meta.q = target.value;
@@ -3989,6 +4198,8 @@ async function exportJsonFile(filename, jsonText, noticeMessage) {
 
 async function boot() {
   loadArena3DPrefs();
+  registerServiceWorker();
+  observeDecodedImages(document.body);
   bindCardImageFallback(document);
   populateBottomNav();
   setCloudSyncListener(() => updateChrome(currentRoute()));
@@ -3996,8 +4207,9 @@ async function boot() {
     const banner = document.getElementById('fixture-banner');
     if (banner) banner.hidden = false;
   }
-  await Promise.all([loadInitialData(false), loadCobblemonModelMap(), loadSupporterSilhouettes(), loadAbilityVfxMap(), restorePlayStrategies()]);
+  await Promise.all([loadInitialData(false), loadCardAtlas(), loadCobblemonModelMap(), loadSupporterSilhouettes(), loadAbilityVfxMap(), restorePlayStrategies()]);
   renderRoute();
+  preloadTopMetaAssets(state.meta, state.cardsById, state.spriteMap);
   initCloudSessionAndSync()
     .then((sess) => {
       if (sess) {

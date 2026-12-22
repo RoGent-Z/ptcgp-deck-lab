@@ -2498,6 +2498,10 @@ export class Battlefield3DModels {
     this.vfx3d = null;
     this._pendingAuras = null;
     this._lastSlotCoordsMap = {};
+    this.cameraImpact = null;
+    this.hitStopUntilMs = 0;
+    this.hitStopFrozenMs = 0;
+    this._lastCamState = { zoom: 1, kickX: 0, kickY: 0, hitStop: false };
 
     this.destroyed = false;
     this.paused = false;
@@ -3019,6 +3023,61 @@ export class Battlefield3DModels {
     }
   }
 
+  triggerCameraImpact({
+    intensity = 1,
+    dirX = 0,
+    dirY = 0,
+    isKo = false,
+    isWeakness = false,
+    durationMs = 260,
+    fast = false
+  } = {}) {
+    if (this.destroyed || this.reduced || fast) return false;
+    const rawInt = Number(intensity);
+    if (Number.isFinite(rawInt) && rawInt <= 0) return false;
+    const mult = clamp(Number.isFinite(rawInt) ? rawInt : 1, 0.35, 1.8)
+      * (isKo ? 1.35 : 1)
+      * (isWeakness ? 1.18 : 1);
+    const peakZoom = clamp(1 + 0.042 * mult, 1.032, 1.085);
+    let nx = Number(dirX) || 0;
+    let ny = Number(dirY) || 0;
+    const len = Math.hypot(nx, ny);
+    if (len > 1e-4) {
+      nx /= len;
+      ny /= len;
+    } else {
+      nx = 0;
+      ny = 1;
+    }
+    const kickMag = clamp(6.0 * mult, 4.5, 11.5);
+    const dur = clamp(Number(durationMs) || 260, 140, 520);
+    this.cameraImpact = {
+      startMs: nowMs(),
+      durationMs: dur,
+      peakZoom,
+      kickX: nx * kickMag,
+      kickY: ny * kickMag
+    };
+    if (!this.paused) this._scheduleFrame();
+    return { peakZoom, kickX: nx * kickMag, kickY: ny * kickMag, durationMs: dur };
+  }
+
+  triggerHitStop(durationMs = 68, { fast = false } = {}) {
+    if (this.destroyed || this.reduced || fast) return false;
+    const dur = clamp(Number(durationMs) || 68, 25, 100);
+    const now = nowMs();
+    if (this.hitStopUntilMs <= now) {
+      this.hitStopFrozenMs = now;
+    }
+    this.hitStopUntilMs = Math.max(this.hitStopUntilMs, now + dur);
+    if (!this.paused) this._scheduleFrame();
+    return true;
+  }
+
+  getCameraImpactState() {
+    return this._lastCamState;
+  }
+
   _stopLoop() {
     if (this.rafId && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this.rafId);
@@ -3056,8 +3115,46 @@ export class Battlefield3DModels {
     renderer.setScissorTest(true);
 
     const canvasRect = this.canvasEl.getBoundingClientRect();
-    const tSec = tMs * 0.001;
     const isCompactViewport = cssW < 960;
+
+    // Wall-clock guarded hit-stop pauses combat pose clocks cleanly (zero hang possible).
+    let inHitStop = false;
+    if (this.hitStopUntilMs > 0) {
+      if (tMs < this.hitStopUntilMs && (tMs - this.hitStopFrozenMs) < 150) {
+        inHitStop = true;
+      } else {
+        this.hitStopUntilMs = 0;
+      }
+    }
+    const poseMs = inHitStop ? this.hitStopFrozenMs : tMs;
+    const animDt = inHitStop ? 0 : dt;
+    const tSec = poseMs * 0.001;
+
+    // Elastic micro-dolly punch-zoom & directional recoil kick around stadium center.
+    let camZoom = 1;
+    let camKickX = 0;
+    let camKickY = 0;
+    if (this.cameraImpact && !this.reduced) {
+      const ci = this.cameraImpact;
+      const elapsed = tMs - ci.startMs;
+      if (elapsed >= 0 && elapsed < ci.durationMs) {
+        const p = elapsed / ci.durationMs;
+        let env;
+        if (p < 0.16) {
+          env = Math.sin((p / 0.16) * Math.PI * 0.5);
+        } else {
+          const u = (p - 0.16) / 0.84;
+          env = Math.exp(-u * 4.2) * Math.cos(u * Math.PI * 2.2);
+        }
+        camZoom = clamp(1 + (ci.peakZoom - 1) * Math.max(-0.18, env), 0.98, 1.085);
+        const kickDecay = Math.exp(-p * 5.0) * Math.cos(p * Math.PI * 3.0);
+        camKickX = ci.kickX * kickDecay;
+        camKickY = ci.kickY * kickDecay;
+      } else if (elapsed >= ci.durationMs) {
+        this.cameraImpact = null;
+      }
+    }
+    this._lastCamState = { zoom: camZoom, kickX: camKickX, kickY: camKickY, hitStop: inHitStop };
 
     // Sort back-to-front so closer foreground models (Player Active/Bench) draw over distant slots.
     const drawList = [];
@@ -3093,9 +3190,9 @@ export class Battlefield3DModels {
       const cardW = rect.width;
       const cardH = rect.height;
 
-      // Update Cobblemon skeletal animation
+      // Update Cobblemon skeletal animation (frozen cleanly during active hit-stop)
       if (entry.cobblemonAnim) {
-        updateCobblemonAnim(entry.cobblemonAnim, dt, tMs, this.reduced, entry.statuses);
+        updateCobblemonAnim(entry.cobblemonAnim, animDt, poseMs, this.reduced || inHitStop, entry.statuses);
       }
 
       // Status 3D pixel VFX & subtle procedural posture
@@ -3123,7 +3220,7 @@ export class Battlefield3DModels {
       // Attack Lunge (with wind-up -> strike procedural fallback if clip missing)
       if (entry.lungeStartMs > 0) {
         const dur = entry.lungeDurMs || (entry.lungeProcedural ? 440 : 380);
-        const elapsed = tMs - entry.lungeStartMs;
+        const elapsed = poseMs - entry.lungeStartMs;
         if (elapsed >= 0 && elapsed < dur) {
           const p = elapsed / dur;
           const dirZ = isAi ? 1 : -1;
@@ -3159,7 +3256,7 @@ export class Battlefield3DModels {
       let hitFlashFrac = 0;
       if (entry.hitStartMs > 0) {
         const hDur = entry.hitDurMs || 340;
-        const elapsed = tMs - entry.hitStartMs;
+        const elapsed = poseMs - entry.hitStartMs;
         if (elapsed >= 0 && elapsed < hDur) {
           const p = elapsed / hDur;
           const decay = 1 - p;
@@ -3179,7 +3276,7 @@ export class Battlefield3DModels {
 
       // Procedural Faint collapse when no faint clip exists
       if (entry.faintStartMs > 0 && entry.faintProcedural) {
-        const p = clamp((tMs - entry.faintStartMs) / (entry.faintDurMs || 680), 0, 1);
+        const p = clamp((poseMs - entry.faintStartMs) / (entry.faintDurMs || 680), 0, 1);
         const ease = 1 - Math.pow(1 - p, 3);
         rotZ += ease * 1.15;
         rotX += ease * 0.35;
@@ -3259,7 +3356,7 @@ export class Battlefield3DModels {
       let faintDropFrac = 0;
       if (entry.faintStartMs > 0) {
         const fDur = entry.faintDurMs || entry.cobblemonAnim?.faintState?.durationMs || 680;
-        const fp = clamp((tMs - entry.faintStartMs) / Math.max(200, fDur), 0, 1);
+        const fp = clamp((poseMs - entry.faintStartMs) / Math.max(200, fDur), 0, 1);
         faintDropFrac = 1 - Math.pow(1 - fp, 3);
       }
       const activeLiftPx = (baseLiftPx + hoverBobPx) * (1 - faintDropFrac);
@@ -3277,24 +3374,31 @@ export class Battlefield3DModels {
       entry.root.scale.set(1, scaleY, 1);
       entry.root.position.set(clampedPosX, totalLiftWorld, 0);
 
-      // Enclose the entire animated wingspan envelope + flying lift + active lunge/hit offsets.
-      const extraLiftTopPx = Math.max(0, activeLiftPx + lungeHitOffsetY * zoom);
-      const extraDropBotPx = Math.max(0, -lungeHitOffsetY * zoom);
-      const envAboveFeetPx = Math.max(modelPxH, (sp.envMaxY - sp.anchorMinY) * zoom + extraLiftTopPx);
-      const envBelowFeetPx = Math.max(0, (sp.anchorMinY - sp.envMinY) * zoom - activeLiftPx + extraDropBotPx);
-      const halfEnvX = Math.max(
-        cardW * 0.5,
-        (sp.anchorCx - sp.envMinX) * zoom,
-        (sp.envMaxX - sp.anchorCx) * zoom
-      ) + Math.abs(clampedPosX * zoom);
+      const effZoom = zoom * camZoom;
+      const dispCenterX = cssW * 0.5 + (cardCenterX - cssW * 0.5) * camZoom + camKickX;
+      const dispFeetY = cssH * 0.5 + (targetFeetY - cssH * 0.5) * camZoom + camKickY;
+      const dispLiftPx = activeLiftPx * camZoom;
+      const dispModelPxW = w * effZoom;
+      const dispModelPxH = h * effZoom;
 
-      const padX = Math.max(cardW * 0.46, modelPxW * 0.26, 36);
-      const padTop = Math.max(cardH * 0.34, modelPxH * 0.28, 40);
-      const padBottom = Math.max(cardH * 0.30, modelPxH * 0.24, 34);
-      const vpW = Math.ceil(Math.max(cardW, halfEnvX * 2) + padX * 2);
-      const vpH = Math.ceil(Math.max(cardH, envAboveFeetPx + envBelowFeetPx) + padTop + padBottom);
-      const vpLeft = cardCenterX - vpW * 0.5;
-      const vpTop = targetFeetY - envAboveFeetPx - padTop;
+      // Enclose the entire animated wingspan envelope + flying lift + active lunge/hit offsets.
+      const extraLiftTopPx = Math.max(0, dispLiftPx + lungeHitOffsetY * effZoom);
+      const extraDropBotPx = Math.max(0, -lungeHitOffsetY * effZoom);
+      const envAboveFeetPx = Math.max(dispModelPxH, (sp.envMaxY - sp.anchorMinY) * effZoom + extraLiftTopPx);
+      const envBelowFeetPx = Math.max(0, (sp.anchorMinY - sp.envMinY) * effZoom - dispLiftPx + extraDropBotPx);
+      const halfEnvX = Math.max(
+        cardW * 0.5 * camZoom,
+        (sp.anchorCx - sp.envMinX) * effZoom,
+        (sp.envMaxX - sp.anchorCx) * effZoom
+      ) + Math.abs(clampedPosX * effZoom);
+
+      const padX = Math.max(cardW * 0.46 * camZoom, dispModelPxW * 0.26, 36);
+      const padTop = Math.max(cardH * 0.34 * camZoom, dispModelPxH * 0.28, 40);
+      const padBottom = Math.max(cardH * 0.30 * camZoom, dispModelPxH * 0.24, 34);
+      const vpW = Math.ceil(Math.max(cardW * camZoom, halfEnvX * 2) + padX * 2);
+      const vpH = Math.ceil(Math.max(cardH * camZoom, envAboveFeetPx + envBelowFeetPx) + padTop + padBottom);
+      const vpLeft = dispCenterX - vpW * 0.5;
+      const vpTop = dispFeetY - envAboveFeetPx - padTop;
       const vx = vpLeft;
       const vy = cssH - (vpTop + vpH);
 
@@ -3307,10 +3411,10 @@ export class Battlefield3DModels {
       if (sw < 2 || sh < 2) continue;
 
       const cam = this.camera;
-      cam.left = sp.anchorCx - (vpW * 0.5) / zoom;
-      cam.right = sp.anchorCx + (vpW * 0.5) / zoom;
-      cam.top = sp.anchorMinY + (targetFeetY - vpTop) / zoom;
-      cam.bottom = cam.top - vpH / zoom;
+      cam.left = sp.anchorCx - (vpW * 0.5) / effZoom;
+      cam.right = sp.anchorCx + (vpW * 0.5) / effZoom;
+      cam.top = sp.anchorMinY + (dispFeetY - vpTop) / effZoom;
+      cam.bottom = cam.top - vpH / effZoom;
       cam.updateProjectionMatrix();
 
       // Ground shadow stays smoothly anchored on the card plane below; higher flyers cast
@@ -3352,13 +3456,13 @@ export class Battlefield3DModels {
 
       const sideIdx = isAi ? 1 : 0;
       const slotIdx = isActive ? 0 : (Number(String(entry.role || '').replace('bench-', '')) + 1 || 0);
-      const bodyWidthPx = Math.max(12, sp.coreW * zoom);
-      const bodyHeightPx = Math.max(12, (sp.anchorMaxY - sp.anchorMinY) * zoom);
-      const fullWidthPx = Math.max(bodyWidthPx, modelPxW);
-      const fullHeightPx = Math.max(bodyHeightPx, modelPxH);
-      const headTopY = targetFeetY - activeLiftPx - bodyHeightPx + lungeHitOffsetY * zoom;
-      const bodyCenterY = targetFeetY - activeLiftPx - bodyHeightPx * 0.5 + lungeHitOffsetY * zoom;
-      const bodyScreenX = cardCenterX + clampedPosX * zoom;
+      const bodyWidthPx = Math.max(12, sp.coreW * effZoom);
+      const bodyHeightPx = Math.max(12, (sp.anchorMaxY - sp.anchorMinY) * effZoom);
+      const fullWidthPx = Math.max(bodyWidthPx, dispModelPxW);
+      const fullHeightPx = Math.max(bodyHeightPx, dispModelPxH);
+      const headTopY = dispFeetY - dispLiftPx - bodyHeightPx + lungeHitOffsetY * effZoom;
+      const bodyCenterY = dispFeetY - dispLiftPx - bodyHeightPx * 0.5 + lungeHitOffsetY * effZoom;
+      const bodyScreenX = dispCenterX + clampedPosX * effZoom;
       const radiusPx = Math.max(10, Math.max(bodyWidthPx, bodyHeightPx) * 0.5);
       const mouthOffsetY = isAi ? -bodyHeightPx * 0.10 : -bodyHeightPx * 0.24;
       const rawH = Number.isFinite(entry.heightM) ? entry.heightM : 1.2;
@@ -3367,19 +3471,19 @@ export class Battlefield3DModels {
         valid: true,
         screenX: bodyScreenX,
         screenY: bodyCenterY,
-        widthPx: Math.max(24, modelPxW),
-        heightPx: Math.max(24, modelPxH),
+        widthPx: Math.max(24, dispModelPxW),
+        heightPx: Math.max(24, dispModelPxH),
         bodyWidthPx,
         bodyHeightPx,
         fullWidthPx,
         fullHeightPx,
         headTopY,
-        feetY: targetFeetY,
+        feetY: dispFeetY,
         radiusPx,
         mouthOffsetX: 0,
         mouthOffsetY,
         aspect: bodyWidthPx / Math.max(1, bodyHeightPx),
-        liftPx: activeLiftPx,
+        liftPx: dispLiftPx,
         isFlying,
         slug: entry.slug || '',
         heightM: rawH,
@@ -3432,6 +3536,10 @@ export class Battlefield3DModels {
     }
     this._pendingAuras = null;
     this._lastSlotCoordsMap = {};
+    this.cameraImpact = null;
+    this.hitStopUntilMs = 0;
+    this.hitStopFrozenMs = 0;
+    this._lastCamState = { zoom: 1, kickX: 0, kickY: 0, hitStop: false };
 
     for (const entry of this.slots.values()) {
       this._disposeSlotEntry(entry);
