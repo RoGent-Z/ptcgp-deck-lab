@@ -1,6 +1,7 @@
 import { resolveVenue, venueAir, venueMark, venuePreview } from './venues.mjs';
 import {
   ATTACK_DAMAGE_SPECIAL_GROUPS,
+  buildCardEffectIndex,
   deckFingerprint,
   DEEP_EXPLORE_GAMES,
   DEEP_GAMES_PER_OPPONENT,
@@ -43,7 +44,7 @@ import {
   STAGE_LABELS,
   TRAINER_LABELS
 } from './cardface.mjs';
-import { findVariantsForCard, foldText, state } from './data.mjs';
+import { findExactEffectVariants, findSameNameDifferentEffectCards, findVariantsForCard, foldText, state } from './data.mjs';
 import { icon } from './icons.mjs';
 import { getCoinBannerDurationMs } from './play-cutin.mjs';
 import {
@@ -416,6 +417,13 @@ export function renderHome() {
 }
 
 // 右側草稿面板（桌面側欄 & 手機抽屜共用）
+function getEffectIndex() {
+  if (!state.effectIndex || state.effectIndex.sourceCards !== state.cards) {
+    state.effectIndex = buildCardEffectIndex(state.cards);
+  }
+  return state.effectIndex;
+}
+
 export function renderDraftPanel() {
   const draft = state.draft || { name: '未命名牌組', cards: [], energy: [] };
   const total = deckTotalCount(draft);
@@ -435,6 +443,10 @@ export function renderDraftPanel() {
     const missHtml = state.showMissingBadges && ownInfo && ownInfo.missing > 0
       ? `<span class="miss-pill ${ownInfo.ownedForSlot === 0 ? 'is-none' : 'is-short'}">${ownInfo.ownedForSlot === 0 ? '未持有' : `缺 ${ownInfo.missing}`}</span>`
       : '';
+    const exactVars = card ? findExactEffectVariants(card) : [];
+    const swapBtnHtml = exactVars.length > 1
+      ? `<button class="draft-swap-btn" type="button" data-action="pick-card-variant" data-id="${esc(item.id)}" data-mode="swap-draft" title="切換同效果版本">換版</button>`
+      : '';
     rowsHtml += `
       <li class="draft-row" draggable="true" data-id="${esc(item.id)}">
         <span class="draft-bar" style="background:${color}"></span>
@@ -446,6 +458,7 @@ export function renderDraftPanel() {
           <span class="draft-card-name">${esc(card?.name || item.id)}</span>
           <small class="draft-card-id">${esc(item.id)}${missHtml}</small>
         </button>
+        ${swapBtnHtml}
         <div class="draft-stepper">
           <button type="button" data-action="remove-card" data-id="${esc(item.id)}" aria-label="減少 ${esc(card?.name || item.id)}">−</button>
           <span class="draft-qty">${item.count}</span>
@@ -503,7 +516,11 @@ export function renderDraftPanel() {
 export function filterCatalogCards() {
   const f = uiState.catalog;
   const qFold = foldText(f.q);
+  const effIdx = getEffectIndex();
+  const dedupeBase = !f.set && !f.rarity;
   return state.cards.filter((c) => {
+    if (effIdx.foilIds.has(c.id)) return false;
+    if (dedupeBase && !effIdx.baseIdSet.has(c.id)) return false;
     if (f.set && c.set !== f.set) return false;
     if (f.kind && c.type !== f.kind) return false;
     if (f.subtype && (c.type !== 'trainer' || String(c.subtype || '').toLowerCase() !== f.subtype)) return false;
@@ -521,12 +538,21 @@ export function filterCatalogCards() {
       }
     }
     if (f.owned) {
-      const cnt = Number(state.collection?.[c.id] || 0);
+      const cnt = dedupeBase
+        ? effIdx.exactVariantsOf(c).reduce((sum, v) => sum + Number(state.collection?.[v.id] || 0), 0)
+        : Number(state.collection?.[c.id] || 0);
       if (f.owned === 'missing' && cnt !== 0) return false;
       if (f.owned === 'short' && cnt >= 2) return false;
       if (f.owned === 'owned' && cnt <= 0) return false;
     }
-    if (qFold && !c._search.includes(qFold)) return false;
+    if (qFold) {
+      const hitSelf = (c._search || '').includes(qFold);
+      if (!hitSelf) {
+        if (!dedupeBase) return false;
+        const hitReprint = effIdx.exactVariantsOf(c).some((v) => (v._search || '').includes(qFold));
+        if (!hitReprint) return false;
+      }
+    }
     return true;
   });
 }
@@ -847,6 +873,19 @@ export function renderCatalogGridHtml() {
   const start = (f.page - 1) * f.perPage;
   const slice = filtered.slice(start, start + f.perPage);
   const inDeckMap = getCardMapCount(state.draft);
+  const effIdx = getEffectIndex();
+  const dedupeBase = !f.set && !f.rarity;
+  const inDeckByKey = new Map();
+  const activeCardByKey = new Map();
+  if (dedupeBase) {
+    for (const entry of (state.draft?.cards || [])) {
+      const dc = state.cardsById.get(entry.id);
+      if (!dc) continue;
+      const ek = effIdx.keyOf(dc);
+      inDeckByKey.set(ek, (inDeckByKey.get(ek) || 0) + Number(entry.count || 0));
+      if (!activeCardByKey.has(ek) && !effIdx.foilIds.has(dc.id)) activeCardByKey.set(ek, dc);
+    }
+  }
 
   if (slice.length === 0) {
     return `<div class="empty-box is-dashed">
@@ -865,13 +904,23 @@ export function renderCatalogGridHtml() {
       </div>
     </div>
     <div class="card-grid">
-      ${slice.map((c) => renderCardFace(c, {
-        showDeckAction: true,
-        useAtlas: true,
-        inDeckCount: inDeckMap.get(c.id) || 0,
-        ownedCount: state.collection?.[c.id] || 0,
-        showMissing: state.showMissingBadges
-      })).join('')}
+      ${slice.map((c) => {
+        const ek = effIdx.keyOf(c);
+        const exactVars = effIdx.exactVariantsOf(c);
+        const displayCard = (dedupeBase && activeCardByKey.get(ek)) || c;
+        const inDeckCount = dedupeBase ? (inDeckByKey.get(ek) || 0) : (inDeckMap.get(c.id) || 0);
+        const ownedCount = dedupeBase
+          ? exactVars.reduce((sum, v) => sum + Number(state.collection?.[v.id] || 0), 0)
+          : (state.collection?.[c.id] || 0);
+        return renderCardFace(displayCard, {
+          showDeckAction: true,
+          useAtlas: true,
+          inDeckCount,
+          variantCount: exactVars.length,
+          ownedCount,
+          showMissing: state.showMissingBadges
+        });
+      }).join('')}
     </div>
     <div class="pager">
       <button class="btn btn-outline" type="button" data-action="catalog-page" data-page="${f.page - 1}" ${f.page <= 1 ? 'disabled' : ''}>上一頁</button>
@@ -3002,9 +3051,55 @@ export function renderSources() {
   `;
 }
 
+export function buildVariantPickerModal(card, mode = 'add') {
+  const effIdx = getEffectIndex();
+  const variants = findExactEffectVariants(card);
+  const ek = effIdx.keyOf(card);
+  const draftEntry = (state.draft?.cards || []).find((entry) => effIdx.keyOf(entry.id) === ek) || null;
+  const currentId = mode === 'swap-draft' ? card.id : (draftEntry?.id || card.id);
+  const hasInDraft = Boolean(draftEntry);
+
+  const cardsHtml = variants.map((v) => {
+    const isCur = v.id === currentId && (hasInDraft || mode === 'swap-draft');
+    const owned = Number(state.collection?.[v.id] || 0);
+    const btnLabel = isCur ? '目前版本' : (hasInDraft ? '換成這張' : '+ 加入草稿');
+    return `
+      <div class="variant-card ${isCur ? 'is-current' : ''}">
+        <button class="variant-card-preview" type="button" data-action="inspect-card" data-id="${esc(v.id)}" aria-label="檢視 ${esc(v.id)}">
+          ${renderCardImgTag(v, 'variant-card-thumb', { eager: true })}
+        </button>
+        <div class="variant-card-meta">
+          <strong>${esc(v.id)}</strong>
+          <span>${esc(v.rarity || '—')} · ${esc(v.setName || v.set)}</span>
+          ${state.showMissingBadges ? `<span class="variant-card-own ${owned > 0 ? 'is-owned' : 'is-missing'}">${owned > 0 ? `持有 ×${owned}` : '未持有'}</span>` : ''}
+        </div>
+        <button
+          class="btn ${isCur ? 'btn-outline' : 'btn-primary'} variant-card-act"
+          type="button"
+          data-action="choose-card-variant"
+          data-from-id="${esc(hasInDraft ? (draftEntry?.id || card.id) : card.id)}"
+          data-to-id="${esc(v.id)}"
+          data-mode="${esc(hasInDraft ? 'swap-draft' : mode)}"
+          ${isCur ? 'disabled' : ''}
+        >${btnLabel}</button>
+      </div>
+    `;
+  }).join('');
+
+  return `
+    <div class="variant-picker-wrap">
+      <div class="variant-grid">${cardsHtml}</div>
+    </div>
+  `;
+}
+
 // 弹窗内容：单卡详情
 export function buildCardDetailModal(card) {
-  const variants = findVariantsForCard(card);
+  const effIdx = getEffectIndex();
+  const exactVariants = findExactEffectVariants(card);
+  const sameNameDiff = findSameNameDifferentEffectCards(card);
+  const ek = effIdx.keyOf(card);
+  const draftEntry = (state.draft?.cards || []).find((entry) => effIdx.keyOf(entry.id) === ek) || null;
   const owned = state.collection[card.id] || 0;
   const pokeCats = card.type === 'pokemon'
     ? (card._pokeCats || getPokemonCategories(card))
@@ -3067,11 +3162,44 @@ export function buildCardDetailModal(card) {
             <button type="button" data-action="own-delta" data-id="${esc(card.id)}" data-delta="1">+</button>
           </div>
         </div>
-        ${variants.length ? `
+        ${exactVariants.length > 1 ? `
           <div class="detail-section">
-            <strong>同卡異畫 / 再錄版本（共用同名 2 張上限）</strong>
+            <strong>完全相同效果 · 切換版本（${exactVariants.length}）</strong>
+            <div class="variant-grid is-inline">
+              ${exactVariants.map((v) => {
+                const isSelf = v.id === card.id;
+                const isInDraft = draftEntry?.id === v.id;
+                const vOwned = Number(state.collection?.[v.id] || 0);
+                return `
+                  <div class="variant-card is-compact ${isSelf ? 'is-current' : ''}">
+                    <button class="variant-card-preview" type="button" data-action="inspect-card" data-id="${esc(v.id)}" aria-label="檢視 ${esc(v.id)}">
+                      ${renderCardImgTag(v, 'variant-card-thumb', { eager: true })}
+                    </button>
+                    <div class="variant-card-meta">
+                      <strong>${esc(v.id)}</strong>
+                      <span>${esc(v.rarity || '—')}</span>
+                      ${state.showMissingBadges ? `<span class="variant-card-own ${vOwned > 0 ? 'is-owned' : 'is-missing'}">${vOwned > 0 ? `×${vOwned}` : '0'}</span>` : ''}
+                    </div>
+                    <button
+                      class="btn ${isInDraft ? 'btn-outline' : 'btn-primary'} variant-card-act"
+                      type="button"
+                      data-action="choose-card-variant"
+                      data-from-id="${esc(draftEntry?.id || card.id)}"
+                      data-to-id="${esc(v.id)}"
+                      data-mode="${esc(draftEntry ? 'swap-draft' : 'add')}"
+                      data-keep-modal="1"
+                      ${isInDraft ? 'disabled' : ''}
+                    >${isInDraft ? '草稿中' : (draftEntry ? '換入' : '+ 加入')}</button>
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>` : ''}
+        ${sameNameDiff.length ? `
+          <div class="detail-section variant-diff-section">
+            <strong>同名不同效果（共用同名 2 張上限）</strong>
             <div class="variant-chips">
-              ${variants.map((v) => `<button class="mini" type="button" data-action="inspect-card" data-id="${esc(v.id)}">${esc(v.id)} (${esc(v.rarity || '')})</button>`).join('')}
+              ${sameNameDiff.map((v) => `<button class="mini" type="button" data-action="inspect-card" data-id="${esc(v.id)}">${esc(v.id)} · ${esc(v.hp ? `HP ${v.hp}` : (v.subtype || ''))}${v.abilities?.[0]?.name ? ` · ${esc(v.abilities[0].name)}` : ''}</button>`).join('')}
             </div>
           </div>` : ''}
         <div class="actions block-gap">

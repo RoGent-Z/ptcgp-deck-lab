@@ -451,14 +451,15 @@ export function renderCardFace(card, opts = {}) {
             <div class="cf-foot">
               <span class="cf-id">${esc(card.id)}</span>
               ${badges.join('')}
-              <span class="cf-rarity">${esc(card.rarity || '')}</span>
+              ${(opts.showDeckAction && (opts.variantCount || 1) > 1) ? '' : `<span class="cf-rarity">${esc(card.rarity || '')}</span>`}
             </div>
           </div>`}
       </button>
       ${opts.showDeckAction ? `
         <div class="cf-bar">
-          ${inDeck > 0 ? `<span class="cf-indeck">組內 ×${inDeck}</span>` : '<span class="cf-bar-hint">加入草稿</span>'}
+          ${inDeck > 0 ? `<span class="cf-indeck">組內 ×${inDeck}</span>` : ((opts.variantCount || 1) > 1 ? `<button class="cf-ver-btn" type="button" data-action="pick-card-variant" data-id="${esc(card.id)}" title="切換同效果版本">${esc(card.rarity || '')} · ${opts.variantCount}版 ▾</button>` : '<span class="cf-bar-hint">加入草稿</span>')}
           <div class="cf-actions">
+            ${(inDeck > 0 && (opts.variantCount || 1) > 1) ? `<button class="cf-ver-btn is-compact" type="button" data-action="pick-card-variant" data-id="${esc(card.id)}" data-mode="swap-draft" title="切換同效果版本">換版</button>` : ''}
             ${inDeck > 0 ? `<button class="cf-step" type="button" data-action="remove-card" data-id="${esc(card.id)}" aria-label="從牌組減少 ${esc(card.name)}">−</button>` : ''}
             <button class="cf-step is-add" type="button" data-action="add-card" data-id="${esc(card.id)}" aria-label="將 ${esc(card.name)} 加入牌組">+</button>
           </div>

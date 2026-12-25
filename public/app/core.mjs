@@ -3284,5 +3284,171 @@ export function buildLegalReplacementCandidates({
   };
 }
 
+const CANONICAL_SET_ORDER = [
+  'A1', 'A1a', 'A2', 'A2a', 'A2b', 'A3', 'A3a', 'A3b', 'A4', 'A4a', 'A4b', 'P-A',
+  'B1', 'B1a', 'B2', 'B2a', 'B2b', 'B3', 'B3a', 'B3b', 'B4', 'B4a', 'B4b', 'P-B',
+  'SP1', 'C1', 'C2', 'P-C'
+];
+const SET_ORDER_INDEX = new Map(CANONICAL_SET_ORDER.map((id, idx) => [id, idx]));
+const DELUXE_PARALLEL_FOIL_SETS = new Set(['A4b', 'B4b']);
+const RARITY_RANK_MAP = new Map([
+  ['◊', 1], ['◇', 1],
+  ['◊◊', 2], ['◇◇', 2],
+  ['◊◊◊', 3], ['◇◇◊', 3],
+  ['◊◊◊◊', 4], ['◇◇◊◊', 4],
+  ['AN', 5],
+  ['PROMO', 6],
+  ['☆', 7],
+  ['☆☆', 8],
+  ['☆☆☆', 9],
+  ['✦', 10],
+  ['✦✦', 11],
+  ['♛', 12]
+]);
+
+function normEffectText(val) {
+  return String(val || '').replace(/\s+/g, ' ').trim();
+}
+
+export function getCardLimitKey(card) {
+  if (!card) return '';
+  return normEffectText(card.limitName || card.nameEn || card.name).toLowerCase();
+}
+
+export function computeCardEffectKey(card) {
+  if (!card) return '';
+  const types = Array.isArray(card.types)
+    ? [...card.types].map((t) => String(t || '').toLowerCase().trim()).sort()
+    : [];
+  const abilities = Array.isArray(card.abilities)
+    ? card.abilities.map((a) => [normEffectText(a?.name), normEffectText(a?.effect)])
+    : [];
+  const attacks = Array.isArray(card.attacks)
+    ? card.attacks.map((a) => [
+        normEffectText(a?.name),
+        Array.isArray(a?.cost) ? a.cost.map((x) => String(x || '').toLowerCase().trim()) : [],
+        normEffectText(a?.damage),
+        normEffectText(a?.effect)
+      ])
+    : [];
+  return JSON.stringify([
+    getCardLimitKey(card),
+    normEffectText(card.name),
+    String(card.type || '').toLowerCase(),
+    String(card.subtype || '').toLowerCase(),
+    card.stage ?? '',
+    types,
+    card.hp ?? '',
+    String(card.weakness || '').toLowerCase(),
+    card.retreat ?? '',
+    normEffectText(card.evolvesFrom).toLowerCase(),
+    abilities,
+    attacks,
+    normEffectText(card.effect)
+  ]);
+}
+
+export function getCardRarityRank(card) {
+  const r = String(card?.rarity || '').trim();
+  if (RARITY_RANK_MAP.has(r)) return RARITY_RANK_MAP.get(r);
+  if (String(card?.rarityCode || '').toUpperCase() === 'PROMO') return 6;
+  return 99;
+}
+
+function compareCardsBasicFirst(a, b) {
+  const rDiff = getCardRarityRank(a) - getCardRarityRank(b);
+  if (rDiff !== 0) return rDiff;
+  const sA = SET_ORDER_INDEX.has(a?.set) ? SET_ORDER_INDEX.get(a.set) : 999;
+  const sB = SET_ORDER_INDEX.has(b?.set) ? SET_ORDER_INDEX.get(b.set) : 999;
+  if (sA !== sB) return sA - sB;
+  const nDiff = (Number(a?.number) || 0) - (Number(b?.number) || 0);
+  if (nDiff !== 0) return nDiff;
+  return String(a?.id || '').localeCompare(String(b?.id || ''));
+}
+
+export function getDeluxeParallelFoilIds(cards) {
+  const foilIds = new Set();
+  if (!Array.isArray(cards)) return foilIds;
+  const buckets = new Map();
+  for (const c of cards) {
+    if (!c || !DELUXE_PARALLEL_FOIL_SETS.has(c.set)) continue;
+    const key = `${c.set}|${computeCardEffectKey(c)}|${String(c.rarity || '').trim()}`;
+    let list = buckets.get(key);
+    if (!list) {
+      list = [];
+      buckets.set(key, list);
+    }
+    list.push(c);
+  }
+  for (const list of buckets.values()) {
+    if (list.length < 2) continue;
+    list.sort((a, b) => (Number(a.number) || 0) - (Number(b.number) || 0));
+    for (let i = 1; i < list.length; i++) foilIds.add(list[i].id);
+  }
+  return foilIds;
+}
+
+export function buildCardEffectIndex(cards) {
+  const sourceCards = Array.isArray(cards) ? cards : [];
+  const foilIds = getDeluxeParallelFoilIds(sourceCards);
+  const keyById = new Map();
+  const groupsByKey = new Map();
+  const groupsByLimitName = new Map();
+
+  for (const c of sourceCards) {
+    if (!c) continue;
+    const ek = computeCardEffectKey(c);
+    keyById.set(c.id, ek);
+    if (foilIds.has(c.id)) continue;
+    let group = groupsByKey.get(ek);
+    if (!group) {
+      group = [];
+      groupsByKey.set(ek, group);
+    }
+    group.push(c);
+  }
+
+  const baseCardByKey = new Map();
+  const baseIdSet = new Set();
+  for (const [ek, group] of groupsByKey.entries()) {
+    group.sort(compareCardsBasicFirst);
+    const base = group[0];
+    baseCardByKey.set(ek, base);
+    baseIdSet.add(base.id);
+    const ln = getCardLimitKey(base);
+    let lnList = groupsByLimitName.get(ln);
+    if (!lnList) {
+      lnList = [];
+      groupsByLimitName.set(ln, lnList);
+    }
+    lnList.push(base);
+  }
+
+  return {
+    sourceCards,
+    foilIds,
+    groupsByKey,
+    baseCardByKey,
+    baseIdSet,
+    keyOf(cardOrId) {
+      if (!cardOrId) return '';
+      if (typeof cardOrId === 'string') return keyById.get(cardOrId) || '';
+      return keyById.get(cardOrId.id) || computeCardEffectKey(cardOrId);
+    },
+    exactVariantsOf(card) {
+      if (!card) return [];
+      const ek = keyById.get(card.id) || computeCardEffectKey(card);
+      return groupsByKey.get(ek) || (foilIds.has(card.id) ? [] : [card]);
+    },
+    sameNameDiffEffectOf(card) {
+      if (!card) return [];
+      const ek = keyById.get(card.id) || computeCardEffectKey(card);
+      const ln = getCardLimitKey(card);
+      return (groupsByLimitName.get(ln) || []).filter((base) => keyById.get(base.id) !== ek);
+    }
+  };
+}
+
+
 
 

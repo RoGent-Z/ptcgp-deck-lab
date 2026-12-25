@@ -7,7 +7,7 @@ import {
   mergeVaultSnapshots,
   pushRemoteVault
 } from './cloud.mjs';
-import { getPokemonAttackDamageProfiles, getPokemonCategories, getPokemonCategorySearchTerms, normalizeFeaturedPokemon, normalizeSearch, parsePairwiseBinary, readDeckFile, setCardMechanicsDb } from './core.mjs';
+import { buildCardEffectIndex, getPokemonAttackDamageProfiles, getPokemonCategories, getPokemonCategorySearchTerms, normalizeFeaturedPokemon, normalizeSearch, parsePairwiseBinary, readDeckFile, setCardMechanicsDb } from './core.mjs';
 import { all, get, put, remove } from './storage.mjs';
 
 export const isFixtureMode = () => (typeof location !== 'undefined' ? new URLSearchParams(location.search).get('fixture') === '1' : false);
@@ -18,6 +18,7 @@ export const state = {
   metaFullLoaded: false,
   cards: [],
   cardsById: new Map(),
+  effectIndex: null,
   cardsMissing: false,
   catalog: null,
   foldMap: {},
@@ -247,6 +248,7 @@ export async function loadInitialData(forceRefresh = false) {
 
   indexCards(state.cards, state.foldMap);
   state.cardsById = new Map(state.cards.map((c) => [c.id, c]));
+  state.effectIndex = buildCardEffectIndex(state.cards);
   indexMetaEntries(state.meta, state.foldMap);
 
   await loadLocalStore();
@@ -701,8 +703,24 @@ export function freshnessStatus() {
   };
 }
 
+function getStateEffectIndex() {
+  if (!state.effectIndex || state.effectIndex.sourceCards !== state.cards) {
+    state.effectIndex = buildCardEffectIndex(state.cards);
+  }
+  return state.effectIndex;
+}
+
+export function findExactEffectVariants(card) {
+  if (!card) return [];
+  return getStateEffectIndex().exactVariantsOf(card);
+}
+
+export function findSameNameDifferentEffectCards(card) {
+  if (!card) return [];
+  return getStateEffectIndex().sameNameDiffEffectOf(card);
+}
+
 export function findVariantsForCard(card) {
   if (!card) return [];
-  const key = card.limitName || card.nameEn || card.name;
-  return state.cards.filter((c) => (c.limitName || c.nameEn || c.name) === key && c.id !== card.id);
+  return findExactEffectVariants(card).filter((c) => c.id !== card.id);
 }

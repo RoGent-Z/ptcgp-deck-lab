@@ -131,6 +131,7 @@ import {
   buildPlayDiscardModal,
   buildQrExportModal,
   buildQrImportModal,
+  buildVariantPickerModal,
   filterCatalogCards,
   renderBattle,
   renderCatalog,
@@ -1700,7 +1701,11 @@ function populateBottomNav() {
 
 function mutateDraftCard(id, delta) {
   const draft = state.draft || { id: crypto.randomUUID(), name: '未命名牌組', cards: [], energy: [], customOrder: false };
-  const idx = draft.cards.findIndex((c) => c.id === id);
+  let idx = draft.cards.findIndex((c) => c.id === id);
+  if (idx < 0 && state.effectIndex) {
+    const targetEk = state.effectIndex.keyOf(id);
+    if (targetEk) idx = draft.cards.findIndex((c) => state.effectIndex.keyOf(c.id) === targetEk);
+  }
   if (idx >= 0) {
     draft.cards[idx].count += delta;
     if (draft.cards[idx].count <= 0) draft.cards.splice(idx, 1);
@@ -2335,6 +2340,54 @@ async function handleAction(el) {
 
   if (action === 'add-card') { mutateDraftCard(id, 1); return; }
   if (action === 'remove-card') { mutateDraftCard(id, -1); return; }
+
+  if (action === 'pick-card-variant') {
+    const card = state.cardsById.get(id);
+    if (!card) return;
+    const mode = el.dataset.mode === 'swap-draft' ? 'swap-draft' : 'add';
+    activeModalCardId = card.id;
+    openModal(`${card.name} · 切換版本`, buildVariantPickerModal(card, mode), { wide: true });
+    return;
+  }
+
+  if (action === 'choose-card-variant') {
+    const toId = el.dataset.toId;
+    const fromId = el.dataset.fromId || '';
+    const keepModal = el.dataset.keepModal === '1';
+    const targetCard = toId ? state.cardsById.get(toId) : null;
+    if (!targetCard) return;
+    const draft = state.draft || { id: crypto.randomUUID(), name: '未命名牌組', cards: [], energy: [], customOrder: false };
+    const effIdx = state.effectIndex;
+    const targetEk = effIdx?.keyOf(targetCard);
+    const matchingIdxs = [];
+    draft.cards.forEach((entry, i) => {
+      if (entry.id === fromId || (targetEk && effIdx?.keyOf(entry.id) === targetEk)) matchingIdxs.push(i);
+    });
+    if (matchingIdxs.length > 0) {
+      const firstIdx = matchingIdxs[0];
+      const mergedCount = Math.min(2, matchingIdxs.reduce((s, i) => s + Number(draft.cards[i].count || 0), 0));
+      draft.cards[firstIdx] = { ...draft.cards[firstIdx], id: toId, count: mergedCount };
+      for (let k = matchingIdxs.length - 1; k >= 1; k--) draft.cards.splice(matchingIdxs[k], 1);
+      await saveDraft(draft);
+      refreshDraftPanels();
+      if (currentRoute() === 'catalog') {
+        const resEl = document.getElementById('catalog-results');
+        if (resEl) { resEl.innerHTML = renderCatalogGridHtml(); syncCatalogLookahead(); }
+      }
+      showNotice(`已切換為「${targetCard.name} · ${toId}」`);
+    } else {
+      mutateDraftCard(toId, 1);
+      showNotice(`已加入「${targetCard.name} · ${toId}」`);
+    }
+    if (keepModal) {
+      const curCard = state.cardsById.get(activeModalCardId || toId) || targetCard;
+      openModal(`${curCard.name} · ${curCard.id}`, buildCardDetailModal(curCard));
+      mountShowcase3DModel(curCard);
+    } else if (dialogEl.open) {
+      dialogEl.close();
+    }
+    return;
+  }
 
   if (action === 'move-draft-card') {
     const dir = Number(el.dataset.dir || 0);
