@@ -3604,6 +3604,43 @@ body.is-ptcgp-fullscreen .route-stage {
   background: #f4f4f2;
   display: block;
 }
+.ptcgp-choice-card.is-rare-candy {
+  width: min(440px, 96%);
+}
+.ptcgp-choice-card .actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.ptcgp-choice-card .btn-outline {
+  border-radius: 0;
+  border: 2px solid #141414;
+  background: #ffffff;
+  color: #141414;
+  font-weight: 800;
+  padding: 6px 14px;
+  font-size: 0.78rem;
+  box-shadow: inset -2px -2px 0 #d2d2cc, inset 2px 2px 0 #ffffff, 3px 3px 0 #141414;
+}
+.ptcgp-choice-card .btn-outline:hover:not(:disabled) {
+  background: #141414;
+  color: #ffffff;
+  box-shadow: inset -2px -2px 0 #000000, inset 2px 2px 0 #2e2e2a, 3px 3px 0 #d62828;
+}
+.ptcgp-choice-btn.has-thumb.is-rare-candy {
+  width: 124px;
+}
+.ptcgp-choice-sub {
+  font-size: 0.64rem;
+  font-weight: 800;
+  color: #64748b;
+  letter-spacing: 0.04em;
+}
+.ptcgp-choice-btn.has-thumb.is-rare-candy:hover .ptcgp-choice-sub,
+.ptcgp-choice-btn.has-thumb.is-rare-candy:focus-visible .ptcgp-choice-sub {
+  color: #cbd5e1;
+}
 .ptcgp-choice-coins {
   padding: 8px;
   border-radius: 0;
@@ -6463,11 +6500,17 @@ body.is-ptcgp-3d:not(.is-ptcgp-mobile-play) .play-arena.is-arena-3d .play-notice
   position: relative;
   overflow: hidden;
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 6px;
   min-height: 64px;
   padding: 6px;
   align-content: center;
   background: #ffffff;
+  box-sizing: border-box;
+}
+.play-notice-body > * {
+  min-width: 0;
+  max-width: 100%;
   box-sizing: border-box;
 }
 body:not(.is-ptcgp-mobile-play) .play-notice-slot.is-idle {
@@ -6520,6 +6563,8 @@ body:not(.is-ptcgp-mobile-play) .play-notice-slot.is-idle .play-notice-body {
   transform: none !important;
   width: 100% !important;
   max-width: 100% !important;
+  min-width: 0;
+  box-sizing: border-box;
   box-shadow: none;
   border-width: 1.5px;
 }
@@ -6528,6 +6573,18 @@ body:not(.is-ptcgp-mobile-play) .play-notice-slot.is-idle .play-notice-body {
   font-size: 0.73rem;
   box-shadow: none;
   border-width: 1.5px;
+  min-width: 0;
+  max-width: 100%;
+  box-sizing: border-box;
+}
+.play-notice-body .ptcgp-mat-overlay.is-banner strong,
+.play-notice-body .ptcgp-mat-overlay.is-banner .actions,
+.play-notice-body .ptcgp-mat-overlay.is-banner .btn {
+  min-width: 0;
+  max-width: 100%;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  box-sizing: border-box;
 }
 
 .play-arena[data-anim-mode="anim"] { --play-anim-scale: 1.667; }

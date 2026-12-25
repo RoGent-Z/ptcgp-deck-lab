@@ -848,7 +848,11 @@ fn sync_team_hp(board: &mut [[Slot; 4]; 2], p: usize, stadium: u8, turn: u8) {
         tgt_max += tool_hp_bonus(board[p][s].tool, &c) + tool_hp_bonus(board[p][s].tool2, &c);
         if c.has_type(0) { tgt_max += lilli_cnt * 20; }
         if ab_active(board, p, s, stadium, turn) && c.ab_op == 18 && c.ab_val == 99 {
-            let cnt = if c.ab_trn_etype < 8 { e_cnt(board[p][s].e_pack, c.ab_trn_etype as u32) } else { board[p][s].energy as i32 };
+            let cnt = if c.ab_trn_etype < 8 {
+                eff_typed_energy(board, p, s, c.ab_trn_etype as u32, stadium, turn)
+            } else {
+                eff_energy(board, p, s, stadium, turn)
+            };
             tgt_max += (cnt as i16) * 30;
         }
         let old_max = board[p][s].max_hp;
@@ -5183,6 +5187,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 5 => {
                     energy_attached = true;
                     slot_add_e(&mut board[cur][best_a], turn_etype as u32, 1);
+                    sync_team_hp(&mut board, cur, stadium, turn);
                     cure_status_immunity_team(&mut board, cur, stadium, turn);
                     let tgt_card = board[cur][best_a].card;
                     // Gothitelle ST_ATTACH_SLEEP

@@ -898,7 +898,9 @@ function syncDynamicHpAuras(session, side) {
     let want = 0;
     if (hasType(sl.card, 0)) want += lilligantBonus;
     if (abActive(board, side, s, stadium, turn) && sl.card.abOp === 18 && sl.card.abVal === 99) {
-      const cntHp = sl.card.abTrnEtype < 8 ? slotEnergyCount(sl, sl.card.abTrnEtype) : sl.energy;
+      const cntHp = sl.card.abTrnEtype < 8
+        ? effTypedEnergy(board, side, s, sl.card.abTrnEtype, stadium, turn)
+        : effEnergy(board, side, s, stadium, turn);
       want += cntHp * 30;
     }
     const prev = sl.hpAuraBonus || 0;
@@ -1938,6 +1940,7 @@ function handleBenchKo(session, victim, winner, slotS, byAttack) {
   }
   board[victim][slotS] = makeEmptySlot();
   syncDynamicHpAuras(session, victim);
+  settleLostHpBonuses(session, victim);
   return true;
 }
 
@@ -2808,7 +2811,14 @@ export function getLegalActions(session, side = session.cur) {
                 if (!board[side][s].occ || (s === 0 && oppAeroLock)) continue;
                 const evoOk = evoGroupMatches(evc, board[side][s].card);
                 if (board[side][s].card.stage === 0 && evoOk && board[side][s].turnPlaced < turn) {
-                  pairs.push({ s, stage2Uid: evc.uid, label: `${board[side][s].card.name} → ${evc.name}` });
+                  pairs.push({
+                    s,
+                    stage2Uid: evc.uid,
+                    stage2CardId: evc.cardId,
+                    stage2Name: evc.name,
+                    basicName: board[side][s].card.name,
+                    label: `${board[side][s].card.name} → ${evc.name}`
+                  });
                 }
               }
             }
@@ -4916,6 +4926,7 @@ export function applyPlayAction(session, side, action) {
         discardSlotAnyE(session, side, board[side][0], pay, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
       }
       swapActiveWithBench(board, side, action.benchSlot);
+      syncDynamicHpAuras(session, side);
       pushLog(session, side, `${side === 0 ? '你' : 'AI '}花費 ${pay} 顆能量撤退「${oldName}」，換上「${newName}」`, 'retreat');
       pushBattleFx(session, { kind: 'retreat', side, fromSlot: 0, toSlot: action.benchSlot, fromName: oldName, toName: newName });
       if (hadTrap) {
@@ -6408,7 +6419,7 @@ function executeAttackAction(session, cur, foe, action) {
         } else if (p1 === 6) board[foe][0].costTax += p0;
         else if (p1 === 7) { board[foe][0].costTax += p0; board[foe][0].retreatTax += p0; }
         else if (p1 === 8) board[foe][0].status |= (board[foe][0].card.a2Cost !== 255 && (session.rng.nextU32() & 1)) ? ST_CANT_USE_A2 : ST_CANT_USE_A1;
-        else if (p1 === 9) board[foe][0].status |= ST_NO_ABILITY;
+        else if (p1 === 9) { board[foe][0].status |= ST_NO_ABILITY; syncDynamicHpAuras(session, foe); }
         else if (p1 === 10) board[foe][0].status |= ST_NO_ENERGY_ATTACH;
         else if (p1 === 11) {
           if (p0 === 1) {
@@ -6577,6 +6588,7 @@ function executeAttackAction(session, cur, foe, action) {
             if (bouncedSlot.energy > 0) recordDiscardedSlotEnergies(session, foe, bouncedSlot);
             const extras = [...(bouncedSlot.prevCards || []), bouncedSlot.toolCard1, bouncedSlot.toolCard2].filter(Boolean);
             board[foe][0] = makeEmptySlot();
+            syncDynamicHpAuras(session, foe);
             if (p1 === 1) {
               session.hands[foe].push(bounced, ...extras);
               pushLog(session, cur, `「${atkSrcName}」將對手「${bounced.name}」彈回手牌！`, 'effect');

@@ -649,7 +649,7 @@ fn sync_team_hp(p: u32, turn: i32) {
     if (c_has_type(c, 0)) { tgt_max = tgt_max + lilli_cnt * 20; }
     if (ab_active(p, s, turn) && c_ab_op(c) == 18 && c.r18 == 99) {
       let et = c_ab_trn_etype(c);
-      let cnt = select(g.board[p][s].energy, e_cnt(g.board[p][s].e_pack, et), et < 8u);
+      let cnt = select(eff_energy(p, s, turn), eff_typed_energy(p, s, et, turn), et < 8u);
       tgt_max = tgt_max + cnt * 30;
     }
     let old_max = g.board[p][s].max_hp;
@@ -4258,6 +4258,7 @@ fn main(
       } else if (best_kind == 5u) {
         energy_attached = true;
         slot_add_e(cur, best_a, turn_etype, 1);
+        sync_team_hp(cur, turn_i);
         cure_status_immunity_team(cur, turn_i);
         let tc = wg_cards[g.board[cur][best_a].ci];
         let tc_et = c_ab_trn_etype(tc);

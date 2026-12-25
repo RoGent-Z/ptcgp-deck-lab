@@ -1930,18 +1930,54 @@ export function renderPlayArenaSection() {
         </div>
       `;
     }
+  } else if (pending?.targetType === 'rare_candy') {
+    const rcTargets = pending.targets || [];
+    const labelCounts = new Map();
+    for (const pair of rcTargets) {
+      labelCounts.set(pair.label, (labelCounts.get(pair.label) || 0) + 1);
+    }
+    const rcOptsHtml = rcTargets.map((pair, idx) => {
+      const handCard = s.hands[0]?.find((c) => c.uid === pair.stage2Uid);
+      const cardId = pair.stage2CardId || handCard?.cardId || '';
+      const rawOptCard = cardId ? (state.cardsById.get(cardId) || handCard?.card || null) : (handCard?.card || null);
+      const posSub = (labelCounts.get(pair.label) || 0) > 1
+        ? `<span class="ptcgp-choice-sub">${pair.s === 0 ? '戰鬥場' : `備戰 ${pair.s}`}</span>`
+        : '';
+      if (rawOptCard) {
+        return `
+          <button class="ptcgp-choice-btn has-thumb is-rare-candy" type="button" data-action="play-pick-rare-candy" data-idx="${idx}" data-card-id="${esc(cardId)}">
+            ${renderCardImgTag(rawOptCard, 'ptcgp-choice-thumb', { eager: true })}
+            <span>${esc(pair.label)}</span>
+            ${posSub}
+          </button>
+        `;
+      }
+      return `
+        <button class="ptcgp-choice-btn" type="button" data-action="play-pick-rare-candy" data-idx="${idx}">
+          <span class="px-caret" aria-hidden="true">▶</span>
+          <span>${esc(pair.label)}${posSub ? `（${pair.s === 0 ? '戰鬥場' : `備戰 ${pair.s}`}）` : ''}</span>
+        </button>
+      `;
+    }).join('');
+    matOverlayHtml = `
+      <div class="ptcgp-mat-overlay is-result is-choice" role="dialog" aria-label="選擇神奇糖果進化">
+        <div class="play-prompt-strip ptcgp-choice-card is-rare-candy">
+          <div class="ptcgp-choice-head">
+            <strong>${renderTextWithEnergyTokens(pending.label || '使用「神奇糖果」', 'xs')}</strong>
+          </div>
+          <div class="ptcgp-choice-grid">${rcOptsHtml}</div>
+          <div class="actions">
+            <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
+          </div>
+        </div>
+      </div>
+    `;
   } else if (pending) {
-    const rareCandyBtns = pending.targetType === 'rare_candy'
-      ? (pending.targets || []).map((pair, idx) => `
-          <button class="btn btn-primary" type="button" data-action="play-pick-rare-candy" data-idx="${idx}">${esc(pair.label)}</button>
-        `).join('')
-      : '';
     matOverlayHtml = `
       <div class="ptcgp-mat-overlay is-banner">
         <div class="play-prompt-strip is-pick">
           <strong>${renderTextWithEnergyTokens(pending.label || '請於場上選擇目標', 'xs')}</strong>
           <div class="actions">
-            ${rareCandyBtns}
             <button class="btn btn-outline" type="button" data-action="play-cancel-target">取消選擇</button>
           </div>
         </div>
