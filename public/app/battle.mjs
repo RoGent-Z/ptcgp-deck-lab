@@ -23,10 +23,12 @@ import {
   isCardCompatibleWithDeck,
   isEngineImplementedStatus,
   lookupPairwiseStrategy,
+  listOptimizerModelOptions,
   matchDeckStrategies,
   mergeExploreChunkStats,
   replaceDeckCardOnce,
   resolveModelSimProfile,
+  resolveOptimizerProfile,
   synthesizeWinningStrategyFromStats,
   TOTAL_BATCH_GAMES,
   validOutcomes
@@ -3729,18 +3731,99 @@ function buildCompatibleMetaStapleItems({ candidates, metaEntries, targetCardId,
   return staples;
 }
 
-function countOutcomesString(outcomesStr) {
+function countOutcomesSlice(outcomesStr, startIdx = 0, totalPerOpp = 0) {
   let wins = 0;
   let draws = 0;
   let losses = 0;
+  let firstWins = 0;
+  let firstDraws = 0;
+  let firstLosses = 0;
+  let secondWins = 0;
+  let secondDraws = 0;
+  let secondLosses = 0;
   const s = String(outcomesStr || '');
+  const half = Math.floor((totalPerOpp > 0 ? totalPerOpp : (startIdx + s.length)) / 2);
   for (let i = 0; i < s.length; i++) {
     const ch = s.charCodeAt(i);
-    if (ch === 87) wins++; // 'W'
-    else if (ch === 68) draws++; // 'D'
-    else if (ch === 76) losses++; // 'L'
+    const isFirst = (startIdx + i) < half;
+    if (ch === 87) {
+      wins++;
+      if (isFirst) firstWins++; else secondWins++;
+    } else if (ch === 68) {
+      draws++;
+      if (isFirst) firstDraws++; else secondDraws++;
+    } else if (ch === 76) {
+      losses++;
+      if (isFirst) firstLosses++; else secondLosses++;
+    }
   }
-  return { wins, draws, losses, games: wins + draws + losses };
+  return {
+    wins,
+    draws,
+    losses,
+    games: wins + draws + losses,
+    firstWins,
+    firstDraws,
+    firstLosses,
+    secondWins,
+    secondDraws,
+    secondLosses
+  };
+}
+
+function computeCandidateMetrics(agg) {
+  agg.winRate = agg.games ? agg.wins / agg.games : 0;
+  agg.scoreRate = agg.games ? (agg.wins + 0.5 * agg.draws) / agg.games : 0;
+  const fTot = (agg.firstWins || 0) + (agg.firstDraws || 0) + (agg.firstLosses || 0);
+  const sTot = (agg.secondWins || 0) + (agg.secondDraws || 0) + (agg.secondLosses || 0);
+  agg.firstWinRate = fTot ? agg.firstWins / fTot : 0;
+  agg.secondWinRate = sTot ? agg.secondWins / sTot : 0;
+  let shareSum = 0;
+  let weightedWrSum = 0;
+  for (const oppRec of Object.values(agg.byOpponent || {})) {
+    oppRec.winRate = oppRec.games ? oppRec.wins / oppRec.games : 0;
+    if (oppRec.games > 0 && oppRec.share > 0) {
+      shareSum += oppRec.share;
+      weightedWrSum += oppRec.winRate * oppRec.share;
+    }
+  }
+  agg.weightedWinRate = shareSum > 0 ? weightedWrSum / shareSum : agg.winRate;
+  return agg;
+}
+
+function mergeExactEvalResults(r2, r3) {
+  if (!r2) return r3;
+  const byOpponent = {};
+  const oppIds = new Set([
+    ...Object.keys(r2.byOpponent || {}),
+    ...Object.keys(r3.byOpponent || {})
+  ]);
+  for (const oppId of oppIds) {
+    const a = r2.byOpponent?.[oppId] || { wins: 0, draws: 0, losses: 0, games: 0, share: 0 };
+    const b = r3.byOpponent?.[oppId] || { wins: 0, draws: 0, losses: 0, games: 0, share: 0 };
+    byOpponent[oppId] = {
+      wins: a.wins + b.wins,
+      draws: a.draws + b.draws,
+      losses: a.losses + b.losses,
+      games: a.games + b.games,
+      winRate: 0,
+      share: b.share || a.share || 0
+    };
+  }
+  return computeCandidateMetrics({
+    ...r3,
+    wins: r3.wins + (r2.wins || 0),
+    draws: r3.draws + (r2.draws || 0),
+    losses: r3.losses + (r2.losses || 0),
+    games: r3.games + (r2.games || 0),
+    firstWins: (r3.firstWins || 0) + (r2.firstWins || 0),
+    firstDraws: (r3.firstDraws || 0) + (r2.firstDraws || 0),
+    firstLosses: (r3.firstLosses || 0) + (r2.firstLosses || 0),
+    secondWins: (r3.secondWins || 0) + (r2.secondWins || 0),
+    secondDraws: (r3.secondDraws || 0) + (r2.secondDraws || 0),
+    secondLosses: (r3.secondLosses || 0) + (r2.secondLosses || 0),
+    byOpponent
+  });
 }
 
 async function evaluateCandidatesWithExactRules({
@@ -3749,7 +3832,10 @@ async function evaluateCandidatesWithExactRules({
   candidateItems,
   lineup,
   playerWeights,
+  playerWeightsByOpp = null,
+  playerWeightsByCandOpp = null,
   enemyWeightsList,
+  enemyWeightsByCandOpp = null,
   gamesPerOpp,
   seedPrefix,
   runtimeFn,
@@ -3765,10 +3851,28 @@ async function evaluateCandidatesWithExactRules({
     wins: 0,
     draws: 0,
     losses: 0,
-    doneOpps: 0
+    firstWins: 0,
+    firstDraws: 0,
+    firstLosses: 0,
+    secondWins: 0,
+    secondDraws: 0,
+    secondLosses: 0,
+    byOpponent: Object.fromEntries(lineup.map((x) => [x.entry.id, {
+      wins: 0,
+      draws: 0,
+      losses: 0,
+      games: 0,
+      winRate: 0,
+      share: Number(x.entry.share || 0)
+    }])),
+    doneChunks: 0
   }));
 
+  const chunkSize = 40;
+  const chunksPerOpp = Math.max(1, Math.ceil(gamesPerOpp / chunkSize));
+  const totalChunksPerCand = nOpps * chunksPerOpp;
   const tasks = [];
+
   for (let ci = 0; ci < nCand; ci++) {
     const item = candidateItems[ci];
     const modDeck = item.isOriginal || item.card.id === targetCardId
@@ -3778,22 +3882,31 @@ async function evaluateCandidatesWithExactRules({
 
     for (let oi = 0; oi < nOpps; oi++) {
       const opp = lineup[oi].entry;
-      tasks.push({
-        ci,
-        oi,
-        request: {
-          op: 'test_chunk',
-          deck: deckPayload,
-          enemy: fastSim ? expandDeckForFastSim(opp.representative) : { cards: opp.representative.cards, energy: opp.representative.energy },
-          opponent_id: opp.id,
-          weights: playerWeights,
-          enemy_weights: enemyWeightsList[oi],
-          ...(fastSim ? { seed_base: fnv1a32(`${seedPrefix}:${opp.id}`) } : { seed_prefix: seedPrefix }),
-          start_idx: 0,
-          count: gamesPerOpp,
-          total_per_opp: gamesPerOpp
-        }
-      });
+      const oppPayload = fastSim ? expandDeckForFastSim(opp.representative) : { cards: opp.representative.cards, energy: opp.representative.energy };
+      const pw = playerWeightsByCandOpp?.[ci]?.[oi] || playerWeightsByOpp?.[oi] || playerWeights;
+      const ew = enemyWeightsByCandOpp?.[ci]?.[oi] || enemyWeightsList[oi] || pw;
+      const fastSeedBase = fastSim ? fnv1a32(`${seedPrefix}:${opp.id}`) : 0;
+
+      for (let startIdx = 0; startIdx < gamesPerOpp; startIdx += chunkSize) {
+        const count = Math.min(chunkSize, gamesPerOpp - startIdx);
+        tasks.push({
+          ci,
+          oi,
+          startIdx,
+          request: {
+            op: 'test_chunk',
+            deck: deckPayload,
+            enemy: oppPayload,
+            opponent_id: opp.id,
+            weights: pw,
+            enemy_weights: ew,
+            ...(fastSim ? { seed_base: fastSeedBase } : { seed_prefix: seedPrefix }),
+            start_idx: startIdx,
+            count,
+            total_per_opp: gamesPerOpp
+          }
+        });
+      }
     }
   }
 
@@ -3805,13 +3918,29 @@ async function evaluateCandidatesWithExactRules({
     signal,
     onResult: (res, task) => {
       const agg = aggList[task.ci];
-      const cnt = fastSim ? { ...res, games: res.completed } : countOutcomesString(res.outcomes);
+      const cnt = fastSim
+        ? { ...res, games: res.completed }
+        : countOutcomesSlice(res.outcomes, res.startIdx ?? task.startIdx, gamesPerOpp);
       agg.wins += cnt.wins;
       agg.draws += cnt.draws;
       agg.losses += cnt.losses;
       agg.games += cnt.games;
-      agg.doneOpps++;
-      if (agg.doneOpps === nOpps) {
+      agg.firstWins += cnt.firstWins || 0;
+      agg.firstDraws += cnt.firstDraws || 0;
+      agg.firstLosses += cnt.firstLosses || 0;
+      agg.secondWins += cnt.secondWins || 0;
+      agg.secondDraws += cnt.secondDraws || 0;
+      agg.secondLosses += cnt.secondLosses || 0;
+      const oppId = lineup[task.oi].entry.id;
+      const oppRec = agg.byOpponent[oppId];
+      if (oppRec) {
+        oppRec.wins += cnt.wins;
+        oppRec.draws += cnt.draws;
+        oppRec.losses += cnt.losses;
+        oppRec.games += cnt.games;
+      }
+      agg.doneChunks++;
+      if (agg.doneChunks === totalChunksPerCand) {
         finishedCandidates++;
         onCandidateProgress?.(finishedCandidates, nCand);
       }
@@ -3819,41 +3948,327 @@ async function evaluateCandidatesWithExactRules({
   });
 
   for (const agg of aggList) {
-    agg.winRate = agg.games ? agg.wins / agg.games : 0;
-    agg.scoreRate = agg.games ? (agg.wins + 0.5 * agg.draws) / agg.games : 0;
+    computeCandidateMetrics(agg);
   }
   return aggList;
 }
 
-export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onProgress, signal }) {
+async function exploreAdaptedWeights({
+  deckLike,
+  cardBonusById,
+  baseWeights,
+  seedLabel,
+  adaptCount,
+  adaptGamesPerOpp,
+  fastEnemies,
+  enemyWeightsList,
+  fastSim,
+  gpuSim,
+  signal
+}) {
+  const cCount = Math.max(2, Math.min(40, Number(adaptCount || 16)));
+  const candidates = buildExplorationCandidates(baseWeights, seedLabel, cCount);
+  const myFastDeck = expandDeckForFastSim(deckLike, cardBonusById);
+  const oppIds = fastEnemies.map((e) => e.id);
+  const stats = createEmptyExploreStats(oppIds, candidates.length);
+  const seedBase = fnv1a32(seedLabel);
+  const useGpu = Boolean(gpuSim?.ready);
+  const expPerOpp = Math.max(candidates.length * 2, Number(adaptGamesPerOpp || 2000));
+  const expTotal = expPerOpp * fastEnemies.length;
+
+  if (useGpu) {
+    gpuSim.uploadExploreContext({
+      deck: myFastDeck,
+      enemies: fastEnemies,
+      enemyWeightsList,
+      candidates
+    });
+    const pairsPerOpp = Math.max(1, Math.floor(expPerOpp / candidates.length));
+    let pairSlice = Math.min(12000, pairsPerOpp);
+    for (let startPair = 0; startPair < pairsPerOpp; ) {
+      if (signal?.aborted) return null;
+      const countPairs = Math.min(pairSlice, pairsPerOpp - startPair);
+      const dt0 = performance.now();
+      const res = await gpuSim.runExplorePairSlice({
+        nOpps: fastEnemies.length,
+        nCands: candidates.length,
+        gamesPerOpp: expPerOpp,
+        startPair,
+        pairCount: countPairs,
+        seedBase,
+        enemyIds: oppIds
+      });
+      const dtMs = Math.max(5, performance.now() - dt0);
+      mergeExploreChunkStats(stats, res);
+      startPair += countPairs;
+      pairSlice = Math.max(1000, Math.min(40000, Math.round(countPairs * (240 / dtMs))));
+    }
+  } else {
+    const chunkSize = Math.min(50000, Math.max(2000, Math.floor(expTotal / 8)));
+    const tasks = [];
+    for (let start = 0; start < expTotal; start += chunkSize) {
+      tasks.push({
+        start,
+        request: {
+          op: 'explore_10m_chunk',
+          deck: myFastDeck,
+          enemies: fastEnemies,
+          candidates,
+          enemy_weights: baseWeights,
+          enemy_weights_list: enemyWeightsList,
+          games_per_opponent: expPerOpp,
+          start_game: start,
+          count: Math.min(chunkSize, expTotal - start),
+          seed_base: seedBase
+        }
+      });
+    }
+    await runFastTasks(tasks, {
+      fastSim,
+      signal,
+      onResult: (res) => { mergeExploreChunkStats(stats, res); }
+    });
+    if (signal?.aborted) return null;
+  }
+
+  const synth = synthesizeWinningStrategyFromStats(stats, baseWeights, candidates);
+  return {
+    weights: synth.weights || baseWeights,
+    playerWeightsByOpp: oppIds.map((id) => synth.byOpponent?.[id]?.weights || synth.weights || baseWeights)
+  };
+}
+
+async function resolveAutoTargetCardId({
+  deck,
+  fastEnemies,
+  playerWeights,
+  enemyWeightsList,
+  cardBonusById,
+  pairwiseDb,
+  screenGamesPerOpp,
+  useGpu,
+  gpuSim,
+  fastSim,
+  optOverrides,
+  modelLabel,
+  onProgress,
+  signal
+}) {
+  const uIds = [];
+  const seenDeckIds = new Set();
+  for (const item of deck?.cards || []) {
+    if (!item?.id || Number(item.count || 0) <= 0 || seenDeckIds.has(item.id)) continue;
+    seenDeckIds.add(item.id);
+    uIds.push(item.id);
+  }
+  const fallbackId = deck?.cards?.[0]?.id || uIds[0];
+  if (!uIds.length) return fallbackId;
+
+  const autoGamesPerOpp = optOverrides?.autoGamesPerOpp ?? Math.max(16, Math.floor(screenGamesPerOpp / 2));
+  const autoSeedBase = fnv1a32(`opt-auto:${deck.id}`);
+  const nOpps = fastEnemies.length;
+  let bestTargetId = fallbackId;
+  let bestGain = -Infinity;
+
+  onProgress?.({ stage: 'auto', done: 0, total: uIds.length, modelLabel });
+
+  for (let ui = 0; ui < uIds.length; ui++) {
+    if (signal?.aborted) return null;
+    const cid = uIds[ui];
+    const autoPrep = buildLegalReplacementCandidates({
+      deck,
+      targetCardId: cid,
+      allCards: state.cards,
+      cardsById: state.cardsById,
+      collection: state.collection,
+      cardBonusById,
+      pairwiseDb
+    });
+
+    const autoStaples = buildCompatibleMetaStapleItems({
+      candidates: autoPrep.candidates,
+      metaEntries: state.meta?.entries || [],
+      targetCardId: cid,
+      origCard: autoPrep.origCard,
+      remainingNameCounts: autoPrep.remainingNameCounts,
+      remainingBasics: autoPrep.remainingBasics,
+      optCtx: autoPrep.optCtx,
+      cardsById: state.cardsById
+    });
+    const topSynergyPriors = autoPrep.candidates
+      .slice(1)
+      .filter(Boolean)
+      .sort((a, b) =>
+        (Number(b.pairwiseDelta || 0) * 2 + Number(b.encoded?.strategyBonus || 0))
+        - (Number(a.pairwiseDelta || 0) * 2 + Number(a.encoded?.strategyBonus || 0))
+        || ((b.prefScore || 0) - (a.prefScore || 0))
+      );
+
+    const autoCands = [];
+    const seenAutoIds = new Set();
+    for (const item of [autoPrep.candidates[0], ...autoStaples, ...topSynergyPriors]) {
+      if (!item?.card?.id || seenAutoIds.has(item.card.id)) continue;
+      seenAutoIds.add(item.card.id);
+      autoCands.push(item);
+      if (autoCands.length >= 24) break;
+    }
+
+    let results = [];
+    if (autoCands.length > 0) {
+      if (useGpu) {
+        gpuSim.uploadOptimizeContext({
+          baseDeck: autoPrep.baseDeck20,
+          enemies: fastEnemies,
+          playerWeights,
+          enemyWeightsList
+        });
+        const batchRes = await gpuSim.runOptimizeBatch({
+          candidateCards: autoCands.map((x) => x.encoded),
+          nOpps,
+          gamesPerOpp: autoGamesPerOpp,
+          seedBase: autoSeedBase
+        });
+        results = batchRes?.results || [];
+      } else {
+        await runFastTasks([{
+          request: {
+            op: 'optimize_batch',
+            base_deck: autoPrep.baseDeck20,
+            enemies: fastEnemies,
+            player_weights: playerWeights,
+            enemy_weights: playerWeights,
+            enemy_weights_list: enemyWeightsList,
+            candidate_cards: autoCands.map((x) => x.encoded),
+            games_per_opp: autoGamesPerOpp,
+            seed_base: autoSeedBase
+          }
+        }], {
+          fastSim,
+          signal,
+          onResult: (res) => { results = res?.results || []; }
+        });
+      }
+    }
+    if (signal?.aborted) return null;
+
+    if (results.length > 1) {
+      const origRes = results[0];
+      const origWr = origRes?.games ? origRes.wins / origRes.games : 0;
+      let bestReplWr = -Infinity;
+      for (let i = 1; i < results.length; i++) {
+        const r = results[i];
+        const wr = r?.games ? r.wins / r.games : 0;
+        if (wr > bestReplWr) bestReplWr = wr;
+      }
+      const gain = bestReplWr - origWr;
+      if (gain > bestGain) {
+        bestGain = gain;
+        bestTargetId = cid;
+      }
+    }
+
+    onProgress?.({ stage: 'auto', done: ui + 1, total: uIds.length, modelLabel });
+  }
+
+  return bestTargetId || fallbackId;
+}
+
+export async function executeDeckCardOptimize({
+  deck,
+  targetCardId,
+  lineup,
+  modelId = null,
+  optProfile = null,
+  optOverrides = null,
+  onProgress,
+  signal
+}) {
   const { ready, fastSim, gpuSim, error } = await probeEngine();
   if (!ready) throw Error(error || '模擬引擎尚未就緒');
   if (!lineup?.length) throw Error('尚未載入賽事環境資料');
+  if (!deck?.cards?.length) throw Error('請先選擇一套合法的 20 張牌組');
 
-  const liteModel = state.modelsById?.get?.('lite-1m5q')
+  const baseProf = resolveOptimizerProfile(optProfile || (modelId && state.modelsById?.get?.(modelId)) || modelId);
+  const prof = optOverrides ? { ...baseProf, ...optOverrides } : baseProf;
+
+  const baseModel = state.modelsById?.get?.(prof.modelId)
+    || state.modelsById?.get?.('lite-1m5q')
     || state.modelsById?.get?.('v3')
     || state.modelInfo;
-  const playerWeights = liteModel?.weights || Array(22).fill(0);
+  const playerWeights = Array.isArray(baseModel?.weights) && baseModel.weights.length === 22
+    ? baseModel.weights
+    : Array(22).fill(0);
   const enemyWeightsList = lineup.map((item) => getOpponentEliteWeights(item.entry.id, playerWeights));
+
+  if (typeof window !== 'undefined') {
+    await Promise.all([
+      state.strategyLexicon ? null : ensureStrategyLexicon().catch(() => null),
+      state.pairwiseStrategies ? null : ensurePairwiseStrategies().catch(() => null)
+    ]);
+  }
+  const lexicon = state.strategyLexicon || null;
+  const pairwiseDb = state.pairwiseStrategies || null;
 
   const cardBonusById = {};
   const priorsById = state.cardPriors?.byCardId || {};
   for (const [cid, info] of Object.entries(priorsById)) {
     cardBonusById[cid] = Number(info?.p || 0);
   }
+  const matchedBase = (lexicon || pairwiseDb)
+    ? matchDeckStrategies(deck, lineup, lexicon, playerWeights, pairwiseDb, state.cardsById)
+    : null;
+  if (matchedBase?.cardBonusById) {
+    Object.assign(cardBonusById, matchedBase.cardBonusById);
+  }
+  const screenPlayerWeights = ((lexicon || pairwiseDb) && matchedBase?.lexiconSeedWeights?.length === 22)
+    ? matchedBase.lexiconSeedWeights
+    : playerWeights;
 
-  const fastEnemies = lineup.map((item) => ({
-    id: item.entry.id,
-    cards: expandDeckForFastSim(item.entry.representative, cardBonusById)
-  }));
+  const oppCardBonusById = {};
+  const fastEnemies = lineup.map((item, idx) => {
+    const oppM = (lexicon || pairwiseDb)
+      ? matchDeckStrategies(item.entry.representative, [], lexicon, enemyWeightsList[idx], pairwiseDb, state.cardsById)
+      : null;
+    const oppBonus = oppM ? { ...cardBonusById, ...oppM.cardBonusById } : cardBonusById;
+    oppCardBonusById[item.entry.id] = oppBonus;
+    return {
+      id: item.entry.id,
+      cards: expandDeckForFastSim(item.entry.representative, oppBonus)
+    };
+  });
+
+  const mobile = isAndroidOrMobileEnv();
+  const useGpu = Boolean(gpuSim?.ready);
+  const screenGamesPerOpp = optOverrides?.screenGamesPerOpp ?? (useGpu ? prof.screenGamesPerOppGpu : prof.screenGamesPerOppCpu);
+
+  const resolvedTargetCardId = targetCardId === '__AUTO__'
+    ? await resolveAutoTargetCardId({
+        deck,
+        fastEnemies,
+        playerWeights: screenPlayerWeights,
+        enemyWeightsList,
+        cardBonusById,
+        pairwiseDb,
+        screenGamesPerOpp,
+        useGpu,
+        gpuSim,
+        fastSim,
+        optOverrides,
+        modelLabel: prof.label,
+        onProgress,
+        signal
+      })
+    : targetCardId;
+  if (!resolvedTargetCardId || signal?.aborted) return null;
 
   const prep = buildLegalReplacementCandidates({
     deck,
-    targetCardId,
+    targetCardId: resolvedTargetCardId,
     allCards: state.cards,
     cardsById: state.cardsById,
     collection: state.collection,
-    cardBonusById
+    cardBonusById,
+    pairwiseDb
   });
 
   const {
@@ -3869,23 +4284,20 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
   } = prep;
 
   const nOpps = fastEnemies.length;
-  const mobile = isAndroidOrMobileEnv();
-  const useGpu = Boolean(gpuSim?.ready);
-  const screenSeedBase = fnv1a32(`opt-screen-v2:${deck.id}:${targetCardId}`);
+  const screenSeedBase = fnv1a32(`opt-screen-v2:${deck.id}:${resolvedTargetCardId}`);
 
   // 階段一：全卡庫合法與相容卡牌快速初篩（已過濾異色死牌、缺前階進化卡、條件不符訓練家）
-  const screenGamesPerOpp = useGpu ? 80 : 20;
   const batchSize = useGpu ? 64 : 32;
   const scored = new Array(candidates.length);
   let checkedCards = incompatibleCount;
 
-  onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked });
+  onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked, modelLabel: prof.label });
 
   if (useGpu) {
     gpuSim.uploadOptimizeContext({
       baseDeck: baseDeck20,
       enemies: fastEnemies,
-      playerWeights,
+      playerWeights: screenPlayerWeights,
       enemyWeightsList
     });
     for (let start = 0; start < candidates.length; start += batchSize) {
@@ -3905,7 +4317,7 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
         };
         checkedCards += slice[i].representedCount || 1;
       }
-      onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked });
+      onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked, modelLabel: prof.label });
     }
   } else {
     const tasks = [];
@@ -3918,8 +4330,8 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
           op: 'optimize_batch',
           base_deck: baseDeck20,
           enemies: fastEnemies,
-          player_weights: playerWeights,
-          enemy_weights: playerWeights,
+          player_weights: screenPlayerWeights,
+          enemy_weights: screenPlayerWeights,
           enemy_weights_list: enemyWeightsList,
           candidate_cards: slice.map((x) => x.encoded),
           games_per_opp: screenGamesPerOpp,
@@ -3939,7 +4351,7 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
           };
           checkedCards += task.slice[i].representedCount || 1;
         }
-        onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked });
+        onProgress?.({ stage: 'screen', done: Math.min(totalLegalChecked, checkedCards), total: totalLegalChecked, modelLabel: prof.label });
       }
     });
   }
@@ -3948,12 +4360,12 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
   // 組合階段二候選清單：原卡 + 賽事環境相容熱門卡 + 初篩前段（均衡涵蓋訓練家與寶可夢）
   const origItem = scored[0];
   const othersRanked = scored.slice(1).filter(Boolean).sort((a, b) => b.screenWinRate - a.screenWinRate);
-  const topTrainers = othersRanked.filter((x) => x.card?.type === 'trainer').slice(0, 10);
-  const topPokemons = othersRanked.filter((x) => x.card?.type === 'pokemon').slice(0, 8);
+  const topTrainers = othersRanked.filter((x) => x.card?.type === 'trainer').slice(0, 16);
+  const topPokemons = othersRanked.filter((x) => x.card?.type === 'pokemon').slice(0, 14);
   const metaStaples = buildCompatibleMetaStapleItems({
     candidates,
     metaEntries: state.meta?.entries || [],
-    targetCardId,
+    targetCardId: resolvedTargetCardId,
     origCard,
     remainingNameCounts,
     remainingBasics,
@@ -3961,17 +4373,17 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
     cardsById: state.cardsById
   });
 
+  const poolCap = optOverrides?.poolSize ?? (mobile ? prof.poolSizeMobile : prof.poolSizeDesktop);
   const mergedPool = [];
   const seenIds = new Set();
-  for (const item of [origItem, ...metaStaples.slice(0, 12), ...topTrainers, ...topPokemons]) {
+  for (const item of [origItem, ...metaStaples.slice(0, 14), ...topTrainers, ...topPokemons, ...othersRanked]) {
     if (!item?.card?.id || seenIds.has(item.card.id)) continue;
     seenIds.add(item.card.id);
     mergedPool.push(item);
-    if (mergedPool.length >= (mobile ? 20 : 28)) break;
+    if (mergedPool.length >= poolCap) break;
   }
 
   // 階段二：載入完整規則對戰引擎並以真實卡效、能量、進化與特性規則實戰模擬
-  onProgress?.({ stage: 'sim', done: 0, total: mergedPool.length });
   const runtimeFn = await ensureDeckGymRuntime();
   if (signal?.aborted) return null;
 
@@ -3982,77 +4394,301 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
   const simPool = mergedPool.filter(x => x.isOriginal || !getUnsupportedCards([x.card], covMap).length);
   const verificationSim = allIds.some(id => needsCompiledRules(id, covMap?.[id])) ? fastSim : null;
 
-  const simGamesPerOpp = mobile ? 8 : 16; // 桌面 160 局/卡、行動端 80 局/卡（完整規則先後攻各半）
-  const simSeedPrefix = `opt-exact-s2:${deck.id}:${targetCardId}`;
-  const stage2Results = await evaluateCandidatesWithExactRules({
-    deck,
-    targetCardId,
-    candidateItems: simPool,
-    lineup,
-    playerWeights,
-    enemyWeightsList,
-    gamesPerOpp: simGamesPerOpp,
-    seedPrefix: simSeedPrefix,
-    runtimeFn,
-    fastSim: verificationSim,
-    signal,
-    onCandidateProgress: (done, total) => {
-      onProgress?.({ stage: 'sim', done, total });
+  const simGamesPerOpp = optOverrides?.simGamesPerOpp ?? (mobile ? prof.simGamesPerOppMobile : prof.simGamesPerOppDesktop);
+  const finalistKeep = optOverrides?.finalistKeep ?? (mobile ? prof.finalistKeepMobile : prof.finalistKeepDesktop);
+  const baseVerifyGamesPerOpp = mobile ? prof.verifyGamesPerOppMobile : prof.verifyGamesPerOppDesktop;
+  const simSeedPrefix = `opt-exact-s2:${deck.id}:${resolvedTargetCardId}`;
+
+  let verified = [];
+  let totalGtgRounds = 0;
+
+  if (prof.mode === 'gtg') {
+    onProgress?.({ stage: 'sim', done: 0, total: simPool.length, modelLabel: prof.label });
+    const stage2Results = await evaluateCandidatesWithExactRules({
+      deck,
+      targetCardId: resolvedTargetCardId,
+      candidateItems: simPool,
+      lineup,
+      playerWeights: screenPlayerWeights,
+      enemyWeightsList,
+      gamesPerOpp: simGamesPerOpp,
+      seedPrefix: simSeedPrefix,
+      runtimeFn,
+      fastSim: verificationSim,
+      signal,
+      onCandidateProgress: (done, total) => {
+        onProgress?.({ stage: 'sim', done, total, modelLabel: prof.label });
+      }
+    });
+    if (signal?.aborted) return null;
+
+    const s2Orig = stage2Results.find((x) => x.isOriginal) || stage2Results[0];
+    const s2Others = stage2Results
+      .filter((x) => !x.isOriginal)
+      .sort((a, b) => b.scoreRate - a.scoreRate || b.winRate - a.winRate);
+    const finalists = [s2Orig, ...s2Others.slice(0, finalistKeep)].filter(Boolean);
+
+    const roundGames = optOverrides?.gtgRoundGames
+      ?? (useGpu ? prof.gtgRoundGamesGpu : (mobile ? prof.gtgRoundGamesMobile : prof.gtgRoundGamesCpu));
+    const evalGames = optOverrides?.gtgEvalGames
+      ?? (useGpu ? prof.gtgEvalGamesGpu : prof.gtgEvalGamesCpu);
+    const candCount = optOverrides?.candidateCount ?? prof.candidateCount;
+    const tol = optOverrides?.convergenceTolerance ?? prof.convergenceTolerance;
+    const maxRounds = optOverrides?.maxRounds ?? prof.maxRounds;
+
+    const playerWeightsByCandOpp = Array.from({ length: finalists.length }, () => []);
+    const enemyWeightsByCandOpp = Array.from({ length: finalists.length }, () => []);
+    const gtgMetaByCardId = new Map();
+    const totalPairs = finalists.length * lineup.length;
+    let donePairs = 0;
+
+    onProgress?.({ stage: 'gtg', done: 0, total: totalPairs, rounds: 0, modelLabel: prof.label });
+
+    for (let fi = 0; fi < finalists.length; fi++) {
+      const item = finalists[fi];
+      const modDeck = item.isOriginal || item.card.id === resolvedTargetCardId
+        ? deck
+        : replaceDeckCardOnce(deck, resolvedTargetCardId, item.card.id);
+      const myMatch = (lexicon || pairwiseDb)
+        ? matchDeckStrategies(modDeck, [], lexicon, playerWeights, pairwiseDb, state.cardsById)
+        : null;
+      const myBonus = myMatch ? { ...cardBonusById, ...myMatch.cardBonusById } : cardBonusById;
+      const initP = myMatch?.lexiconSeedWeights || playerWeights;
+      const myFastDeck = expandDeckForFastSim(modDeck, myBonus);
+      let candRounds = 0;
+      let candConverged = true;
+
+      for (let oi = 0; oi < lineup.length; oi++) {
+        if (signal?.aborted) return null;
+        const opp = lineup[oi].entry;
+        const symmetricMirror = areDecksIdentical(modDeck, opp.representative);
+        const oppInitBase = symmetricMirror ? playerWeights : enemyWeightsList[oi];
+        const oppMatch = (lexicon || pairwiseDb)
+          ? matchDeckStrategies(opp.representative, [], lexicon, oppInitBase, pairwiseDb, state.cardsById)
+          : null;
+        const oppBonus = oppMatch
+          ? { ...cardBonusById, ...oppMatch.cardBonusById }
+          : (oppCardBonusById[opp.id] || cardBonusById);
+        const initE = symmetricMirror ? initP : (oppMatch?.lexiconSeedWeights || oppInitBase);
+        const oppFastDeck = expandDeckForFastSim(opp.representative, oppBonus);
+
+        const gtgRes = await runGtgDuelConvergence({
+          opp,
+          myFastDeck,
+          oppFastDeck,
+          initPlayerWeights: initP,
+          initEnemyWeights: initE,
+          symmetricMirror,
+          roundGames,
+          evalGames,
+          candCount,
+          tol,
+          maxRounds,
+          seedPrefix: `opt-${prof.id}:${deck.id}:${resolvedTargetCardId}:${item.card.id}`,
+          fastSim,
+          gpuSim,
+          signal,
+          onRoundProgress: ({ round }) => {
+            onProgress?.({
+              stage: 'gtg',
+              done: donePairs,
+              total: totalPairs,
+              rounds: totalGtgRounds + Number(round || 0),
+              modelLabel: prof.label
+            });
+          }
+        });
+        if (!gtgRes || signal?.aborted) return null;
+
+        playerWeightsByCandOpp[fi][oi] = gtgRes.finalPlayerWeights;
+        enemyWeightsByCandOpp[fi][oi] = gtgRes.finalEnemyWeights;
+        candRounds += Number(gtgRes.rounds || 0);
+        if (!gtgRes.converged) candConverged = false;
+        totalGtgRounds += Number(gtgRes.rounds || 0);
+        donePairs++;
+        onProgress?.({
+          stage: 'gtg',
+          done: donePairs,
+          total: totalPairs,
+          rounds: totalGtgRounds,
+          modelLabel: prof.label
+        });
+      }
+
+      gtgMetaByCardId.set(item.card.id, {
+        gtgRounds: candRounds,
+        gtgConverged: candConverged,
+        gtgTolerance: prof.convergenceTolerance
+      });
     }
-  });
-  if (signal?.aborted) return null;
 
-  // 階段三：對前段候選卡 + 原卡進行高精度同種子完整規則複核（桌面累計 560 局/卡，行動端 280 局/卡）
-  const s2Orig = stage2Results.find((x) => x.isOriginal) || stage2Results[0];
-  const s2Others = stage2Results
-    .filter((x) => !x.isOriginal)
-    .sort((a, b) => b.scoreRate - a.scoreRate || b.winRate - a.winRate);
-  const finalistKeep = mobile ? 6 : 9;
-  const finalists = [s2Orig, ...s2Others.slice(0, finalistKeep)].filter(Boolean);
-  const s2ById = new Map(stage2Results.map((x) => [x.card.id, x]));
+    const stage4GamesPerOpp = optOverrides?.verifyGamesPerOpp ?? (simGamesPerOpp + baseVerifyGamesPerOpp);
+    onProgress?.({ stage: 'verify', done: 0, total: finalists.length, modelLabel: prof.label });
+    const stage4Results = await evaluateCandidatesWithExactRules({
+      deck,
+      targetCardId: resolvedTargetCardId,
+      candidateItems: finalists,
+      lineup,
+      playerWeights,
+      playerWeightsByCandOpp,
+      enemyWeightsList,
+      enemyWeightsByCandOpp,
+      gamesPerOpp: stage4GamesPerOpp,
+      seedPrefix: `opt-exact-s4:${prof.id}:${deck.id}:${resolvedTargetCardId}`,
+      runtimeFn,
+      fastSim: verificationSim,
+      signal,
+      onCandidateProgress: (done, total) => {
+        onProgress?.({ stage: 'verify', done, total, modelLabel: prof.label });
+      }
+    });
+    if (signal?.aborted) return null;
 
-  const verifyGamesPerOpp = mobile ? 20 : 40; // 桌面追加 400 局/卡（累計 560 局）；行動端追加 200 局/卡（累計 280 局）
-  const verifySeedPrefix = `opt-exact-s3:${deck.id}:${targetCardId}`;
-  onProgress?.({ stage: 'verify', done: 0, total: finalists.length });
+    verified = stage4Results.map((r4) => ({
+      ...r4,
+      ...(gtgMetaByCardId.get(r4.card.id) || { gtgRounds: 0, gtgConverged: false, gtgTolerance: prof.convergenceTolerance })
+    }));
+  } else {
+    const adaptCandCount = optOverrides?.adaptCandidates ?? prof.adaptCandidates;
+    const adaptGamesPerOpp = optOverrides?.adaptGamesPerOpp
+      ?? (useGpu ? prof.adaptGamesPerOppGpu : (mobile ? prof.adaptGamesPerOppMobile : prof.adaptGamesPerOppCpu));
+    const shouldDeckAdapt = adaptCandCount > 0 && !optOverrides?.skipAdapt && (useGpu || Boolean(lexicon) || optOverrides?.adaptGamesPerOpp != null);
 
-  const stage3Results = await evaluateCandidatesWithExactRules({
-    deck,
-    targetCardId,
-    candidateItems: finalists,
-    lineup,
-    playerWeights,
-    enemyWeightsList,
-    gamesPerOpp: verifyGamesPerOpp,
-    seedPrefix: verifySeedPrefix,
-    runtimeFn,
-    fastSim: verificationSim,
-    signal,
-    onCandidateProgress: (done, total) => {
-      onProgress?.({ stage: 'verify', done, total });
+    let deckAdaptedWeights = null;
+    let deckAdaptedByOpp = null;
+    if (shouldDeckAdapt) {
+      onProgress?.({ stage: 'explore', done: 0, total: 1, modelLabel: prof.label });
+      const deckAdapt = await exploreAdaptedWeights({
+        deckLike: deck,
+        cardBonusById,
+        baseWeights: screenPlayerWeights,
+        seedLabel: `opt-deck-exp:${prof.id}:${deck.id}:${resolvedTargetCardId}`,
+        adaptCount: adaptCandCount,
+        adaptGamesPerOpp,
+        fastEnemies,
+        enemyWeightsList,
+        fastSim,
+        gpuSim,
+        signal
+      });
+      if (!deckAdapt || signal?.aborted) return null;
+      deckAdaptedWeights = deckAdapt.weights;
+      deckAdaptedByOpp = deckAdapt.playerWeightsByOpp;
+      onProgress?.({ stage: 'explore', done: 1, total: 1, modelLabel: prof.label });
     }
-  });
-  if (signal?.aborted) return null;
 
-  // 合併階段二 + 階段三的完整規則實戰戰績
-  const verified = stage3Results.map((r3) => {
-    const r2 = s2ById.get(r3.card.id);
-    const wins = r3.wins + (r2?.wins || 0);
-    const draws = r3.draws + (r2?.draws || 0);
-    const losses = r3.losses + (r2?.losses || 0);
-    const games = r3.games + (r2?.games || 0);
-    return {
-      ...r3,
-      wins,
-      draws,
-      losses,
-      games,
-      winRate: games ? wins / games : 0,
-      scoreRate: games ? (wins + 0.5 * draws) / games : 0
-    };
-  });
+    onProgress?.({ stage: 'sim', done: 0, total: simPool.length, modelLabel: prof.label });
+    const stage2Results = await evaluateCandidatesWithExactRules({
+      deck,
+      targetCardId: resolvedTargetCardId,
+      candidateItems: simPool,
+      lineup,
+      playerWeights: deckAdaptedWeights || screenPlayerWeights,
+      playerWeightsByOpp: deckAdaptedByOpp,
+      enemyWeightsList,
+      gamesPerOpp: simGamesPerOpp,
+      seedPrefix: simSeedPrefix,
+      runtimeFn,
+      fastSim: verificationSim,
+      signal,
+      onCandidateProgress: (done, total) => {
+        onProgress?.({ stage: 'sim', done, total, modelLabel: prof.label });
+      }
+    });
+    if (signal?.aborted) return null;
+
+    const s2Orig = stage2Results.find((x) => x.isOriginal) || stage2Results[0];
+    const s2Others = stage2Results
+      .filter((x) => !x.isOriginal)
+      .sort((a, b) => b.scoreRate - a.scoreRate || b.winRate - a.winRate);
+    const finalists = [s2Orig, ...s2Others.slice(0, finalistKeep)].filter(Boolean);
+
+    if (prof.perCandidateAdapt && !optOverrides?.skipAdapt && adaptCandCount > 0) {
+      const playerWeightsByCandOpp = [];
+      onProgress?.({ stage: 'explore', done: 0, total: finalists.length, modelLabel: prof.label });
+      for (let fi = 0; fi < finalists.length; fi++) {
+        if (signal?.aborted) return null;
+        const item = finalists[fi];
+        const modDeck = item.isOriginal || item.card.id === resolvedTargetCardId
+          ? deck
+          : replaceDeckCardOnce(deck, resolvedTargetCardId, item.card.id);
+        const modMatched = (lexicon || pairwiseDb)
+          ? matchDeckStrategies(modDeck, lineup, lexicon, playerWeights, pairwiseDb, state.cardsById)
+          : null;
+        const modBonus = modMatched ? { ...cardBonusById, ...modMatched.cardBonusById } : cardBonusById;
+        const modSeedW = modMatched?.lexiconSeedWeights || deckAdaptedWeights || playerWeights;
+        const candAdapt = await exploreAdaptedWeights({
+          deckLike: modDeck,
+          cardBonusById: modBonus,
+          baseWeights: modSeedW,
+          seedLabel: `opt-1b5m-exp:${deck.id}:${resolvedTargetCardId}:${item.card.id}`,
+          adaptCount: adaptCandCount,
+          adaptGamesPerOpp,
+          fastEnemies,
+          enemyWeightsList,
+          fastSim,
+          gpuSim,
+          signal
+        });
+        if (!candAdapt || signal?.aborted) return null;
+        playerWeightsByCandOpp[fi] = candAdapt.playerWeightsByOpp;
+        onProgress?.({ stage: 'explore', done: fi + 1, total: finalists.length, modelLabel: prof.label });
+      }
+
+      const stage3GamesPerOpp = optOverrides?.verifyGamesPerOpp ?? (simGamesPerOpp + baseVerifyGamesPerOpp);
+      onProgress?.({ stage: 'verify', done: 0, total: finalists.length, modelLabel: prof.label });
+      verified = await evaluateCandidatesWithExactRules({
+        deck,
+        targetCardId: resolvedTargetCardId,
+        candidateItems: finalists,
+        lineup,
+        playerWeights: deckAdaptedWeights || screenPlayerWeights,
+        playerWeightsByCandOpp,
+        enemyWeightsList,
+        gamesPerOpp: stage3GamesPerOpp,
+        seedPrefix: `opt-exact-s3:${prof.id}:${deck.id}:${resolvedTargetCardId}`,
+        runtimeFn,
+        fastSim: verificationSim,
+        signal,
+        onCandidateProgress: (done, total) => {
+          onProgress?.({ stage: 'verify', done, total, modelLabel: prof.label });
+        }
+      });
+      if (signal?.aborted) return null;
+    } else {
+      const s2ById = new Map(stage2Results.map((x) => [x.card.id, x]));
+      const verifyGamesPerOpp = optOverrides?.verifyGamesPerOpp ?? baseVerifyGamesPerOpp;
+      onProgress?.({ stage: 'verify', done: 0, total: finalists.length, modelLabel: prof.label });
+      const stage3Results = await evaluateCandidatesWithExactRules({
+        deck,
+        targetCardId: resolvedTargetCardId,
+        candidateItems: finalists,
+        lineup,
+        playerWeights: deckAdaptedWeights || screenPlayerWeights,
+        playerWeightsByOpp: deckAdaptedByOpp,
+        enemyWeightsList,
+        gamesPerOpp: verifyGamesPerOpp,
+        seedPrefix: `opt-exact-s3:${deck.id}:${resolvedTargetCardId}`,
+        runtimeFn,
+        fastSim: verificationSim,
+        signal,
+        onCandidateProgress: (done, total) => {
+          onProgress?.({ stage: 'verify', done, total, modelLabel: prof.label });
+        }
+      });
+      if (signal?.aborted) return null;
+
+      verified = stage3Results.map((r3) => mergeExactEvalResults(s2ById.get(r3.card.id), r3));
+    }
+  }
 
   const baseline = verified.find((x) => x.isOriginal) || verified[0];
-  const ranked = [...verified].sort((a, b) => b.winRate - a.winRate || b.scoreRate - a.scoreRate || (a.isOriginal ? -1 : 1));
+  const ranked = [...verified].sort((a, b) =>
+    b.winRate - a.winRate
+    || (b.weightedWinRate ?? b.winRate) - (a.weightedWinRate ?? a.winRate)
+    || b.scoreRate - a.scoreRate
+    || (a.isOriginal ? -1 : 1)
+  );
   let best = ranked[0] || baseline;
   // 若最高候選卡勝率未顯著超越原卡（< +0.1%），誠實建議保留原卡
   if (best && baseline && !best.isOriginal && (best.winRate - baseline.winRate) < 0.001) {
@@ -4068,10 +4704,15 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
   return {
     deckId: deck.id,
     deckName: deck.name,
-    targetCardId,
+    targetCardId: resolvedTargetCardId,
+    requestedTargetCardId: targetCardId,
+    autoPickedFromAll: targetCardId === '__AUTO__',
+    modelId: prof.modelId,
+    optProfile: prof,
     origCard,
     totalCatalogCount,
     totalLegalChecked,
+    totalGtgRounds,
     baseline,
     best,
     topList
@@ -4080,10 +4721,28 @@ export async function executeDeckCardOptimize({ deck, targetCardId, lineup, onPr
 
 // 玩家友善版「牌組 AI 優化」彈窗（零技術術語，僅呈現操作與結果）
 export function renderDeckOptimizerModal(optState) {
-  const { deck, selectedCardId, running, progress, result } = optState;
+  const { deck, selectedCardId, running, progress, result } = optState || {};
   if (!deck) {
     return '<div class="empty-box is-dashed"><strong>請先選擇一套合法的 20 張牌組</strong></div>';
   }
+
+  const activeProf = resolveOptimizerProfile(optState.modelId || result?.modelId);
+  const modelOptions = listOptimizerModelOptions(state.modelManifest);
+  const activeModelId = activeProf.modelId;
+  const modelBarHtml = `
+    <div class="opt-model-bar">
+      <span class="opt-model-label">優化模式</span>
+      <div class="seg-group" role="group" aria-label="優化模式">
+        ${modelOptions.map((m) => {
+          const isActive = m.id === activeModelId;
+          return `<button type="button" class="seg-btn ${isActive ? 'is-active' : ''}" data-action="select-optimize-model" data-model-id="${esc(m.id)}" aria-pressed="${isActive ? 'true' : 'false'}">${esc(m.label)}</button>`;
+        }).join('')}
+      </div>
+      ${result && optState.modelId && optState.modelId !== result.modelId
+        ? '<button class="btn btn-primary mini" type="button" data-action="rerun-deck-optimize">以此模式重測</button>'
+        : ''}
+    </div>
+  `;
 
   const deckEntries = (deck.cards || []).map((entry) => ({
     ...entry,
@@ -4092,27 +4751,44 @@ export function renderDeckOptimizerModal(optState) {
 
   if (running) {
     const stage = progress?.stage || 'screen';
-    const isSim = stage === 'sim';
-    const isVerify = stage === 'verify';
     const done = Number(progress?.done || 0);
     const total = Math.max(1, Number(progress?.total || 1));
     const pct = Math.min(100, (done / total) * 100).toFixed(1);
-    const targetName = state.cardsById.get(selectedCardId)?.name || '所選卡牌';
-    const stageTitle = isVerify
-      ? '正在對前段推薦卡牌進行高精度實戰複核…'
-      : isSim
-        ? '正在進行完整規則實戰對局測試…'
-        : `正在為「${esc(targetName)}」篩選全卡庫相容卡牌…`;
-    const stageSub = isVerify
-      ? `正在複核前 ${total} 張高勝率候選卡（${done} / ${total}）`
-      : isSim
-        ? `已完成 ${done} / ${total} 組候選牌組實戰模擬（${pct}%）`
-        : `已檢驗 ${done.toLocaleString('zh-TW')} / ${total.toLocaleString('zh-TW')} 張符合規則的卡牌（${pct}%）`;
+    const rounds = Number(progress?.rounds || 0);
+    const modelLabel = progress?.modelLabel || activeProf.label;
+    const isAuto = selectedCardId === '__AUTO__' || stage === 'auto';
+    const targetName = isAuto
+      ? '自動尋優全牌組'
+      : (state.cardsById.get(selectedCardId)?.name || '所選卡牌');
+
+    let stageTitle;
+    let stageSub;
+    if (stage === 'auto') {
+      stageTitle = '正在掃描全牌組 20 張卡牌以鎖定最需優化替換位…';
+      stageSub = `已分析 ${done} / ${total} 種卡牌（${pct}%）`;
+    } else if (stage === 'explore') {
+      stageTitle = '正在為候選牌組學習最佳出牌策略…';
+      stageSub = `已完成 ${done} / ${total} 組候選牌組策略調優（${pct}%）`;
+    } else if (stage === 'gtg') {
+      stageTitle = '正在與前十熱門牌組進行雙邊博弈迭代收斂…';
+      stageSub = `已完成 ${done} / ${total} 組雙邊收斂（累計迭代 ${rounds} 次）`;
+    } else if (stage === 'verify') {
+      stageTitle = '正在對前段推薦卡牌進行高精度實戰複核…';
+      stageSub = `正在複核前 ${total} 張高勝率候選卡（${done} / ${total}）`;
+    } else if (stage === 'sim') {
+      stageTitle = '正在進行完整規則實戰對局測試…';
+      stageSub = `已完成 ${done} / ${total} 組候選牌組實戰模擬（${pct}%）`;
+    } else {
+      stageTitle = `正在為「${esc(targetName)}」篩選全卡庫相容卡牌…`;
+      stageSub = `已檢驗 ${done.toLocaleString('zh-TW')} / ${total.toLocaleString('zh-TW')} 張符合規則的卡牌（${pct}%）`;
+    }
+
     return `
       <div class="opt-modal">
         <div class="opt-progress-box">
           <div class="opt-progress-head">
             <div>
+              <span class="opt-model-badge">${esc(modelLabel)}</span>
               <strong>${stageTitle}</strong>
               <p class="sub">${stageSub}</p>
             </div>
@@ -4127,18 +4803,27 @@ export function renderDeckOptimizerModal(optState) {
   }
 
   if (result) {
-    const baseWr = (result.baseline.winRate * 100).toFixed(1);
-    const bestWr = (result.best.winRate * 100).toFixed(1);
-    const delta = (result.best.winRate - result.baseline.winRate) * 100;
-    const isSameBest = result.best.isOriginal || result.best.card.id === result.targetCardId;
+    const resultProf = resolveOptimizerProfile(result.optProfile || result.modelId);
+    const baseline = result.baseline || result.best;
+    const best = result.best || baseline;
+    const baseWr = ((baseline?.winRate || 0) * 100).toFixed(1);
+    const bestWr = ((best?.winRate || 0) * 100).toFixed(1);
+    const bestWeightedWr = (((best?.weightedWinRate ?? best?.winRate) || 0) * 100).toFixed(1);
+    const bestFirstWr = (((best?.firstWinRate ?? best?.winRate) || 0) * 100).toFixed(1);
+    const bestSecondWr = (((best?.secondWinRate ?? best?.winRate) || 0) * 100).toFixed(1);
+    const totalGames = Number(baseline?.games || 0);
+    const gtgSuffix = result.totalGtgRounds ? ` · 迭代 ${result.totalGtgRounds} 次` : '';
+    const delta = ((best?.winRate || 0) - (baseline?.winRate || 0)) * 100;
+    const isSameBest = best.isOriginal || best.card.id === result.targetCardId;
     const deltaText = isSameBest
       ? '已是最佳配置'
       : `${delta >= 0 ? '+' : ''}${delta.toFixed(1)}% 預估勝率`;
 
     const topRows = result.topList.map((item, idx) => {
       const c = item.card;
-      const wr = (item.winRate * 100).toFixed(1);
-      const diff = (item.winRate - result.baseline.winRate) * 100;
+      const wr = ((item.winRate || 0) * 100).toFixed(1);
+      const wWr = (((item.weightedWinRate ?? item.winRate) || 0) * 100).toFixed(1);
+      const diff = ((item.winRate || 0) - (baseline?.winRate || 0)) * 100;
       const diffStr = item.isOriginal ? '目前使用' : `${diff >= 0 ? '+' : ''}${diff.toFixed(1)}%`;
       const typesHtml = cardPrimaryTypes(c).map((t) => renderEnergyToken(t.key, 'sm')).join('');
       const thumb = renderCardImgTag(c, 'opt-row-thumb', false);
@@ -4155,7 +4840,8 @@ export function renderDeckOptimizerModal(optState) {
             <span class="sub">${esc(c.setName || c.set || '')}</span>
           </div>
           <div class="opt-row-stat">
-            <strong>${wr}%</strong>
+            <strong>綜合 ${wr}%</strong>
+            <small>加權 ${wWr}%</small>
             <small class="${diff > 0.05 ? 'is-up' : ''}">${diffStr}</small>
           </div>
           <div class="opt-row-act">
@@ -4169,6 +4855,14 @@ export function renderDeckOptimizerModal(optState) {
 
     return `
       <div class="opt-modal">
+        ${modelBarHtml}
+        <div class="opt-kpi-strip">
+          <span class="opt-model-badge">${esc(resultProf.label)}</span>
+          <div class="opt-kpi-chip"><span>綜合勝率</span><b>${bestWr}%</b></div>
+          <div class="opt-kpi-chip"><span>環境加權</span><b>${bestWeightedWr}%</b></div>
+          <div class="opt-kpi-chip"><span>先攻 ${bestFirstWr}% · 後攻 ${bestSecondWr}%</span></div>
+          <div class="opt-kpi-chip"><span>共 ${totalGames.toLocaleString('zh-TW')} 局${gtgSuffix}</span></div>
+        </div>
         <div class="opt-compare-card">
           <div class="opt-compare-side">
             <span class="opt-side-tag">原本卡牌</span>
@@ -4182,8 +4876,8 @@ export function renderDeckOptimizerModal(optState) {
           </div>
           <div class="opt-compare-side is-recommend">
             <span class="opt-side-tag is-accent">AI 建議填入</span>
-            <div class="opt-card-preview">${renderCardImgTag(result.best.card, 'opt-hero-img', false)}</div>
-            <strong>${esc(result.best.card?.name || '')}</strong>
+            <div class="opt-card-preview">${renderCardImgTag(best.card, 'opt-hero-img', false)}</div>
+            <strong>${esc(best.card?.name || '')}</strong>
             <span class="opt-wr-num is-accent">${bestWr}%</span>
           </div>
         </div>
@@ -4191,8 +4885,8 @@ export function renderDeckOptimizerModal(optState) {
         <div class="actions opt-hero-actions">
           ${isSameBest
             ? '<button class="btn btn-primary" type="button" data-action="reset-deck-optimize">挑選其他卡牌優化</button>'
-            : `<button class="btn btn-primary" type="button" data-action="apply-deck-optimize" data-new-id="${esc(result.best.card.id)}" data-mode="replace">一鍵替換並儲存</button>
-               <button class="btn btn-outline" type="button" data-action="apply-deck-optimize" data-new-id="${esc(result.best.card.id)}" data-mode="copy">另存為新牌組</button>
+            : `<button class="btn btn-primary" type="button" data-action="apply-deck-optimize" data-new-id="${esc(best.card.id)}" data-mode="replace">一鍵替換並儲存</button>
+               <button class="btn btn-outline" type="button" data-action="apply-deck-optimize" data-new-id="${esc(best.card.id)}" data-mode="copy">另存為新牌組</button>
                <button class="btn btn-outline" type="button" data-action="reset-deck-optimize">改選其他卡牌</button>`}
         </div>
 
@@ -4204,7 +4898,10 @@ export function renderDeckOptimizerModal(optState) {
     `;
   }
 
-  const chosenCard = selectedCardId ? state.cardsById.get(selectedCardId) : null;
+  const isAutoSelected = selectedCardId === '__AUTO__';
+  const chosenCard = (!isAutoSelected && selectedCardId) ? state.cardsById.get(selectedCardId) : null;
+  const canStart = isAutoSelected || Boolean(chosenCard);
+  const autoCardHtml = `<button type="button" class="opt-pick-card opt-auto-card ${isAutoSelected ? 'is-selected' : ''}" data-action="select-optimize-card" data-card-id="__AUTO__" aria-pressed="${isAutoSelected ? 'true' : 'false'}"><span class="opt-auto-tag">20張全檢</span><strong class="opt-auto-title">自動尋優全牌組</strong></button>`;
   const pickCardsHtml = deckEntries.map((entry) => {
     const c = entry.card;
     const isSel = selectedCardId === c.id;
@@ -4227,10 +4924,11 @@ export function renderDeckOptimizerModal(optState) {
 
   return `
     <div class="opt-modal">
-      <div class="opt-pick-grid">${pickCardsHtml}</div>
+      ${modelBarHtml}
+      <div class="opt-pick-grid">${autoCardHtml}${pickCardsHtml}</div>
       <div class="opt-start-bar">
-        <span class="sub">${chosenCard ? `已選：<b>${esc(chosenCard.name)}</b>` : '選擇欲替換卡牌'}</span>
-        <button class="btn btn-primary" type="button" data-action="start-deck-optimize" ${chosenCard ? '' : 'disabled'}>開始 AI 優化</button>
+        <span class="sub">${isAutoSelected ? '已選：<b>自動尋優全牌組</b>' : (chosenCard ? `已選：<b>${esc(chosenCard.name)}</b>` : '選擇欲替換卡牌')}</span>
+        <button class="btn btn-primary" type="button" data-action="start-deck-optimize" ${canStart ? '' : 'disabled'}>開始 AI 優化</button>
       </div>
     </div>
   `;

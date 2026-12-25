@@ -2209,6 +2209,67 @@ function dispatchPlayerAction(action) {
   }
 }
 
+function syncDeckOptimizerModal(opt, deck, bindAssets = false) {
+  if (!dialogEl.open || !opt || !deck || uiState.battle.optimizer !== opt) return;
+  dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
+  if (bindAssets) {
+    bindFoilEffects(dialogBodyEl);
+    bindCardImageFallback(dialogBodyEl);
+  }
+}
+
+async function runDeckOptimizerModal(opt, deck) {
+  if (!opt || opt.running || !opt.selectedCardId || !deck) return;
+  const lineup = resolveOpponentLineup(state.meta, null).selected;
+  if (lineup.length < 10) { showNotice('賽事環境資料尚未就緒'); return; }
+
+  uiState.battle.optAbortCtrl?.abort();
+  const ctrl = new AbortController();
+  uiState.battle.optAbortCtrl = ctrl;
+  opt.running = true;
+  opt.result = null;
+  opt.effectiveTargetCardId = null;
+  opt.progress = opt.selectedCardId === '__AUTO__'
+    ? { stage: 'auto', done: 0, total: Math.max(1, deck.cards?.length || 1) }
+    : { stage: 'screen', done: 0, total: state.cards.length || state.catalog?.count || 0 };
+  syncDeckOptimizerModal(opt, deck, false);
+
+  try {
+    const res = await executeDeckCardOptimize({
+      deck,
+      targetCardId: opt.selectedCardId,
+      lineup,
+      modelId: opt.modelId,
+      signal: ctrl.signal,
+      onProgress: (info) => {
+        opt.progress = info;
+        if (!ctrl.signal.aborted) {
+          syncDeckOptimizerModal(opt, deck, false);
+        }
+      }
+    });
+    if (!res || ctrl.signal.aborted) {
+      opt.running = false;
+      opt.progress = null;
+      return;
+    }
+    opt.running = false;
+    opt.progress = null;
+    opt.result = res;
+    if (opt.selectedCardId === '__AUTO__' && res?.targetCardId) {
+      opt.effectiveTargetCardId = res.targetCardId;
+    }
+    syncDeckOptimizerModal(opt, deck, true);
+  } catch (err) {
+    opt.running = false;
+    opt.progress = null;
+    syncDeckOptimizerModal(opt, deck, true);
+    if (!ctrl.signal.aborted) {
+      showNotice(err?.message || '優化過程中斷');
+    }
+  }
+}
+
 async function handleAction(el) {
   const action = el.dataset.action;
   const id = el.dataset.id;
@@ -2924,10 +2985,19 @@ async function handleAction(el) {
     const issues = state.cardsMissing ? [] : validateDeck(deck, state.cardsById);
     if (issues.length > 0) { showNotice(issues[0]); return; }
     uiState.battle.optAbortCtrl?.abort();
-    const firstCardId = deck.cards?.[0]?.id || '';
+    const fallbackModelId = isAndroidOrMobileEnv()
+      ? (state.modelManifest?.mobileDefaultModelId || 'lite-1m5q')
+      : (state.modelManifest?.defaultModelId || 'v3');
+    const defaultModelId = (currentRoute() === 'battle' && uiState.battle.modelId)
+      ? uiState.battle.modelId
+      : (uiState.battle.optModelId || uiState.battle.modelId || fallbackModelId);
+    uiState.battle.optModelId = defaultModelId;
+    const firstCardId = deck.cards?.[0]?.id || '__AUTO__';
     uiState.battle.optimizer = {
       deckId: deck.id,
+      modelId: defaultModelId,
       selectedCardId: firstCardId,
+      effectiveTargetCardId: null,
       running: false,
       progress: null,
       result: null
@@ -2936,15 +3006,24 @@ async function handleAction(el) {
     return;
   }
 
+  if (action === 'select-optimize-model') {
+    const opt = uiState.battle.optimizer;
+    if (!opt || opt.running) return;
+    opt.modelId = el.dataset.modelId || 'v3';
+    uiState.battle.optModelId = opt.modelId;
+    const deck = state.decks.find((d) => d.id === opt.deckId);
+    syncDeckOptimizerModal(opt, deck, true);
+    return;
+  }
+
   if (action === 'select-optimize-card') {
     const opt = uiState.battle.optimizer;
     if (!opt || opt.running) return;
     opt.selectedCardId = el.dataset.cardId || '';
+    opt.effectiveTargetCardId = null;
     opt.result = null;
     const deck = state.decks.find((d) => d.id === opt.deckId);
-    if (dialogEl.open && deck) {
-      dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-    }
+    syncDeckOptimizerModal(opt, deck, true);
     return;
   }
 
@@ -2955,10 +3034,9 @@ async function handleAction(el) {
     opt.running = false;
     opt.progress = null;
     opt.result = null;
+    opt.effectiveTargetCardId = null;
     const deck = state.decks.find((d) => d.id === opt.deckId);
-    if (dialogEl.open && deck) {
-      dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-    }
+    syncDeckOptimizerModal(opt, deck, true);
     return;
   }
 
@@ -2969,9 +3047,7 @@ async function handleAction(el) {
       opt.running = false;
       opt.progress = null;
       const deck = state.decks.find((d) => d.id === opt.deckId);
-      if (dialogEl.open && deck) {
-        dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-      }
+      syncDeckOptimizerModal(opt, deck, true);
     }
     showNotice('已取消優化');
     return;
@@ -2982,45 +3058,17 @@ async function handleAction(el) {
     if (!opt || opt.running || !opt.selectedCardId) return;
     const deck = state.decks.find((d) => d.id === opt.deckId);
     if (!deck) { showNotice('找不到目標牌組'); return; }
-    const lineup = resolveOpponentLineup(state.meta, null).selected;
-    if (lineup.length < 10) { showNotice('賽事環境資料尚未就緒'); return; }
+    await runDeckOptimizerModal(opt, deck);
+    return;
+  }
 
-    uiState.battle.optAbortCtrl?.abort();
-    const ctrl = new AbortController();
-    uiState.battle.optAbortCtrl = ctrl;
-    opt.running = true;
-    opt.result = null;
-    opt.progress = { stage: 'screen', done: 0, total: state.cards.length || state.catalog?.count || 0 };
-    dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-
-    try {
-      const res = await executeDeckCardOptimize({
-        deck,
-        targetCardId: opt.selectedCardId,
-        lineup,
-        signal: ctrl.signal,
-        onProgress: (info) => {
-          opt.progress = info;
-          if (dialogEl.open && !ctrl.signal.aborted) {
-            dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-          }
-        }
-      });
-      if (!res || ctrl.signal.aborted) return;
-      opt.running = false;
-      opt.progress = null;
-      opt.result = res;
-      if (dialogEl.open) {
-        dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-      }
-    } catch (err) {
-      opt.running = false;
-      opt.progress = null;
-      if (dialogEl.open) {
-        dialogBodyEl.innerHTML = renderDeckOptimizerModal({ ...opt, deck });
-      }
-      showNotice(err?.message || '優化過程中斷');
-    }
+  if (action === 'rerun-deck-optimize') {
+    const opt = uiState.battle.optimizer;
+    if (!opt || opt.running) return;
+    const deck = state.decks.find((d) => d.id === opt.deckId);
+    if (!deck) { showNotice('找不到目標牌組'); return; }
+    opt.selectedCardId = opt.selectedCardId || opt.result?.targetCardId || deck.cards?.[0]?.id;
+    await runDeckOptimizerModal(opt, deck);
     return;
   }
 
@@ -3031,8 +3079,12 @@ async function handleAction(el) {
     if (!opt || !newId) return;
     const deck = state.decks.find((d) => d.id === opt.deckId);
     if (!deck) { showNotice('找不到目標牌組'); return; }
+    const replaceTargetId = (opt.selectedCardId && opt.selectedCardId !== '__AUTO__')
+      ? opt.selectedCardId
+      : (opt.result?.targetCardId || opt.effectiveTargetCardId);
+    if (!replaceTargetId) { showNotice('找不到欲替換的目標卡牌'); return; }
     try {
-      const nextDeck = replaceDeckCardOnce(deck, opt.selectedCardId, newId, state.cardsById);
+      const nextDeck = replaceDeckCardOnce(deck, replaceTargetId, newId, state.cardsById);
       nextDeck.cards = sortDeckEntriesPtcgpDefault(nextDeck.cards, state.cardsById);
       nextDeck.featuredPokemon = resolveFeaturedPokemon(nextDeck, state.cardsById, state.spriteMap).map((x) => x.slug);
       nextDeck.customOrder = true;
@@ -3045,11 +3097,13 @@ async function handleAction(el) {
         });
         state.selectedDeckId = copied.id;
         uiState.battle.deckId = copied.id;
+        uiState.battle.activeRunId = null;
         if (dialogEl.open) dialogEl.close();
         renderRoute();
         showNotice(`已另存為「${copied.name}」（換入 ${newCardName}）`);
       } else {
         await saveDeck(nextDeck);
+        uiState.battle.activeRunId = null;
         if (dialogEl.open) dialogEl.close();
         renderRoute();
         showNotice(`已替換為「${newCardName}」並儲存牌組`);

@@ -243,6 +243,254 @@ export const GTG_FULL_MODEL_PROFILE = Object.freeze({
   deepGamesPerOpponent: 500000
 });
 
+export const LITE_OPT_MODEL_PROFILE = Object.freeze({
+  id: '1m5q',
+  modelId: 'lite-1m5q',
+  mode: 'standard',
+  label: '1M5Q轻量模型',
+  screenGamesPerOppGpu: 120,
+  screenGamesPerOppCpu: 20,
+  poolSizeDesktop: 28,
+  poolSizeMobile: 20,
+  adaptCandidates: 16,
+  adaptGamesPerOppGpu: 20000,
+  adaptGamesPerOppCpu: 4000,
+  adaptGamesPerOppMobile: 2000,
+  perCandidateAdapt: false,
+  gtgRoundGamesGpu: 200000,
+  gtgRoundGamesCpu: 32000,
+  gtgRoundGamesMobile: 16000,
+  gtgEvalGamesGpu: 10000,
+  gtgEvalGamesCpu: 2500,
+  convergenceTolerance: 0.001,
+  maxRounds: 12,
+  candidateCount: 20,
+  simGamesPerOppDesktop: 16,
+  simGamesPerOppMobile: 8,
+  finalistKeepDesktop: 9,
+  finalistKeepMobile: 6,
+  verifyGamesPerOppDesktop: 40,
+  verifyGamesPerOppMobile: 20
+});
+
+export const FULL_OPT_MODEL_PROFILE = Object.freeze({
+  id: '1b5m',
+  modelId: 'v3',
+  mode: 'standard',
+  label: '1B5M全量模型',
+  screenGamesPerOppGpu: 400,
+  screenGamesPerOppCpu: 80,
+  poolSizeDesktop: 40,
+  poolSizeMobile: 26,
+  adaptCandidates: 40,
+  adaptGamesPerOppGpu: 120000,
+  adaptGamesPerOppCpu: 16000,
+  adaptGamesPerOppMobile: 8000,
+  perCandidateAdapt: true,
+  gtgRoundGamesGpu: 600000,
+  gtgRoundGamesCpu: 80000,
+  gtgRoundGamesMobile: 36000,
+  gtgEvalGamesGpu: 40000,
+  gtgEvalGamesCpu: 6000,
+  convergenceTolerance: 0.001,
+  maxRounds: 12,
+  candidateCount: 40,
+  simGamesPerOppDesktop: 40,
+  simGamesPerOppMobile: 20,
+  finalistKeepDesktop: 12,
+  finalistKeepMobile: 8,
+  verifyGamesPerOppDesktop: 160,
+  verifyGamesPerOppMobile: 60
+});
+
+export const GTG_LITE_OPT_MODEL_PROFILE = Object.freeze({
+  id: 'gtg-elite-lite',
+  modelId: 'gtg-elite-lite',
+  mode: 'gtg',
+  label: 'GTG精英轻量模型',
+  screenGamesPerOppGpu: 160,
+  screenGamesPerOppCpu: 32,
+  poolSizeDesktop: 24,
+  poolSizeMobile: 16,
+  adaptCandidates: 0,
+  adaptGamesPerOppGpu: 0,
+  adaptGamesPerOppCpu: 0,
+  adaptGamesPerOppMobile: 0,
+  perCandidateAdapt: false,
+  gtgRoundGamesGpu: 200000,
+  gtgRoundGamesCpu: 32000,
+  gtgRoundGamesMobile: 16000,
+  gtgEvalGamesGpu: 10000,
+  gtgEvalGamesCpu: 2500,
+  convergenceTolerance: 0.001,
+  maxRounds: 12,
+  candidateCount: 20,
+  simGamesPerOppDesktop: 16,
+  simGamesPerOppMobile: 8,
+  finalistKeepDesktop: 7,
+  finalistKeepMobile: 5,
+  verifyGamesPerOppDesktop: 44,
+  verifyGamesPerOppMobile: 22
+});
+
+export const GTG_FULL_OPT_MODEL_PROFILE = Object.freeze({
+  id: 'gtg-full',
+  modelId: 'gtg-full',
+  mode: 'gtg',
+  label: 'GTG全量模型',
+  screenGamesPerOppGpu: 400,
+  screenGamesPerOppCpu: 80,
+  poolSizeDesktop: 32,
+  poolSizeMobile: 20,
+  adaptCandidates: 0,
+  adaptGamesPerOppGpu: 0,
+  adaptGamesPerOppCpu: 0,
+  adaptGamesPerOppMobile: 0,
+  perCandidateAdapt: false,
+  gtgRoundGamesGpu: 600000,
+  gtgRoundGamesCpu: 80000,
+  gtgRoundGamesMobile: 36000,
+  gtgEvalGamesGpu: 40000,
+  gtgEvalGamesCpu: 6000,
+  convergenceTolerance: 0.0001,
+  maxRounds: 24,
+  candidateCount: 40,
+  simGamesPerOppDesktop: 32,
+  simGamesPerOppMobile: 16,
+  finalistKeepDesktop: 9,
+  finalistKeepMobile: 6,
+  verifyGamesPerOppDesktop: 108,
+  verifyGamesPerOppMobile: 44
+});
+
+export const OPTIMIZER_MODEL_PROFILES = Object.freeze([
+  FULL_OPT_MODEL_PROFILE,
+  LITE_OPT_MODEL_PROFILE,
+  GTG_LITE_OPT_MODEL_PROFILE,
+  GTG_FULL_OPT_MODEL_PROFILE
+]);
+
+export function resolveOptimizerProfile(modelOrId) {
+  if (modelOrId == null) return { ...LITE_OPT_MODEL_PROFILE };
+  if (typeof modelOrId === 'string') {
+    const raw = modelOrId.trim();
+    if (!raw) return { ...LITE_OPT_MODEL_PROFILE };
+    const low = raw.toLowerCase();
+    if (low === 'v3' || low === '1b5m' || low === 'selfplay-cem-v3' || raw === '1B5M全量模型') {
+      return { ...FULL_OPT_MODEL_PROFILE };
+    }
+    if (low === 'lite-1m5q' || low === '1m5q' || raw === '1M5Q轻量模型') {
+      return { ...LITE_OPT_MODEL_PROFILE };
+    }
+    if (low === 'gtg-elite-lite' || low === 'gtg-lite' || raw === 'GTG精英轻量模型') {
+      return { ...GTG_LITE_OPT_MODEL_PROFILE };
+    }
+    if (low === 'gtg-full' || raw === 'GTG全量模型') {
+      return { ...GTG_FULL_OPT_MODEL_PROFILE };
+    }
+    return resolveOptimizerProfile({ id: raw });
+  }
+  if (typeof modelOrId !== 'object') return { ...LITE_OPT_MODEL_PROFILE };
+
+  const hasDirectOptFields = !modelOrId.optProfile
+    && !modelOrId.simProfile
+    && !modelOrId.metaEntry
+    && (
+      modelOrId.screenGamesPerOppGpu !== undefined
+      || modelOrId.screenGamesPerOppCpu !== undefined
+      || modelOrId.simGamesPerOppDesktop !== undefined
+      || modelOrId.verifyGamesPerOppDesktop !== undefined
+      || modelOrId.perCandidateAdapt !== undefined
+      || modelOrId.poolSizeDesktop !== undefined
+      || modelOrId.adaptCandidates !== undefined
+    );
+  const op = modelOrId.optProfile || modelOrId.metaEntry?.optProfile || (hasDirectOptFields ? modelOrId : null);
+  const rawSp = modelOrId.simProfile || modelOrId.metaEntry?.simProfile || null;
+
+  if (!op && !rawSp && !modelOrId.id && !modelOrId.modelId && !modelOrId.version && !modelOrId.name && !modelOrId.label) {
+    return { ...LITE_OPT_MODEL_PROFILE };
+  }
+
+  const simProf = resolveModelSimProfile(modelOrId);
+  const tag = String(
+    op?.id || op?.modelId || modelOrId.id || modelOrId.modelId || modelOrId.metaEntry?.id || modelOrId.version || simProf?.id || ''
+  ).toLowerCase();
+  const labelHint = String(op?.label || modelOrId.label || modelOrId.metaEntry?.label || modelOrId.name || rawSp?.label || '');
+  const isGtg = op?.mode === 'gtg' || (!op?.mode && (simProf.mode === 'gtg' || tag.includes('gtg')));
+
+  if (isGtg) {
+    const isGtgFull = tag.includes('gtg-full')
+      || labelHint === 'GTG全量模型'
+      || (Number(op?.convergenceTolerance) > 0 && Number(op.convergenceTolerance) <= 0.0005)
+      || Number(op?.maxRounds || 0) >= 20
+      || Number(op?.candidateCount || 0) >= 32
+      || (Number(simProf.convergenceTolerance) > 0 && Number(simProf.convergenceTolerance) <= 0.0005)
+      || Number(simProf.maxRounds || 0) >= 20
+      || Number(simProf.candidateCount || 0) >= 32
+      || Number(simProf.evalGamesPerOpponent || 0) >= 100000
+      || Number(simProf.roundGamesPerOpponent || 0) >= 5000000;
+    const base = isGtgFull ? GTG_FULL_OPT_MODEL_PROFILE : GTG_LITE_OPT_MODEL_PROFILE;
+    const isCanonical = tag === 'gtg-elite-lite' || tag === 'gtg-full' || tag === 'gtg-lite';
+    const derivedFromSim = {};
+    if (rawSp?.convergenceTolerance !== undefined) derivedFromSim.convergenceTolerance = rawSp.convergenceTolerance;
+    if (rawSp?.maxRounds !== undefined) derivedFromSim.maxRounds = rawSp.maxRounds;
+    if (rawSp?.candidateCount !== undefined) derivedFromSim.candidateCount = rawSp.candidateCount;
+    return {
+      ...base,
+      ...derivedFromSim,
+      ...(op || {}),
+      id: op?.id || (isCanonical ? base.id : (rawSp?.id || modelOrId.id || base.id)),
+      modelId: op?.modelId || modelOrId.metaEntry?.id || (isCanonical ? base.modelId : (modelOrId.id || modelOrId.modelId || base.modelId)),
+      mode: 'gtg',
+      label: op?.label || modelOrId.label || modelOrId.metaEntry?.label || modelOrId.name || rawSp?.label || base.label
+    };
+  }
+
+  const isLite = tag.includes('1m5q')
+    || tag.includes('lite')
+    || labelHint.includes('轻量')
+    || labelHint.includes('輕量')
+    || (hasDirectOptFields && !op?.id && !op?.modelId && !op?.perCandidateAdapt && !(Number(op?.verifyGamesPerOppDesktop) >= 100) && !(Number(op?.simGamesPerOppDesktop) >= 30))
+    || (!hasDirectOptFields && (
+      (Number(simProf.totalBatchGames) > 0 && Number(simProf.totalBatchGames) < 500000)
+      || (Number(simProf.gamesPerOpponent) > 0 && Number(simProf.gamesPerOpponent) < 50000)
+      || (Number(simProf.exploreTotalGames) > 0 && Number(simProf.exploreTotalGames) < 100000000)
+    ));
+  const base = isLite ? LITE_OPT_MODEL_PROFILE : FULL_OPT_MODEL_PROFILE;
+  const isCanonical = tag === 'v3' || tag === '1b5m' || tag === 'selfplay-cem-v3' || tag === 'lite-1m5q' || tag === '1m5q';
+  return {
+    ...base,
+    ...(op || {}),
+    id: op?.id || (isCanonical ? base.id : (rawSp?.id || modelOrId.id || base.id)),
+    modelId: op?.modelId || modelOrId.metaEntry?.id || (isCanonical ? base.modelId : (modelOrId.id || modelOrId.modelId || base.modelId)),
+    mode: op?.mode || base.mode,
+    label: op?.label || modelOrId.label || modelOrId.metaEntry?.label || modelOrId.name || rawSp?.label || base.label
+  };
+}
+
+export function listOptimizerModelOptions(modelManifest = null) {
+  const models = Array.isArray(modelManifest?.models) && modelManifest.models.length > 0
+    ? modelManifest.models
+    : null;
+  if (models) {
+    return models.map((entry) => {
+      const prof = resolveOptimizerProfile(entry);
+      return {
+        id: entry.id || prof.modelId,
+        profileId: prof.id,
+        label: entry.label || prof.label,
+        mode: prof.mode
+      };
+    });
+  }
+  return OPTIMIZER_MODEL_PROFILES.map((prof) => ({
+    id: prof.modelId,
+    profileId: prof.id,
+    label: prof.label,
+    mode: prof.mode
+  }));
+}
+
 export function resolveModelSimProfile(modelOrRun) {
   const sp = modelOrRun?.simProfile || modelOrRun?.metaEntry?.simProfile;
   const tag = String(sp?.id || modelOrRun?.id || modelOrRun?.modelId || modelOrRun?.version || modelOrRun?.modelVersion || '').toLowerCase();
@@ -2795,13 +3043,28 @@ function rarityPreferenceScore(card, collection = {}) {
   return score;
 }
 
+function computePairwiseSynergyDelta(cardId, remainingEntries, pairwiseDb, cardsById) {
+  if (!pairwiseDb?.matrix || !pairwiseDb.cardIdxById || !cardId || !remainingEntries?.length) return 0;
+  let sum = 0;
+  for (const remEntry of remainingEntries) {
+    const cnt = Number(remEntry?.count || 0);
+    if (cnt <= 0 || !remEntry?.id) continue;
+    const ps = lookupPairwiseStrategy(pairwiseDb, cardId, remEntry.id, cardsById);
+    if (ps && Number.isFinite(ps.delta)) {
+      sum += ps.delta * (cnt / 19);
+    }
+  }
+  return roundW(Math.max(-0.08, Math.min(0.08, sum)));
+}
+
 export function buildLegalReplacementCandidates({
   deck,
   targetCardId,
   allCards = [],
   cardsById = new Map(),
   collection = {},
-  cardBonusById = {}
+  cardBonusById = {},
+  pairwiseDb = null
 }) {
   const remainingEntries = [];
   let removed = false;
@@ -2923,7 +3186,9 @@ export function buildLegalReplacementCandidates({
     }
   }
   const origCard = cardsById.get(targetCardId);
-  const origEnc = encodeCardForOptimizer(origCard, Number(cardBonusById[targetCardId] || 0), optCtx);
+  const origPairwiseDelta = computePairwiseSynergyDelta(origCard?.id || targetCardId, remainingEntries, pairwiseDb, cardsById);
+  const origBonus = Number(cardBonusById[targetCardId] || 0) + origPairwiseDelta;
+  const origEnc = encodeCardForOptimizer(origCard, origBonus, optCtx);
   const baseDeck20 = [...baseCards19, origEnc];
   const deckEnergyMask = encodeDeckEnergyMask(deck?.energy, baseDeck20);
   for (const c of baseDeck20) c.deckEnergyMask = deckEnergyMask;
@@ -2940,7 +3205,8 @@ export function buildLegalReplacementCandidates({
     isOriginal: true,
     compatible: true,
     representedCount: 1,
-    prefScore: 9999
+    prefScore: 9999,
+    pairwiseDelta: origPairwiseDelta
   });
 
   const origLimitKey = origCard ? (origCard.limitName || origCard.nameEn || origCard.name) : '';
@@ -2960,7 +3226,8 @@ export function buildLegalReplacementCandidates({
       continue;
     }
 
-    const bonus = Number(cardBonusById[card.id] || 0);
+    const pairwiseDelta = computePairwiseSynergyDelta(card.id, remainingEntries, pairwiseDb, cardsById);
+    const bonus = Number(cardBonusById[card.id] || 0) + pairwiseDelta;
     const enc = encodeCardForOptimizer(card, bonus, optCtx);
     enc.deckEnergyMask = deckEnergyMask;
 
@@ -2990,7 +3257,8 @@ export function buildLegalReplacementCandidates({
         isOriginal: false,
         compatible: true,
         representedCount: 1,
-        prefScore: pref
+        prefScore: pref,
+        pairwiseDelta
       });
     } else {
       existing.representedCount++;
@@ -2998,6 +3266,7 @@ export function buildLegalReplacementCandidates({
         existing.card = card;
         existing.encoded = enc;
         existing.prefScore = pref;
+        existing.pairwiseDelta = pairwiseDelta;
       }
     }
   }
