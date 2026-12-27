@@ -3586,8 +3586,11 @@ body.is-ptcgp-fullscreen .route-stage {
   padding: 16px;
 }
 .ptcgp-result-card {
-  width: min(392px, 100%);
-  padding: 18px 14px;
+  width: fit-content;
+  min-width: min(392px, 100%);
+  max-width: min(540px, 100%);
+  padding: 18px 20px;
+  box-sizing: border-box;
   border-radius: 2px;
   border: 3px solid #141414;
   border-top: 6px solid #d62828;
@@ -3602,15 +3605,20 @@ body.is-ptcgp-fullscreen .route-stage {
   border-top-color: #18a558;
 }
 .ptcgp-result-head {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
   font-size: 1.06rem;
   font-weight: 900;
   color: #141414;
 }
 .ptcgp-result-card.is-win .ptcgp-result-head { color: #157a3d; }
 .ptcgp-result-card .actions {
-  flex-wrap: nowrap;
+  flex-wrap: wrap;
   justify-content: center;
-  gap: 6px;
+  gap: 8px;
+  padding: 0 3px 3px 0;
 }
 .ptcgp-result-card .btn {
   border-radius: 0;

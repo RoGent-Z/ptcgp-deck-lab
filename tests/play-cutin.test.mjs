@@ -284,6 +284,8 @@ test('speed mode toggles, VFX layer order, and off-center non-blocking overlays 
   assert.match(css, /\.cutin-sil-color\b/);
   assert.match(css, /\.cutin-turn-wipe\.is-match-point\b/);
   assert.match(css, /\.play-end-card\.is-peeking\b/);
+  assert.match(css, /\.ptcgp-result-card\s*\{[^}]*max-width:\s*min\(540px,\s*100%\)/s);
+  assert.match(css, /\.ptcgp-result-card\s+\.actions\s*\{[^}]*flex-wrap:\s*wrap/s);
   assert.match(css, /\.ptcgp-energy-medallion\b/);
   assert.match(css, /\.ptcgp-hp-fill\b/);
 });
