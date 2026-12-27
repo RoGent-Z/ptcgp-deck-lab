@@ -260,4 +260,61 @@ test('Rust WASM and WebGPU simulators sync Serperior dynamic HP using effective 
   assert.match(wgSync, /eff_typed_energy\(p,\s*s,\s*et,\s*turn\)/);
   assert.match(wgSync, /eff_energy\(p,\s*s,\s*turn\)/);
   assert.match(wg, /slot_add_e\(cur,\s*best_a,\s*turn_etype,\s*1\);\s*sync_team_hp\(cur,\s*turn_i\);/);
+  assert.match(rs, /!cant_ret\s*&&\s*eff_energy\(&board,\s*cur,\s*0,\s*stadium,\s*turn\)\s*>=\s*r_cost/);
+  assert.match(rs, /card\.has_type\(0\)\s*&&\s*has_serperior\(&board,\s*cur,\s*stadium,\s*turn\)/);
+  assert.match(wg, /!cant_ret\s*&&\s*eff_energy\(cur,\s*0u,\s*turn_i\)\s*>=\s*r_cost/);
+  assert.match(wg, /c_has_type\(act_c,\s*0\)\s*&&\s*has_serperior\(cur,\s*turn_i\)/);
+});
+
+test('Serperior Jungle Totem (A1a-006) counts Grass energies as 2 for Grass retreat cost and minimal discard', () => {
+  // 1) Retreat cost 2 Grass with 1 real Grass + A1a-006 on bench -> CAN retreat, discards 1 Grass
+  const s1 = makeGame(0, 'grass');
+  putSlot(s1, 0, 0, 'A1a-006', ['grass'], { turnPlaced: 1 }); // retreat 2
+  putSlot(s1, 0, 1, 'A1a-006', [], { turnPlaced: 1 });
+  putSlot(s1, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  const r1 = getLegalActions(s1, 0).find((a) => a.kind === 'retreat' && a.benchSlot === 1);
+  assert.ok(r1, 'Grass Pokemon with retreat 2 and 1 real Grass energy should be able to retreat with Serperior');
+  applyPlayAction(s1, 0, r1);
+  assert.equal(s1.board[0][1].energy, 0);
+
+  // 2) Retreat cost 2 Grass (B4a-005? Check A1a-006) with 2 real Grass -> discards ONLY 1 Grass, leaving 1 real Grass
+  const s2 = makeGame(0, 'grass');
+  putSlot(s2, 0, 0, 'A1a-006', ['grass', 'grass'], { turnPlaced: 1 });
+  putSlot(s2, 0, 1, 'A1a-006', [], { turnPlaced: 1 });
+  putSlot(s2, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  applyPlayAction(s2, 0, getLegalActions(s2, 0).find((a) => a.kind === 'retreat' && a.benchSlot === 1));
+  assert.equal(s2.board[0][1].energy, 1, 'Retreat 2 must discard only 1 real Grass energy under Serperior');
+
+  // 3) Retreat cost 3 (A1-003 Venusaur) with 1 Grass + 1 Water -> CAN retreat (2+1=3), discards both
+  const s3 = makeGame(0, 'grass');
+  putSlot(s3, 0, 0, 'A1-003', ['grass', 'water'], { turnPlaced: 1 }); // retreat 3
+  putSlot(s3, 0, 1, 'A1a-006', [], { turnPlaced: 1 });
+  putSlot(s3, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  const r3 = getLegalActions(s3, 0).find((a) => a.kind === 'retreat' && a.benchSlot === 1);
+  assert.ok(r3, 'Venusaur (retreat 3) with 1 Grass + 1 Water should retreat under Serperior');
+  applyPlayAction(s3, 0, r3);
+  assert.equal(s3.board[0][1].energy, 0);
+
+  // 4) Retreat cost 1 (A1-001 Bulbasaur) with 1 Grass + 1 Water -> discards Water, keeps double-value Grass
+  const s4 = makeGame(0, 'grass');
+  putSlot(s4, 0, 0, 'A1-001', ['grass', 'water'], { turnPlaced: 1 }); // retreat 1
+  putSlot(s4, 0, 1, 'A1a-006', [], { turnPlaced: 1 });
+  putSlot(s4, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  applyPlayAction(s4, 0, getLegalActions(s4, 0).find((a) => a.kind === 'retreat' && a.benchSlot === 1));
+  assert.equal(s4.board[0][1].energy, 1);
+  assert.equal(s4.board[0][1].ePack & 0xf, 1, 'Must preserve the Grass energy when Water can pay retreat 1');
+
+  // 5) Non-Grass Pokemon (A1-036 Charizard ex, retreat 2) with 1 Grass energy + A1a-006 on bench CANNOT retreat
+  const s5 = makeGame(0, 'grass');
+  putSlot(s5, 0, 0, 'A1-036', ['grass'], { turnPlaced: 1 }); // Charizard ex (Fire, retreat 2)
+  putSlot(s5, 0, 1, 'A1a-006', [], { turnPlaced: 1 });
+  putSlot(s5, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  assert.equal(getLegalActions(s5, 0).find((a) => a.kind === 'retreat'), undefined);
+
+  // 6) Without A1a-006 active, B4a-005 (retreat 2) with 1 Grass energy CANNOT retreat (or A1-002 Ivysaur retreat 2)
+  const s6 = makeGame(0, 'grass');
+  putSlot(s6, 0, 0, 'A1-002', ['grass'], { turnPlaced: 1 }); // Ivysaur retreat 2
+  putSlot(s6, 0, 1, 'A1-001', [], { turnPlaced: 1 });
+  putSlot(s6, 1, 0, 'A1-183', [], { turnPlaced: 1 });
+  assert.equal(getLegalActions(s6, 0).find((a) => a.kind === 'retreat'), undefined);
 });

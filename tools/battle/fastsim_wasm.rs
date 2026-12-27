@@ -3633,7 +3633,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                 && board[cur][0].card.is_ex();
             let r_cost = eff_retreat_cost(&board, cur, stadium, turn, retreat_discount);
             let cant_ret = board[cur][0].occ && (board[cur][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_RETREAT)) != 0;
-            if !retreated && board[cur][0].occ && !cant_ret && (board[cur][0].energy as i32) >= r_cost {
+            if !retreated && board[cur][0].occ && !cant_ret && eff_energy(&board, cur, 0, stadium, turn) >= r_cost {
                 let foe_dmg = if board[foe][0].occ { (board[foe][0].card.power_q * 100) >> 10 } else { 0 };
                 for s in 1..4 {
                     if board[cur][s].occ {
@@ -5250,7 +5250,47 @@ fn simulate_i32_impl<const RECORD: bool>(
                     let had_trap = (board[cur][0].status & ST_RETREAT_TRAP) != 0;
                     if pay > 0 {
                         let keep = board[cur][0].card.a1_ecost | board[cur][0].card.a2_ecost;
-                        slot_rem_any_e_disc(&mut board[cur][0], pay as i32, keep, &mut ds.e_pack, &mut ds.e_c, cur);
+                        if board[cur][0].card.has_type(0) && has_serperior(&board, cur, stadium, turn) {
+                            let prev_e = slot_ab18_e_cnt(&board[cur][0]);
+                            let mut rem = pay as i32;
+                            let g_two = (rem / 2).min(e_cnt(board[cur][0].e_pack, 0));
+                            if g_two > 0 {
+                                let tk = slot_rem_typed_e_disc(&mut board[cur][0], 0, g_two, &mut ds.e_pack, &mut ds.e_c, cur);
+                                rem -= tk * 2;
+                            }
+                            if rem > 0 {
+                                let c_surp = (board[cur][0].energy as i32 - e_sum_typed(board[cur][0].e_pack)).max(0);
+                                if c_surp > 0 {
+                                    let tk = rem.min(c_surp);
+                                    board[cur][0].energy = board[cur][0].energy.saturating_sub(tk as u8);
+                                    record_disc_e(&mut ds.e_pack, &mut ds.e_c, cur, 9, tk);
+                                    rem -= tk;
+                                }
+                            }
+                            for t in 1..8u32 {
+                                if rem <= 0 { break; }
+                                let have = e_cnt(board[cur][0].e_pack, t);
+                                let kp = e_cnt(keep, t);
+                                if have > kp {
+                                    let tk = slot_rem_typed_e_disc(&mut board[cur][0], t, (have - kp).min(rem), &mut ds.e_pack, &mut ds.e_c, cur);
+                                    rem -= tk;
+                                }
+                            }
+                            for t in 1..8u32 {
+                                if rem <= 0 { break; }
+                                let tk = slot_rem_typed_e_disc(&mut board[cur][0], t, rem, &mut ds.e_pack, &mut ds.e_c, cur);
+                                rem -= tk;
+                            }
+                            if rem > 0 {
+                                let g_rem = e_cnt(board[cur][0].e_pack, 0).min(rem);
+                                if g_rem > 0 {
+                                    slot_rem_typed_e_disc(&mut board[cur][0], 0, g_rem, &mut ds.e_pack, &mut ds.e_c, cur);
+                                }
+                            }
+                            sync_slot_ab18_hp(&mut board[cur][0], prev_e);
+                        } else {
+                            slot_rem_any_e_disc(&mut board[cur][0], pay as i32, keep, &mut ds.e_pack, &mut ds.e_c, cur);
+                        }
                     }
                     board[cur][0].status &= !ST_LEAVE_ACTIVE_CLEAR;
                     board[cur][0].weaken = 0;
@@ -5261,6 +5301,7 @@ fn simulate_i32_impl<const RECORD: bool>(
                     board[cur][0].vuln_foe = 0;
                     board[cur].swap(0, best_a);
                     board[cur][0].status = (board[cur][0].status | ST_SWITCHED_IN) & !ST_HAS_ATTACKED;
+                    sync_team_hp(&mut board, cur, stadium, turn);
                     if had_trap {
                         board[cur][0].hp -= 40;
                         handle_active_ko(cur, foe, false, 0, stadium, turn, &mut board, &mut points, &mut pts_last_turn, &mut ko_count, &mut ko_last_turn, &mut libs, &mut lib_len, &mut hands, &mut hand_len, &mut ds, &mut rng);

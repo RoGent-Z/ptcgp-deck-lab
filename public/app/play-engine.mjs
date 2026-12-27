@@ -2966,7 +2966,7 @@ export function getLegalActions(session, side = session.cur) {
   // 6. Retreat
   const rCost = effRetreatCost(session, side);
   const cantRet = board[side][0].occ && (isFossil(board[side][0].card) || (board[side][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_RETREAT)) !== 0);
-  if (!retreated && board[side][0].occ && !cantRet && board[side][0].energy >= rCost) {
+  if (!retreated && board[side][0].occ && !cantRet && effEnergy(board, side, 0, stadium, turn) >= rCost) {
     for (let s = 1; s < 4; s++) {
       if (!board[side][s].occ) continue;
       actions.push({
@@ -4923,7 +4923,42 @@ export function applyPlayAction(session, side, action) {
       const pay = Math.max(0, effRetreatCost(session, side));
       const hadTrap = (board[foe][0].status & ST_RETREAT_TRAP) !== 0;
       if (pay > 0) {
-        discardSlotAnyE(session, side, board[side][0], pay, board[side][0].card.a1Ecost | board[side][0].card.a2Ecost);
+        const actSl = board[side][0];
+        const keepEcost = actSl.card.a1Ecost | actSl.card.a2Ecost;
+        if (hasType(actSl.card, 0) && hasSerperior(board, side, session.stadium, session.turn)) {
+          let rem = pay;
+          const gTwo = Math.min(Math.floor(rem / 2), slotEnergyCount(actSl, 0));
+          if (gTwo > 0) {
+            const tkG = slotRemTypedE(actSl, 0, gTwo);
+            if (tkG > 0) { recordDiscardedEnergy(session, side, 0, tkG); rem -= tkG * 2; }
+          }
+          if (rem > 0) {
+            const cSurp = Math.max(0, actSl.energy - slotTypedTotal(actSl));
+            if (cSurp > 0) {
+              const tkC = Math.min(rem, cSurp);
+              actSl.energy -= tkC; rem -= tkC;
+              recordDiscardedEnergy(session, side, 9, tkC);
+            }
+          }
+          for (let t = 1; t < 8 && rem > 0; t++) {
+            const have = slotEnergyCount(actSl, t);
+            const keep = eCnt(keepEcost, t);
+            if (have > keep) {
+              const tk = slotRemTypedE(actSl, t, Math.min(have - keep, rem));
+              if (tk > 0) { recordDiscardedEnergy(session, side, t, tk); rem -= tk; }
+            }
+          }
+          for (let t = 1; t < 8 && rem > 0; t++) {
+            const tk = slotRemTypedE(actSl, t, rem);
+            if (tk > 0) { recordDiscardedEnergy(session, side, t, tk); rem -= tk; }
+          }
+          if (rem > 0) {
+            const tkG = slotRemTypedE(actSl, 0, Math.min(slotEnergyCount(actSl, 0), rem));
+            if (tkG > 0) recordDiscardedEnergy(session, side, 0, tkG);
+          }
+        } else {
+          discardSlotAnyE(session, side, actSl, pay, keepEcost);
+        }
       }
       swapActiveWithBench(board, side, action.benchSlot);
       syncDynamicHpAuras(session, side);

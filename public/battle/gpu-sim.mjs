@@ -3225,7 +3225,7 @@ fn main(
         && c_is_ex(wg_cards[g.board[cur][0].ci]);
       let r_cost = eff_retreat_cost(cur, turn_i, retreat_disc);
       let cant_ret = g.board[cur][0].occ == 1 && (g.board[cur][0].status & (ST_SLEEP | ST_DEEP_SLEEP | ST_PARALYZE | ST_CANT_RETREAT)) != 0u;
-      if (!retreated && g.board[cur][0].occ == 1 && !cant_ret && g.board[cur][0].energy >= r_cost) {
+      if (!retreated && g.board[cur][0].occ == 1 && !cant_ret && eff_energy(cur, 0u, turn_i) >= r_cost) {
         let foe_dmg = select(0, (wg_cards[g.board[foe][0].ci].power_q * 100) >> 10u, g.board[foe][0].occ == 1);
         for (var s = 1u; s < 4u; s = s + 1u) {
           if (g.board[cur][s].occ == 1) {
@@ -4306,13 +4306,56 @@ fn main(
         let had_trap = (g.board[cur][0].status & ST_RETREAT_TRAP) != 0u;
         if (pay > 0) {
           let act_c = wg_cards[g.board[cur][0].ci];
-          slot_rem_any_e_disc(cur, 0u, pay, c_a1_ecost(act_c) | c_a2_ecost(act_c));
+          let keep = c_a1_ecost(act_c) | c_a2_ecost(act_c);
+          if (c_has_type(act_c, 0) && has_serperior(cur, turn_i)) {
+            let prev_e = slot_ab18_e_cnt(cur, 0u);
+            var rem = pay;
+            let g_two = min(rem / 2, e_cnt(g.board[cur][0].e_pack, 0u));
+            if (g_two > 0) {
+              let tk = slot_rem_typed_e(cur, 0u, 0u, g_two);
+              if (tk > 0) { record_disc_e(cur, 0u, tk); rem = rem - tk * 2; }
+            }
+            if (rem > 0) {
+              let c_surp = max(0, g.board[cur][0].energy - e_sum_typed(g.board[cur][0].e_pack));
+              if (c_surp > 0) {
+                let tk = min(rem, c_surp);
+                g.board[cur][0].energy = max(0, g.board[cur][0].energy - tk);
+                record_disc_e(cur, 9u, tk);
+                rem = rem - tk;
+              }
+            }
+            for (var t = 1u; t < 8u; t = t + 1u) {
+              if (rem <= 0) { break; }
+              let have = e_cnt(g.board[cur][0].e_pack, t);
+              let kp = e_cnt(keep, t);
+              if (have > kp) {
+                let tk = slot_rem_typed_e(cur, 0u, t, min(have - kp, rem));
+                if (tk > 0) { record_disc_e(cur, t, tk); rem = rem - tk; }
+              }
+            }
+            for (var t = 1u; t < 8u; t = t + 1u) {
+              if (rem <= 0) { break; }
+              let tk = slot_rem_typed_e(cur, 0u, t, rem);
+              if (tk > 0) { record_disc_e(cur, t, tk); rem = rem - tk; }
+            }
+            if (rem > 0) {
+              let g_rem = min(e_cnt(g.board[cur][0].e_pack, 0u), rem);
+              if (g_rem > 0) {
+                let tk = slot_rem_typed_e(cur, 0u, 0u, g_rem);
+                if (tk > 0) { record_disc_e(cur, 0u, tk); }
+              }
+            }
+            sync_slot_ab18_hp(cur, 0u, prev_e);
+          } else {
+            slot_rem_any_e_disc(cur, 0u, pay, keep);
+          }
         }
         g.board[cur][0].status = g.board[cur][0].status & (~ST_LEAVE_ACTIVE_CLEAR);
         g.board[cur][0].weaken = 0; g.board[cur][0].cost_tax = 0; g.board[cur][0].retreat_tax = 0;
         g.board[cur][0].next_atk_mod = 0; g.board[cur][0].stack_boost = 0; g.board[cur][0].vuln_foe = 0u;
         let tmp = g.board[cur][0]; g.board[cur][0] = g.board[cur][best_a]; g.board[cur][best_a] = tmp;
         g.board[cur][0].status = (g.board[cur][0].status | ST_SWITCHED_IN) & (~ST_HAS_ATTACKED);
+        sync_team_hp(cur, turn_i);
         if (had_trap) {
           sync_ab(turn_i);
           g.board[cur][0].hp = g.board[cur][0].hp - 40;
