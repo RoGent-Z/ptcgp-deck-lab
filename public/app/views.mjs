@@ -904,7 +904,7 @@ export function renderCatalogGridHtml() {
       </div>
     </div>
     <div class="card-grid">
-      ${slice.map((c) => {
+      ${slice.map((c, idx) => {
         const ek = effIdx.keyOf(c);
         const exactVars = effIdx.exactVariantsOf(c);
         const displayCard = (dedupeBase && activeCardByKey.get(ek)) || c;
@@ -914,7 +914,8 @@ export function renderCatalogGridHtml() {
           : (state.collection?.[c.id] || 0);
         return renderCardFace(displayCard, {
           showDeckAction: true,
-          useAtlas: true,
+          useAtlas: false,
+          eager: idx < 10,
           inDeckCount,
           variantCount: exactVars.length,
           ownedCount,

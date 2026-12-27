@@ -179,6 +179,8 @@ test('catalog grid, draft panel, variant picker, and detail modal support 1-clic
     const gridHtml = renderCatalogGridHtml();
     assert.match(gridHtml, /data-card-id="A1a-070"/);
     assert.match(gridHtml, /data-card-id="B4a-005"/);
+    assert.match(gridHtml, /<img class="cf-img" src="assets\/cards\/A1a\/070\.webp"/);
+    assert.doesNotMatch(gridHtml, /cf-atlas-img/, 'Catalog grid must render crisp full local card images instead of 120x168 atlas cells');
   });
 });
 
