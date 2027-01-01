@@ -39,6 +39,9 @@ test('CHT examples include current and early game effects, reprints and dual typ
   assert.match(cards.get('C1-018').abilities[0].effect, /30/, 'C1 Charizard Flame Aura must include 30 dmg effect');
   assert.match(cards.get('B1a-068').effect, /希特隆的背包/, 'Clemont must not have empty quotes');
   assert.match(cards.get('P-C-009').effect, /超級超夢Y/, 'Genome Converter Y must have trainer effect');
+  assert.equal(cards.get('P-C-002').attacks[0].damage, '60×', 'Mega Mewtwo Y ex Psychic Blaster must show 60×');
+  assert.equal(cards.get('P-C-006').attacks[0].name, '集塵', 'P-C-006 Cosmog must match Dust Gathering artwork and template');
+  assert.match(cards.get('P-C-006').attacks[0].effect, /抽出1張卡/);
   assert.match(cards.get('B2b-032').attacks[0].effect, /40/, 'Grumpig Swaying Dance bonus must be 40, not 80');
 
   // Whole-catalog text integrity guard: zero empty effects, empty quotes, missing numbers, or garbled MT terms
